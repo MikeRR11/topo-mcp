@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Productos generados por las herramientas (se recrean desde los datos de entrada)
+topo_out/
+
+# Registros locales
+*.log
+
+# Entorno / editor
+.venv/
+.vscode/
+.idea/
+
+# Registro de Claude por máquina (lo genera topo-mcp-setup)
+.mcp.json
