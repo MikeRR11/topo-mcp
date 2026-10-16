@@ -1,0 +1,267 @@
+"""Motor PDAL: validación de pipelines, ejecución, metadatos y verificación de CRS."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pdal
+from pyproj import CRS
+
+from .workspace import POINT_EXTS, ToolError, output_dir
+
+# Etapas que ejecutan código arbitrario o acceden a bases de datos externas.
+BLOCKED_STAGES = {
+    "filters.python", "filters.julia", "filters.programmable", "filters.predicate",
+    "readers.pgpointcloud", "writers.pgpointcloud", "readers.tiledb", "writers.tiledb",
+}
+ALLOWED_WRITERS = {"writers.las", "writers.copc", "writers.gdal", "writers.raster",
+                   "writers.text", "writers.ply"}
+
+ASPRS_CLASSES = {
+    0: "Creado, nunca clasificado", 1: "No clasificado", 2: "Suelo", 3: "Vegetación baja",
+    4: "Vegetación media", 5: "Vegetación alta", 6: "Edificación", 7: "Ruido bajo",
+    8: "Reservado / punto clave", 9: "Agua", 10: "Ferrocarril", 11: "Superficie vial",
+    12: "Reservado / solape", 13: "Cable - guarda", 14: "Cable - conductor", 15: "Torre de transmisión",
+    16: "Conector de cable", 17: "Tablero de puente", 18: "Ruido alto",
+}
+
+
+def reader_for(path: Path) -> dict[str, Any]:
+    name = path.name.lower()
+    if name.endswith(".copc.laz"):
+        return {"type": "readers.copc", "filename": str(path)}
+    ext = path.suffix.lower()
+    if ext in (".las", ".laz"):
+        return {"type": "readers.las", "filename": str(path)}
+    if ext == ".e57":
+        return {"type": "readers.e57", "filename": str(path)}
+    if ext == ".ply":
+        return {"type": "readers.ply", "filename": str(path)}
+    if ext == ".pcd":
+        return {"type": "readers.pcd", "filename": str(path)}
+    if ext in (".xyz", ".txt", ".csv", ".pts"):
+        return {"type": "readers.text", "filename": str(path)}
+    if ext not in POINT_EXTS:
+        raise ToolError(f"Formato de nube no soportado: {path.suffix}")
+    return {"type": "readers.las", "filename": str(path)}
+
+
+def writer_for(path: Path, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    name = path.name.lower()
+    if name.endswith(".copc.laz"):
+        w = {"type": "writers.copc", "filename": str(path), "forward": "all"}
+    elif path.suffix.lower() in (".las", ".laz"):
+        w = {"type": "writers.las", "filename": str(path), "forward": "all",
+             "minor_version": 4, "extra_dims": "all"}
+        if path.suffix.lower() == ".laz":
+            w["compression"] = "true"
+    elif path.suffix.lower() in (".csv", ".txt", ".xyz"):
+        w = {"type": "writers.text", "filename": str(path), "format": "csv",
+             "order": "X,Y,Z,Classification", "keep_unspecified": "false"}
+    elif path.suffix.lower() == ".ply":
+        w = {"type": "writers.ply", "filename": str(path)}
+    else:
+        raise ToolError(f"Formato de salida no soportado: {path.suffix}")
+    if extra:
+        w.update(extra)
+    return w
+
+
+def validate_pipeline(stages: list[dict[str, Any]], allowed_out: Path | None = None) -> list[str]:
+    """Valida un pipeline antes de ejecutarlo. Devuelve advertencias; lanza ToolError si es inválido."""
+    if not isinstance(stages, list) or not stages:
+        raise ToolError("El pipeline debe ser una lista no vacía de etapas.")
+    warnings: list[str] = []
+    available = set(_available_stages())
+    has_reader = has_writer = False
+    for i, st in enumerate(stages):
+        if not isinstance(st, dict) or "type" not in st:
+            raise ToolError(f"Etapa {i}: cada etapa debe ser un objeto con 'type'.")
+        t = st["type"]
+        if t in BLOCKED_STAGES:
+            raise ToolError(f"Etapa {i}: '{t}' está bloqueada por seguridad.")
+        if available and t not in available:
+            raise ToolError(f"Etapa {i}: '{t}' no existe en esta instalación de PDAL.")
+        kind = t.split(".")[0]
+        if kind == "readers":
+            has_reader = True
+            fn = st.get("filename")
+            if not fn or not Path(fn).exists():
+                raise ToolError(f"Etapa {i}: el archivo de entrada no existe: {fn}")
+        elif kind == "writers":
+            has_writer = True
+            if t not in ALLOWED_WRITERS:
+                raise ToolError(f"Etapa {i}: escritor '{t}' no permitido. Usa: {sorted(ALLOWED_WRITERS)}")
+            fn = st.get("filename")
+            if not fn:
+                raise ToolError(f"Etapa {i}: el escritor necesita 'filename'.")
+            out = Path(fn).resolve()
+            if out.exists():
+                raise ToolError(f"Etapa {i}: la salida ya existe y no se sobrescribe: {out}")
+            if allowed_out and allowed_out.resolve() not in out.parents:
+                raise ToolError(f"Etapa {i}: las salidas deben ir dentro de {allowed_out}")
+        elif kind != "filters":
+            raise ToolError(f"Etapa {i}: tipo desconocido '{t}'.")
+    if not has_reader:
+        raise ToolError("El pipeline no tiene lector (readers.*).")
+    if not has_writer:
+        warnings.append("El pipeline no escribe ningún archivo; solo se calculan resultados en memoria.")
+    return warnings
+
+
+_STAGES_CACHE: list[str] | None = None
+
+
+def _available_stages() -> list[str]:
+    global _STAGES_CACHE
+    if _STAGES_CACHE is None:
+        try:
+            exe = shutil.which("pdal")
+            out = subprocess.run([exe, "--drivers", "--showjson"], capture_output=True,
+                                 text=True, timeout=60, check=True).stdout
+            _STAGES_CACHE = [d["name"] for d in json.loads(out)]
+        except Exception:
+            _STAGES_CACHE = []
+    return _STAGES_CACHE
+
+
+def list_stages(contains: str = "") -> list[dict[str, str]]:
+    exe = shutil.which("pdal")
+    out = subprocess.run([exe, "--drivers", "--showjson"], capture_output=True,
+                         text=True, timeout=60, check=True).stdout
+    return [{"name": d["name"], "description": d.get("description", "")}
+            for d in json.loads(out)
+            if contains.lower() in d["name"].lower() and d["name"] not in BLOCKED_STAGES]
+
+
+def run(stages: list[dict[str, Any]], allowed_out: Path | None = None,
+        keep_arrays: bool = False) -> dict[str, Any]:
+    warnings = validate_pipeline(stages, allowed_out)
+    pipe = pdal.Pipeline(json.dumps(stages))
+    try:
+        if not keep_arrays and pipe.streamable:
+            count = pipe.execute_streaming(chunk_size=1_000_000)
+        else:
+            count = pipe.execute()
+    except RuntimeError as e:
+        raise ToolError(f"PDAL falló: {e}") from e
+    return {"points": int(count), "warnings": warnings, "pipeline": pipe,
+            "log": pipe.log.strip() if pipe.log else ""}
+
+
+def quickinfo(path: Path) -> dict[str, Any]:
+    reader = reader_for(path)
+    pipe = pdal.Pipeline(json.dumps([reader]))
+    info = pipe.quickinfo
+    return info.get(reader["type"], next(iter(info.values()), {}))
+
+
+def srs_of_cloud(path: Path) -> CRS | None:
+    try:
+        srs = quickinfo(path).get("srs", {})
+        wkt = srs.get("compoundwkt") or srs.get("wkt") or srs.get("horizontal")
+        return CRS.from_user_input(wkt) if wkt else None
+    except Exception:
+        return None
+
+
+def describe_crs(crs: CRS | None) -> dict[str, Any]:
+    if crs is None:
+        return {"defined": False}
+    epsg = crs.to_epsg(min_confidence=70)
+    horiz = crs.sub_crs_list[0] if crs.is_compound else crs
+    vert = crs.sub_crs_list[1] if crs.is_compound and len(crs.sub_crs_list) > 1 else None
+    units = horiz.axis_info[0].unit_name if horiz.axis_info else None
+    return {
+        "defined": True,
+        "name": crs.name,
+        "epsg": epsg,
+        "projected": horiz.is_projected,
+        "horizontal_units": units,
+        "vertical": vert.name if vert else None,
+    }
+
+
+def require_metric_crs(path: Path, allow_unknown: bool = False) -> CRS | None:
+    """Las operaciones métricas (MDT, volúmenes, curvas) exigen un CRS proyectado.
+    Falla en lugar de suponer, salvo que el usuario lo autorice explícitamente."""
+    crs = srs_of_cloud(path)
+    if crs is None:
+        if allow_unknown:
+            return None
+        raise ToolError(
+            f"{path.name} no tiene CRS definido. Asígnalo con reproject(assign_epsg=...) "
+            "o confirma que las coordenadas ya están en metros con allow_unknown_crs=True.")
+    horiz = crs.sub_crs_list[0] if crs.is_compound else crs
+    if not horiz.is_projected:
+        raise ToolError(
+            f"{path.name} está en coordenadas geográficas ({crs.name}). "
+            "Reproyecta a un sistema proyectado (p. ej. UTM / Magna-SIRGAS origen nacional) antes de medir.")
+    return crs
+
+
+def summarize_output(path: Path) -> dict[str, Any]:
+    try:
+        qi = quickinfo(path)
+        b = qi.get("bounds", {})
+        return {"file": str(path), "points": qi.get("num_points"),
+                "bounds": {k: round(v, 3) for k, v in b.items()} if b else None}
+    except Exception as e:
+        return {"file": str(path), "error": str(e)}
+
+
+def class_counts(path: Path) -> dict[str, int]:
+    stages = [reader_for(path), {"type": "filters.stats", "dimensions": "Classification",
+                                 "count": "Classification"}]
+    pipe = pdal.Pipeline(json.dumps(stages))
+    pipe.execute()
+    stats = pipe.metadata["metadata"]["filters.stats"]["statistic"]
+    stats = stats if isinstance(stats, list) else [stats]
+    out: dict[str, int] = {}
+    for s in stats:
+        if s.get("name") == "Classification":
+            for item in s.get("counts", []):
+                val, n = item.split("/")
+                code = int(float(val))
+                out[f"{code} {ASPRS_CLASSES.get(code, 'Usuario')}"] = int(n)
+    return out
+
+
+def read_arrays(stages: list[dict[str, Any]]):
+    """Ejecuta un pipeline sin escritor y devuelve (array numpy, metadatos)."""
+    validate_pipeline(stages)
+    pipe = pdal.Pipeline(json.dumps(stages))
+    try:
+        pipe.execute()
+    except RuntimeError as e:
+        raise ToolError(f"PDAL falló: {e}") from e
+    return pipe.arrays[0], pipe.metadata["metadata"]
+
+
+def write_array(arr, out: Path, reader_meta: dict[str, Any]) -> int:
+    """Escribe un array con las dimensiones estándar LAS, conservando CRS y formato del original."""
+    meta = next((v for k, v in reader_meta.items() if k.startswith("readers.")), {})
+    meta = meta[0] if isinstance(meta, list) else meta
+    w = writer_for(out)
+    w.pop("forward", None)
+    w.pop("extra_dims", None)
+    w.update({"offset_x": "auto", "offset_y": "auto", "offset_z": "auto",
+              "scale_x": meta.get("scale_x", 0.001), "scale_y": meta.get("scale_y", 0.001),
+              "scale_z": meta.get("scale_z", 0.001)})
+    if "dataformat_id" in meta and w["type"] == "writers.las":
+        w["dataformat_id"] = meta["dataformat_id"]
+    wkt = meta.get("comp_spatialreference") or meta.get("spatialreference")
+    if wkt:
+        w["a_srs"] = wkt
+    if Path(w["filename"]).exists():
+        raise ToolError(f"La salida ya existe: {out}")
+    pipe = pdal.Pipeline(json.dumps([w]), arrays=[arr])
+    return int(pipe.execute())
+
+
+def ensure_out_dir(path: Path) -> Path:
+    return output_dir(path)

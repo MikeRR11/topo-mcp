@@ -1,0 +1,288 @@
+"""Operaciones sobre superficies ráster: relleno de huecos, curvas de nivel,
+perfiles, volúmenes y diferencias entre superficies."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import rasterio
+from osgeo import gdal, ogr, osr
+from rasterio.features import geometry_mask
+from rasterio.warp import Resampling, reproject
+from shapely import wkt as shapely_wkt
+from shapely.geometry import LineString, mapping
+
+from .workspace import ToolError
+
+gdal.UseExceptions()
+ogr.UseExceptions()
+
+
+def require_projected_raster(path: Path, allow_unknown: bool = False) -> None:
+    with rasterio.open(path) as ds:
+        if ds.crs is None:
+            if not allow_unknown:
+                raise ToolError(f"{path.name} no tiene CRS. Usa allow_unknown_crs=True si está en metros.")
+            return
+        if not ds.crs.is_projected:
+            raise ToolError(f"{path.name} está en coordenadas geográficas; reproyecta antes de medir.")
+
+
+def fill_nodata(path: Path, max_distance_px: int = 20) -> int:
+    """Rellena huecos internos por interpolación (gdal.FillNodata). Devuelve celdas rellenadas."""
+    ds = gdal.Open(str(path), gdal.GA_Update)
+    band = ds.GetRasterBand(1)
+    before = _count_nodata(band)
+    gdal.FillNodata(band, None, maxSearchDist=max_distance_px, smoothingIterations=0)
+    band.FlushCache()
+    after = _count_nodata(band)
+    ds = None
+    return int(before - after)
+
+
+def _count_nodata(band) -> int:
+    arr = band.ReadAsArray()
+    nd = band.GetNoDataValue()
+    return int(np.sum(arr == nd)) if nd is not None else 0
+
+
+def raster_stats(path: Path) -> dict[str, Any]:
+    with rasterio.open(path) as ds:
+        arr = ds.read(1, masked=True)
+        valid = arr.count()
+        return {
+            "file": str(path),
+            "size_px": [ds.width, ds.height],
+            "resolution": [round(ds.res[0], 4), round(ds.res[1], 4)],
+            "crs": ds.crs.to_string() if ds.crs else None,
+            "bounds": [round(v, 3) for v in ds.bounds],
+            "valid_cells": int(valid),
+            "nodata_cells": int(arr.size - valid),
+            "z_min": round(float(arr.min()), 3) if valid else None,
+            "z_max": round(float(arr.max()), 3) if valid else None,
+            "z_mean": round(float(arr.mean()), 3) if valid else None,
+        }
+
+
+def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
+             index_every: int = 5, smooth_sigma_px: float = 0.0,
+             min_closed_length: float = 0.0) -> dict[str, Any]:
+    """smooth_sigma_px: suavizado gaussiano del MDT (en celdas) solo para generar las curvas;
+    el MDT en disco no cambia. min_closed_length: descarta bucles cerrados más cortos (m),
+    típicos de rugosidad o micro-relieve que no aporta a la cartografía."""
+    if interval <= 0:
+        raise ToolError("El intervalo debe ser positivo.")
+    if smooth_sigma_px < 0 or min_closed_length < 0:
+        raise ToolError("smooth_sigma_px y min_closed_length no pueden ser negativos.")
+    src = gdal.Open(str(raster))
+    if smooth_sigma_px > 0:
+        src = _smoothed_copy(src, smooth_sigma_px)
+    band = src.GetRasterBand(1)
+    zmin, zmax = band.ComputeRasterMinMax(False)
+    n_levels = (zmax - zmin) / interval
+    if n_levels > 5000:
+        raise ToolError(f"Saldrían ~{int(n_levels)} curvas; aumenta el intervalo.")
+
+    drivers = {".gpkg": "GPKG", ".shp": "ESRI Shapefile", ".dxf": "DXF", ".geojson": "GeoJSON"}
+    drv_name = drivers.get(out.suffix.lower())
+    if not drv_name:
+        raise ToolError(f"Formato de curvas no soportado: {out.suffix}. Usa {list(drivers)}")
+
+    srs = osr.SpatialReference()
+    if src.GetProjection():
+        srs.ImportFromWkt(src.GetProjection())
+
+    mem_drv = ogr.GetDriverByName("MEM") or ogr.GetDriverByName("Memory")  # 'Memory' obsoleto en GDAL 3.11+
+    mem = mem_drv.CreateDataSource("c")
+    layer = mem.CreateLayer("curvas", srs, ogr.wkbLineString25D)
+    layer.CreateField(ogr.FieldDefn("ID", ogr.OFTInteger))
+    layer.CreateField(ogr.FieldDefn("ELEV", ogr.OFTReal))
+    nodata = band.GetNoDataValue()
+    opts = [f"LEVEL_INTERVAL={interval}", f"LEVEL_BASE={base}", "ID_FIELD=0", "ELEV_FIELD=1"]
+    if nodata is not None:
+        opts.append(f"NODATA={nodata}")
+    gdal.ContourGenerateEx(band, layer, options=opts)
+
+    # Copia al formato final marcando curvas maestras (índice) e intermedias.
+    drv = ogr.GetDriverByName(drv_name)
+    dst = drv.CreateDataSource(str(out))
+    if drv_name == "DXF":
+        dst_layer = dst.CreateLayer("entities", srs, ogr.wkbLineString25D)
+    else:
+        dst_layer = dst.CreateLayer("curvas", srs, ogr.wkbLineString25D)
+        dst_layer.CreateField(ogr.FieldDefn("ELEV", ogr.OFTReal))
+        f = ogr.FieldDefn("TIPO", ogr.OFTString)
+        f.SetWidth(12)
+        dst_layer.CreateField(f)
+    n = n_index = dropped = 0
+    layer.ResetReading()
+    for feat in layer:
+        geom = feat.GetGeometryRef()
+        if min_closed_length > 0 and geom.GetPointCount() > 2:
+            first, last = geom.GetPoint_2D(0), geom.GetPoint_2D(geom.GetPointCount() - 1)
+            closed = abs(first[0] - last[0]) < 1e-6 and abs(first[1] - last[1]) < 1e-6
+            if closed and geom.Length() < min_closed_length:
+                dropped += 1
+                continue
+        elev = feat.GetField("ELEV")
+        k = round((elev - base) / interval)
+        is_index = index_every > 0 and k % index_every == 0
+        out_feat = ogr.Feature(dst_layer.GetLayerDefn())
+        out_feat.SetGeometry(geom.Clone())
+        if drv_name == "DXF":
+            out_feat.SetField("Layer", "CURVA_MAESTRA" if is_index else "CURVA_INTERMEDIA")
+        else:
+            out_feat.SetField("ELEV", elev)
+            out_feat.SetField("TIPO", "maestra" if is_index else "intermedia")
+        dst_layer.CreateFeature(out_feat)
+        n += 1
+        n_index += int(is_index)
+    dst = None
+    return {"file": str(out), "contours": n, "index_contours": n_index,
+            "dropped_small_loops": dropped, "smooth_sigma_px": smooth_sigma_px,
+            "interval": interval, "z_range": [round(zmin, 3), round(zmax, 3)]}
+
+
+def _smoothed_copy(src, sigma: float):
+    """Copia en memoria del ráster con suavizado gaussiano que respeta las celdas sin dato."""
+    from scipy.ndimage import gaussian_filter
+
+    band = src.GetRasterBand(1)
+    nodata = band.GetNoDataValue()
+    arr = band.ReadAsArray().astype("float64")
+    valid = np.ones_like(arr, dtype=bool) if nodata is None else arr != nodata
+    filled = np.where(valid, arr, 0.0)
+    num = gaussian_filter(filled, sigma, mode="nearest")
+    den = gaussian_filter(valid.astype("float64"), sigma, mode="nearest")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        smooth = np.where(valid & (den > 0), num / den, nodata if nodata is not None else np.nan)
+    mem = gdal.GetDriverByName("MEM").Create("", src.RasterXSize, src.RasterYSize, 1, gdal.GDT_Float32)
+    mem.SetGeoTransform(src.GetGeoTransform())
+    mem.SetProjection(src.GetProjection())
+    out_band = mem.GetRasterBand(1)
+    if nodata is not None:
+        out_band.SetNoDataValue(nodata)
+    out_band.WriteArray(smooth.astype("float32"))
+    return mem
+
+
+def profile(raster: Path, line_wkt_or_coords: str | list[list[float]], step: float,
+            out_csv: Path) -> dict[str, Any]:
+    line = _as_line(line_wkt_or_coords)
+    if step <= 0:
+        raise ToolError("El paso debe ser positivo.")
+    length = line.length
+    if length / step > 200_000:
+        raise ToolError("Demasiadas muestras; aumenta el paso.")
+    dists = np.arange(0, length + step * 0.5, step)
+    dists[-1] = min(dists[-1], length)
+    pts = [line.interpolate(d) for d in dists]
+    with rasterio.open(raster) as ds:
+        nodata = ds.nodata
+        vals = [v[0] for v in ds.sample([(p.x, p.y) for p in pts])]
+    rows = []
+    for d, p, z in zip(dists, pts, vals):
+        zf = None if (nodata is not None and z == nodata) or np.isnan(z) else float(z)
+        rows.append((round(float(d), 3), round(p.x, 3), round(p.y, 3), None if zf is None else round(zf, 3)))
+    with open(out_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["distancia", "x", "y", "z"])
+        w.writerows(rows)
+    zs = [r[3] for r in rows if r[3] is not None]
+    return {"file": str(out_csv), "length": round(length, 3), "samples": len(rows),
+            "z_min": min(zs) if zs else None, "z_max": max(zs) if zs else None,
+            "no_data_samples": len(rows) - len(zs), "rows": rows}
+
+
+def _as_line(value: str | list[list[float]]) -> LineString:
+    if isinstance(value, str):
+        geom = shapely_wkt.loads(value)
+        if geom.geom_type != "LineString":
+            raise ToolError("La geometría del perfil debe ser un LINESTRING.")
+        return geom
+    if len(value) < 2:
+        raise ToolError("El perfil necesita al menos dos vértices.")
+    return LineString(value)
+
+
+def _read_aligned(reference: Path, other: Path) -> np.ma.MaskedArray:
+    """Remuestrea 'other' a la malla de 'reference'."""
+    with rasterio.open(reference) as ref, rasterio.open(other) as src:
+        dst = np.full((ref.height, ref.width), np.nan, dtype="float64")
+        reproject(
+            source=rasterio.band(src, 1), destination=dst,
+            src_transform=src.transform, src_crs=src.crs, src_nodata=src.nodata,
+            dst_transform=ref.transform, dst_crs=ref.crs or src.crs, dst_nodata=np.nan,
+            resampling=Resampling.bilinear)
+    return np.ma.masked_invalid(dst)
+
+
+def _polygon_mask(ds, polygon_wkt: str | None) -> np.ndarray | None:
+    if not polygon_wkt:
+        return None
+    geom = shapely_wkt.loads(polygon_wkt)
+    if geom.geom_type not in ("Polygon", "MultiPolygon"):
+        raise ToolError("El área de cálculo debe ser POLYGON o MULTIPOLYGON.")
+    # True = fuera del polígono
+    return geometry_mask([mapping(geom)], out_shape=(ds.height, ds.width), transform=ds.transform)
+
+
+def volume(surface: Path, base_elevation: float | None = None, base_surface: Path | None = None,
+           polygon_wkt: str | None = None) -> dict[str, Any]:
+    """Corte = material por encima de la referencia; relleno = vacío por debajo."""
+    if (base_elevation is None) == (base_surface is None):
+        raise ToolError("Indica una sola referencia: base_elevation (cota) o base_surface (ráster).")
+    with rasterio.open(surface) as ds:
+        top = ds.read(1, masked=True).astype("float64")
+        cell = abs(ds.res[0] * ds.res[1])
+        outside = _polygon_mask(ds, polygon_wkt)
+    if base_surface is not None:
+        ref = _read_aligned(surface, base_surface)
+        ref_label = str(base_surface)
+    else:
+        ref = np.ma.masked_array(np.full(top.shape, float(base_elevation)))
+        ref_label = f"cota {base_elevation}"
+    diff = top - ref
+    if outside is not None:
+        diff = np.ma.masked_where(outside, diff)
+    valid = diff.count()
+    if valid == 0:
+        raise ToolError("No hay celdas válidas en el área de cálculo.")
+    cut = float(np.ma.sum(np.ma.clip(diff, 0, None)) * cell)
+    fill = float(-np.ma.sum(np.ma.clip(diff, None, 0)) * cell)
+    return {
+        "surface": str(surface), "reference": ref_label,
+        "cut_m3": round(cut, 3), "fill_m3": round(fill, 3), "net_m3": round(cut - fill, 3),
+        "area_m2": round(valid * cell, 3), "cell_m2": round(cell, 4),
+        "note": "Corte: superficie por encima de la referencia. Relleno: por debajo.",
+    }
+
+
+def difference(surface_new: Path, surface_old: Path, out: Path,
+               threshold: float = 0.0) -> dict[str, Any]:
+    """Diferencia de superficies (DoD): nueva - antigua, en la malla de la nueva."""
+    with rasterio.open(surface_new) as ds:
+        new = ds.read(1, masked=True).astype("float64")
+        profile_ = ds.profile.copy()
+        cell = abs(ds.res[0] * ds.res[1])
+    old = _read_aligned(surface_new, surface_old)
+    dod = new - old
+    if threshold > 0:
+        dod = np.ma.masked_where(np.abs(dod) < threshold, dod)
+    profile_.update(dtype="float32", nodata=-9999.0, count=1, compress="deflate")
+    with rasterio.open(out, "w", **profile_) as dst:
+        dst.write(dod.filled(-9999.0).astype("float32"), 1)
+    valid = dod.compressed()
+    return {
+        "file": str(out),
+        "mean_change": round(float(valid.mean()), 3) if valid.size else None,
+        "max_rise": round(float(valid.max()), 3) if valid.size else None,
+        "max_drop": round(float(valid.min()), 3) if valid.size else None,
+        "rmse": round(float(np.sqrt(np.mean(valid ** 2))), 3) if valid.size else None,
+        "gain_m3": round(float(valid[valid > 0].sum() * cell), 3),
+        "loss_m3": round(float(-valid[valid < 0].sum() * cell), 3),
+        "threshold": threshold,
+    }

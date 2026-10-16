@@ -1,0 +1,20 @@
+name: nubes
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pdal
+  - python-pdal
+  - gdal
+  - laspy
+  - lazrs-python
+  - numpy
+  - scipy
+  - matplotlib
+  - rasterio
+  - pyproj
+  - shapely
+  - pytest
+  - pip
+  - pip:
+      - "mcp[cli]>=2.3"

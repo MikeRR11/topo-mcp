@@ -1,0 +1,101 @@
+"""Prueba de extremo a extremo de las herramientas sobre datos sintéticos.
+Ejecutar:  python -m pytest tests -q   (desde la carpeta topo-mcp)"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from topo_mcp import server as s  # noqa: E402
+from topo_mcp.workspace import ToolError  # noqa: E402
+from make_sample import X0, Y0, make  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    d = tmp_path_factory.mktemp("topo")
+    return {"base": make(d / "terreno.laz", seed=1),
+            "after": make(d / "terreno_acopio.laz", seed=2, mound=6.0)}
+
+
+def test_inspect(data):
+    info = s.inspect_cloud(str(data["base"]), full_stats=True)
+    assert info["points"] > 150_000
+    assert info["crs"]["epsg"] == 9377 and info["crs"]["projected"]
+    assert "1 No clasificado" in info["classes"]
+
+
+def test_full_workflow(data):
+    noise = s.clean_noise(str(data["base"]))
+    assert any(k.startswith("7 ") for k in noise["classes"])
+
+    ground = s.classify_ground(noise["output"])
+    g = ground["classes"].get("2 Suelo", 0)
+    assert g > 100_000, ground["classes"]
+
+    dtm = s.create_surface(ground["output"], kind="dtm", resolution=1.0)
+    st = dtm["summary"]
+    assert 1490 < st["z_min"] < st["z_max"] < 1540, st
+
+    raw = s.make_contours(dtm["output"], interval=2.0, smooth_sigma_px=0, min_closed_length=0)
+    cont = s.make_contours(dtm["output"], interval=2.0)
+    assert cont["contours"] > 5 and cont["index_contours"] > 0
+    # La generalización elimina los bucles de rugosidad del MDT
+    assert cont["contours"] < raw["contours"] / 2, (raw["contours"], cont["contours"])
+    dxf = s.make_contours(dtm["output"], interval=2.0, output_format="dxf")
+    assert Path(dxf["file"]).exists()
+
+    prof = s.extract_profile(dtm["output"], [[X0 + 5, Y0 + 5], [X0 + 195, Y0 + 195]], step=2.0)
+    meta = json.loads(prof[1])
+    assert meta["samples"] > 100 and meta["no_data_samples"] < 5
+
+    above = s.classify_above_ground(ground["output"])
+    assert any(k.startswith("5 ") for k in above["classes"]), above["classes"]
+    assert len(above["buildings"]) == 1, above["buildings"]   # solo el techo, no las copas
+    b = above["buildings"][0]
+    assert abs(b["center"][0] - (X0 + 160)) < 3 and abs(b["center"][1] - (Y0 + 47.5)) < 3
+    assert 5 < b["height_m"] < 7
+
+    dsm = s.create_surface(ground["output"], kind="dsm", resolution=1.0, method="max")
+    assert dsm["summary"]["z_max"] > st["z_max"]
+
+    img = s.view(above["output"], color_by="classification")
+    assert Path(img[1].split(" en ")[-1]).exists()
+
+
+def test_volumes_and_difference(data):
+    def dtm_of(p):
+        g = s.classify_ground(str(p), method="csf", threshold=0.3)
+        return s.create_surface(g["output"], kind="dtm", resolution=1.0)["output"]
+
+    old, new = dtm_of(data["base"]), dtm_of(data["after"])
+    poly = (f"POLYGON(({X0+25} {Y0+125},{X0+75} {Y0+125},{X0+75} {Y0+175},"
+            f"{X0+25} {Y0+175},{X0+25} {Y0+125}))")
+    vol = s.compute_volume(new, base_surface=old, polygon_wkt=poly)
+    # Cono de radio 20 y altura 6: V = π r² h / 3 ≈ 2513 m³
+    assert 1800 < vol["cut_m3"] - vol["fill_m3"] < 3200, vol
+
+    diff = json.loads(s.compare_surfaces(new, old, threshold=0.2)[1])
+    assert diff["max_rise"] > 4
+
+
+def test_guards(data):
+    with pytest.raises(ToolError):
+        s.thin(str(data["base"]), cell=0)
+    with pytest.raises(ToolError):
+        s.run_pipeline([{"type": "readers.las", "filename": str(data["base"])},
+                        {"type": "filters.python", "script": "x.py"}])
+    with pytest.raises(ToolError):
+        s.inspect_cloud("no_existe.laz")
+    with pytest.raises(ToolError):
+        s.classify_ground(str(data["base"]), slope=-1)
+    # Un CRS geográfico debe bloquear operaciones métricas
+    geo = s.reproject(str(data["base"]), target_crs="EPSG:4326")
+    with pytest.raises(ToolError):
+        s.classify_ground(geo["output"])
