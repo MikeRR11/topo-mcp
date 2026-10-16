@@ -18,3 +18,4 @@ dependencies:
   - pip
   - pip:
       - "mcp[cli]>=2.3"
+      - -e .   # instala topo-mcp en modo editable (comandos topo-mcp y topo-mcp-setup)

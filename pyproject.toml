@@ -1,17 +1,26 @@
 [project]
 name = "topo-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Servidor MCP para procesamiento topográfico de nubes de puntos (PDAL + GDAL)"
+readme = "README.md"
 requires-python = ">=3.11"
-# PDAL, GDAL y rasterio se instalan con conda (ver environment.yml); pip solo aporta el SDK MCP.
+# PDAL, GDAL, rasterio, etc. se instalan con conda (environment.yml): sus binarios no vienen por pip.
 dependencies = ["mcp>=2.3"]
 
 [project.scripts]
 topo-mcp = "topo_mcp.server:main"
+topo-mcp-setup = "topo_mcp.setup_claude:main"
+topo-mcp-ui = "topo_mcp.ui.app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["topo_mcp"]
+packages = ["topo_mcp", "topo_mcp.ui"]
+
+[tool.setuptools.package-data]
+"topo_mcp.ui" = ["static/*", "static/vendor/*/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
