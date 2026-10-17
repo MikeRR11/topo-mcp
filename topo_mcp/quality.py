@@ -197,7 +197,18 @@ def analyze(cloud: Path, transform, width: int, height: int,
         "max_interp_dist_m": round(float(dist[footprint].max()), 2) if inside else 0,
         "ground_spacing_m": round(spacing, 3), "gap_core_distance_m": round(core_d, 3),
     }
+    # Superficie de mínimos por celda de los últimos retornos sin ruido: sigue la pared de un escarpe
+    # aunque su suelo esté mal clasificado (la usa steep_review).
+    names = pts.dtype.names
+    last = (pts["ReturnNumber"] >= pts["NumberOfReturns"]) if {"ReturnNumber", "NumberOfReturns"} <= set(names)         else np.ones(len(pts), bool)
+    col = np.floor((pts["X"][last] - transform.c) / transform.a).astype(np.int64)
+    row = np.floor((pts["Y"][last] - transform.f) / transform.e).astype(np.int64)
+    ok = (col >= 0) & (col < width) & (row >= 0) & (row < height)
+    last_min = np.full(height * width, np.inf)
+    np.minimum.at(last_min, row[ok] * width + col[ok], pts["Z"][last][ok])
+    last_min = np.where(np.isfinite(last_min), last_min, np.nan).reshape(height, width)
     return {"stats": stats, "gaps": gaps, "labels": labels, "cause": cause, "action": action,
+            "last_return_min": last_min,
             "dist": dist, "footprint": footprint, "measured": measured, "ground_count": ground}
 
 
@@ -256,6 +267,103 @@ def write_gaps_vector(path: Path, labels: np.ndarray, gaps: list[dict], transfor
 
 
 # --------------------------------------------------------------------------- refinamiento
+
+STEEP_REVIEW = {"slope_min": 1.0, "density_ratio": 0.5, "window_m": 5.0, "min_area_m2": 25.0}
+
+
+def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, footprint: np.ndarray,
+                 transform, last_return_min: np.ndarray | None = None, slope_min: float = STEEP_REVIEW["slope_min"],
+                 density_ratio: float = STEEP_REVIEW["density_ratio"], window_m: float = STEEP_REVIEW["window_m"],
+                 min_area_m2: float = STEEP_REVIEW["min_area_m2"]) -> dict[str, Any]:
+    """Zonas de escarpe que hay que revisar a mano (H15, limitación conocida). En pendientes > 100 %
+    ni SMRF ni el refinado separan bien el suelo de la vegetación, y el MDT pierde suelo (tipo I del
+    43-74 % en PNOA). Aquí se marcan sin cambiar el MDT. Una zona se marca si cumple todo esto:
+    - pendiente > slope_min (m/m), como máx(pendiente del MDT final, pendiente de la superficie de
+      mínimos por celda de los últimos retornos sin ruido, con mediana 3×3). Donde se perdió el suelo,
+      el MDT es una cuerda del TIN y su pendiente sale atenuada (una pared al 300 % puede verse al
+      100 %); la superficie de mínimos sigue la pared aunque el suelo esté mal clasificado;
+    - densidad de suelo propia (puntos de suelo por m², media en ventana de window_m) por debajo
+      de density_ratio × la mediana de la tesela (mediana sobre las celdas con suelo de la huella);
+    - componente conexa de al menos min_area_m2."""
+    res = abs(transform.a)
+
+    def _filled(grid, ok):   # celdas vacías con el valor de la celda con dato más cercana
+        if not ok.any():
+            return np.zeros_like(grid, dtype=float)
+        return np.where(ok, grid, np.nan)[tuple(ndimage.distance_transform_edt(~ok, return_distances=False,
+                                                                                  return_indices=True))]
+
+    def _slope(grid):
+        gy, gx = np.gradient(grid, res)
+        return np.hypot(gx, gy)
+    slope = _slope(_filled(z, valid))
+    if last_return_min is not None and np.isfinite(last_return_min).any():
+        lm = ndimage.median_filter(_filled(last_return_min, np.isfinite(last_return_min)), size=3, mode="nearest")
+        slope = np.maximum(slope, _slope(lm))
+    win = max(1, int(round(window_m / res)))
+    dens = ndimage.uniform_filter(ground_count.astype(float), size=win, mode="nearest") / (res * res)
+    med_cells = footprint & (ground_count > 0)
+    median = float(np.median(ground_count[med_cells]) / (res * res)) if med_cells.any() else 0.0
+    cand = footprint & valid & (slope > slope_min) & (dens < density_ratio * median)
+    lab, n = ndimage.label(cand, structure=np.ones((3, 3)))
+    zones: list[dict[str, Any]] = []
+    keep = np.zeros(n + 1, dtype=bool)
+    if n:
+        idx = np.arange(1, n + 1)
+        area = np.bincount(lab.ravel(), minlength=n + 1)[1:] * res * res
+        keep[1:] = area >= min_area_m2
+        mean_s = ndimage.mean(slope, lab, idx)
+        mean_d = ndimage.mean(dens, lab, idx)
+        centers = ndimage.center_of_mass(np.ones_like(lab), lab, idx)
+        for k in np.flatnonzero(keep[1:]):
+            r, c = centers[k]
+            zones.append({"id": int(idx[k]), "area_m2": round(float(area[k]), 1),
+                          "pendiente_media": round(float(mean_s[k]), 2),
+                          "densidad_relativa": round(float(mean_d[k] / median), 2) if median else None,
+                          "center": [round(transform.c + (c + 0.5) * transform.a, 2),
+                                     round(transform.f + (r + 0.5) * transform.e, 2)]})
+    mask = keep[lab]
+    inside = int(footprint.sum())
+    return {"labels": np.where(mask, lab, 0), "zones": zones,
+            "stats": {"poligonos": len(zones), "area_m2": round(float(mask.sum() * res * res), 1),
+                      "pct_huella": round(100 * float(mask.sum()) / inside, 3) if inside else 0.0,
+                      "densidad_suelo_mediana_pts_m2": round(median, 2), **STEEP_REVIEW}}
+
+
+def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transform, crs_wkt: str | None) -> Path:
+    """Capa «escarpe_revision» en el GPKG de huecos (se crea si no existe)."""
+    h, w = labels.shape
+    mem = gdal.GetDriverByName("MEM").Create("", w, h, 1, gdal.GDT_Int32)
+    mem.SetGeoTransform(transform.to_gdal())
+    if crs_wkt:
+        mem.SetProjection(crs_wkt)
+    band = mem.GetRasterBand(1)
+    band.WriteArray(labels.astype(np.int32))
+    band.SetNoDataValue(0)
+    srs = osr.SpatialReference()
+    if crs_wkt:
+        srs.ImportFromWkt(crs_wkt)
+    drv = ogr.GetDriverByName("GPKG")
+    ds = drv.Open(str(path), 1) if Path(path).exists() else drv.CreateDataSource(str(path))
+    layer = ds.CreateLayer("escarpe_revision", srs, ogr.wkbPolygon)
+    layer.CreateField(ogr.FieldDefn("zona_id", ogr.OFTInteger))
+    gdal.Polygonize(band, band, layer, 0, [])
+    for name, typ in (("area_m2", ogr.OFTReal), ("pendiente_media", ogr.OFTReal),
+                      ("densidad_relativa", ogr.OFTReal), ("aviso", ogr.OFTString)):
+        layer.CreateField(ogr.FieldDefn(name, typ))
+    info = {zz["id"]: zz for zz in zones}
+    layer.ResetReading()
+    for f in list(layer):
+        zz = info.get(f.GetField("zona_id"))
+        if zz:
+            f.SetField("area_m2", zz["area_m2"]); f.SetField("pendiente_media", zz["pendiente_media"])
+            if zz["densidad_relativa"] is not None:
+                f.SetField("densidad_relativa", zz["densidad_relativa"])
+            f.SetField("aviso", "escarpe con poco suelo: revisar a mano (CloudCompare o líneas de quiebre)")
+            layer.SetFeature(f)
+    ds = None
+    return path
+
 
 def _nan_filter(arr: np.ndarray, valid: np.ndarray, kind: str, size: float) -> np.ndarray:
     if kind == "gaussian":

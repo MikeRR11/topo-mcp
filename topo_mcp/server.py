@@ -752,10 +752,14 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
     conf = sibling_output(dtm, "confianza", ".tif")
     dist = np.where(an["footprint"], an["dist"], -9999.0)
     quality.write_raster(conf, dist, transform, crs)
-    gaps_path = sibling_output(dtm, "huecos", ".gpkg") if an["gaps"] else None  # sin huecos reales: no hay capa
-    if gaps_path:
+    # Escarpes con poco suelo (H15, limitación conocida): no se corrigen, se declaran para revisión.
+    sr = quality.steep_review(z, z != nod, an["ground_count"], an["footprint"], transform, an["last_return_min"])
+    gaps_path = sibling_output(dtm, "huecos", ".gpkg") if (an["gaps"] or sr["zones"]) else None
+    if gaps_path and an["gaps"]:
         quality.write_gaps_vector(gaps_path, an["labels"], an["gaps"], transform,
                                   crs.to_wkt() if crs else None)
+    if gaps_path and sr["zones"]:
+        quality.write_steep_review(gaps_path, sr["labels"], sr["zones"], transform, crs.to_wkt() if crs else None)
     j = progress.current()
     j.outputs([p for p in (conf, gaps_path) if p])
     stats = an["stats"]
@@ -764,6 +768,12 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
                   "gaps_vector": str(gaps_path) if gaps_path else None,
                   "masked_cells": int(mask.sum()), "filled_interpolated_cells": filled,
                   "interpolated_cells_left_empty": int((interp & (z == nod)).sum())})
+    stats["escarpe_revision"] = {**sr["stats"], "zonas_mayores": sorted(sr["zones"], key=lambda q: -q["area_m2"])[:10]}
+    if sr["zones"]:
+        stats["warnings"] = stats.get("warnings", []) + [
+            f"{sr['stats']['pct_huella']} % del área ({sr['stats']['area_m2']} m², {len(sr['zones'])} zonas) es escarpe "
+            "(> 100 %) con poco suelo: el MDT puede perder suelo ahí. Revísalo a mano en CloudCompare o con líneas "
+            "de quiebre (capa escarpe_revision del GPKG de huecos)."]
     return stats
 
 

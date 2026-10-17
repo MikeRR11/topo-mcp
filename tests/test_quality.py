@@ -327,3 +327,55 @@ def test_gaps_not_merged_with_sampling_h20(tmp_path):
     inner = (xs > 9) & (xs < 26) & (ys > 9) & (ys < 26)
     assert 0 < masked[inner].sum() <= 900
 
+
+
+def _wall_cloud(path, wall_slope=3.0, lost=1.0, seed=4, slope_band=(43.75, 46.25), lost_band=(41, 49), shrubs=0.0):
+    """Plano bajo, pared (slope_band, pendiente wall_slope) y plano alto. En lost_band, la fracción
+    `lost` del suelo está mal clasificada como 1. Por defecto, una pared de 2,5 m al 300 % (sube 7,5 m)
+    queda sin suelo en una franja de 8 m: el hueco se interpola (a <= 4 m del suelo) y el MDT la
+    cruza en cuerda al ~94 %, por debajo del umbral de escarpe."""
+    import json as _json
+    import pdal
+    from make_sample import X0, Y0
+    rng = np.random.default_rng(seed)
+    n = 100 * 100 * 4
+    x, y = rng.uniform(0, 100, n), rng.uniform(0, 100, n)
+    y0, y1 = slope_band
+    z = 100 + wall_slope * np.clip(y - y0, 0, y1 - y0)
+    cls = np.full(n, 2, np.uint8)
+    sh = rng.uniform(size=n) < shrubs
+    z[sh] += rng.uniform(0.5, 2.0, int(sh.sum())); cls[sh] = 3
+    face = (y > lost_band[0]) & (y < lost_band[1])
+    cls[face & (rng.uniform(size=n) < lost)] = 1
+    a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1"),
+                           ("ReturnNumber", "u1"), ("NumberOfReturns", "u1")])
+    a["X"], a["Y"], a["Z"], a["Classification"] = x + X0, y + Y0, z, cls
+    a["ReturnNumber"] = a["NumberOfReturns"] = 1
+    pdal.Pipeline(_json.dumps([{"type": "writers.las", "filename": str(path), "a_srs": "EPSG:9377", "minor_version": 4,
+                                "scale_x": 0.001, "scale_y": 0.001, "scale_z": 0.001,
+                                "offset_x": "auto", "offset_y": "auto"}]), arrays=[a]).execute()
+    return path
+
+
+def test_steep_review_flags_chord_wall_h15(tmp_path):
+    """H15 (limitación conocida): una pared al 300 % con su suelo mal clasificado (el MDT la cruza en
+    cuerda) se marca en la capa escarpe_revision y avisa. Una ladera del 60 % con arbustos, no."""
+    from make_sample import Y0
+    wall = _wall_cloud(tmp_path / "pared.las")
+    r = s.create_surface(str(wall), kind="dtm", resolution=1.0)
+    with rasterio.open(r["output"]) as ds:
+        zz = ds.read(1, masked=True)
+        col = zz.shape[1] // 2
+        chord = (zz[ds.index(ds.bounds.left + 50, Y0 + 41.5)[0], col] - zz[ds.index(ds.bounds.left + 50, Y0 + 48.5)[0], col]) / 7
+    assert abs(chord) < 1.0, chord                      # el MDT ve la pared atenuada (cuerda < 100 %)
+    er = r["gap_control"]["escarpe_revision"]
+    assert er["poligonos"] >= 1 and er["area_m2"] >= 100, er
+    assert any(abs(zn["center"][1] - (Y0 + 45)) < 10 for zn in er["zonas_mayores"]), er["zonas_mayores"]
+    assert any("escarpe" in w for w in r["gap_control"].get("warnings", []))
+    from osgeo import ogr
+    ds = ogr.Open(r["gap_control"]["gaps_vector"])
+    assert ds.GetLayerByName("escarpe_revision").GetFeatureCount() >= 1
+    # Ladera del 60 % con arbustos (clase 3, 0,5-2 m sobre el suelo): nada
+    lad = _wall_cloud(tmp_path / "ladera.las", wall_slope=0.6, lost=0.0, slope_band=(0, 100), lost_band=(0, 0), shrubs=0.15)
+    r2 = s.create_surface(str(lad), kind="dtm", resolution=1.0)
+    assert r2["gap_control"]["escarpe_revision"]["poligonos"] == 0, r2["gap_control"]["escarpe_revision"]
