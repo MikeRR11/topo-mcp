@@ -235,3 +235,21 @@ def test_metre_units_horizontal_and_vertical_h19():
     for crs in ("EPSG:2236", "EPSG:9377+6360"):                      # pies horizontales / NAVD88 en pies
         with pytest.raises(ToolError, match="foot"):
             eng.require_metre_units(crs, "x")
+
+
+def test_volume_footprint_without_polygon_h18():
+    """Sin polígono: un borde irregular sin dato no cuenta (100 %); un hueco interior sí (error)."""
+    import tempfile
+    from topo_mcp.workspace import ToolError
+    tmp = Path(tempfile.mkdtemp())
+    z = np.full((100, 100), 100.0); z[30:70, 30:70] = 102.0
+    yy, xx = np.mgrid[0:100, 0:100]
+    z[(xx - 50) ** 2 + (yy - 50) ** 2 > 45 ** 2] = -9999.0            # levantamiento de borde circular
+    ragged = _box_raster(tmp / "irregular.tif", z)
+    r = s.compute_volume(str(ragged), base_elevation=100.0)
+    assert r["coverage"]["aoi_tipo"] == "huella" and r["coverage"]["cobertura_pct"] == 100.0
+    assert r["cut_m3"] == pytest.approx(800.0)
+    z[45:55, 45:55] = -9999.0                                          # hueco interior de 5 x 5 m
+    holed = _box_raster(tmp / "irregular_hueco.tif", z)
+    with pytest.raises(ToolError, match="cubriría"):
+        s.compute_volume(str(holed), base_elevation=100.0)

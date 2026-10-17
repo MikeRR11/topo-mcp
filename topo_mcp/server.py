@@ -868,7 +868,7 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     Útil para acopios, explanaciones y movimientos de tierra.
     Cobertura: las celdas sin dato (huecos enmascarados del MDT, base que no cubre, polígono fuera
     del ráster) no tienen volumen. Si dejan sin datos más del 1 % del área de cálculo (el polígono
-    o, sin él, todo el ráster), falla en vez de subestimar el volumen: usa un polígono dentro del
+    o, sin él, la huella de datos de la superficie con sus huecos interiores), falla en vez de subestimar el volumen: usa un polígono dentro del
     área con datos, fill_nodata=True (interpola antes los huecos y lo declara) o allow_partial=True
     (volumen parcial, declarado). El resultado informa coverage (área, sin dato, cobertura_pct)."""
     params = dict(locals())

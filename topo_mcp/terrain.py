@@ -261,7 +261,8 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
            polygon_wkt: str | None = None, allow_partial: bool = False, fill_nodata: bool = False,
            min_coverage_pct: float = 99.0) -> dict[str, Any]:
     """Corte = material por encima de la referencia; relleno = vacío por debajo.
-    El área de cálculo es el polígono (o, sin polígono, todo el ráster). Las celdas sin dato de la
+    El área de cálculo es el polígono o, sin polígono, la huella de datos de la superficie (celdas
+    válidas con sus huecos interiores; el exterior sin dato no cuenta). Las celdas sin dato de la
     superficie o de la base, y la parte del polígono fuera del ráster, no tienen volumen: si cubren
     más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
     fill_nodata (se interpolan antes los huecos de las superficies, y se informa)."""
@@ -272,10 +273,19 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         cell = abs(ds.res[0] * ds.res[1])
         outside = _polygon_mask(ds, polygon_wkt)
         nodata = ds.nodata if ds.nodata is not None else -9999.0
-    aoi = np.ones(top.shape, dtype=bool) if outside is None else ~outside
+    if outside is None:
+        # Sin polígono, el área de cálculo es la huella de datos: las celdas válidas con sus huecos
+        # INTERIORES rellenos. El exterior sin dato de un levantamiento no cuenta; un hueco
+        # interior (p. ej. enmascarado por mask_large) sí falta en la cobertura.
+        from scipy import ndimage
+        aoi = ndimage.binary_fill_holes(~np.ma.getmaskarray(top))
+        aoi_type = "huella"
+    else:
+        aoi, aoi_type = ~outside, "poligono"
     if not aoi.any():
-        raise ToolError("El polígono no cae dentro del ráster (¿mismo CRS?).")
-    aoi_area = float(shapely_wkt.loads(polygon_wkt).area) if polygon_wkt else float(top.size * cell)
+        raise ToolError("El polígono no cae dentro del ráster (¿mismo CRS?)." if polygon_wkt
+                        else "La superficie no tiene celdas con dato.")
+    aoi_area = float(shapely_wkt.loads(polygon_wkt).area) if polygon_wkt else float(aoi.sum() * cell)
     if base_surface is not None:
         ref = _read_aligned(surface, base_surface)
         ref_label = str(base_surface)
@@ -301,7 +311,7 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         raise ToolError("No hay celdas válidas en el área de cálculo.")
     valid_area = valid * cell
     coverage = 100.0 * valid_area / aoi_area if aoi_area > 0 else 0.0
-    report = {"polygon_area_m2" if polygon_wkt else "raster_area_m2": round(aoi_area, 3),
+    report = {"aoi_tipo": aoi_type, "aoi_area_m2": round(aoi_area, 3),
               "nodata_area_m2": round(max(aoi_area - valid_area, 0.0), 3), "cobertura_pct": round(coverage, 2),
               **gaps, "filled_cells": filled}
     if coverage < min_coverage_pct and not allow_partial:
