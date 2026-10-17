@@ -29,7 +29,18 @@ Cada tesela se procesa **desde la nube con todas las clases a 1** (el ruido de l
 
 ## Línea base oficial
 
-**`results/20261016_152637_actual_rescored.json`**, aceptada por la dirección técnica el 2026-10-16. Configuración `actual`: perfil automático, que es `montana` en ambas teselas, con el detector de ruido anterior (PDAL `filters.outlier` + ELM).
+**Vigente desde H11: `results/20261016_201040_actual.json`** (rejilla anclada, commit `6e05676`, árbol limpio). Coincide campo por campo con `20261016_193324_actual.json`. Clasificación idéntica a la anterior:
+
+| Tesela | Kappa | Tipo I | Tipo II | Interior: sesgo | NMAD | RMSE | p95 | > 1 m | Máx. | Tipo II h > 1 m |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 4512 | 0,833 | 16,1 % | 2,8 % | −0,030 m | 0,030 m | 0,186 m | 0,312 m | 0,45 % | 10,0 m | 810 |
+| 4515 | 0,867 | 13,5 % | 2,0 % | −0,075 m | 0,021 m | 0,779 m | 0,365 m | 1,73 % | 30,7 m | 2 910 |
+
+Rendimiento de referencia (3b, `results/20261016_195932_perf.json` y `20261016_200549_perf.json`): ruido + suelo + MDT en 129–131 s por tesela de 1 km², con 2,1–2,3 núcleos de 16 en promedio y 4,0–4,6 GB de RAM pico.
+
+### Línea base anterior (sin rejilla anclada)
+
+**`results/20261016_152637_actual_rescored.json`**, aceptada por la dirección técnica el 2026-10-16 (sin campo `commit`). Configuración `actual`: perfil automático, que es `montana` en ambas teselas, con el detector de ruido anterior (PDAL `filters.outlier` + ELM).
 
 | Tesela | Kappa | Tipo I | Tipo II | Interior: sesgo | NMAD | RMSE | p95 | > 1 m | Máx. |
 |---|---|---|---|---|---|---|---|---|---|
