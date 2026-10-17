@@ -1,0 +1,84 @@
+"""Compara resultados del arnés contra una línea base, tesela a tesela.
+
+    python bench/compare_configs.py results/BASE.json results/A.json results/B.json ... [--veto 5]
+
+Para cada configuración y tesela informa:
+- clasificación (kappa, tipo I y II);
+- veto: tipo II con h > 1 m (bilineal), en total y por pendiente <= 100 % / > 100 %, frente a la
+  base; pasa si total <= (1 + veto/100) x base en TODAS las teselas;
+- MDT interior: total, medidas e interpoladas (p95 y % > 1 m), cobertura y error horizontal p95
+  con pendiente > 100 %;
+- tiempo de classify_ground.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+LOW = ("pendiente_0_15", "pendiente_15_50", "pendiente_50_100")
+HIGH = ("pendiente_100_150", "pendiente_150_mas")
+
+
+def veto_counts(t: dict) -> tuple[int, int, int]:
+    th = t["classification"]["tipo_II_altura"]
+    pp = th["por_pendiente"]
+    return (th["h_gt_1m"]["puntos"], sum(pp[k]["h_gt_1m"]["puntos"] for k in LOW if k in pp),
+            sum(pp[k]["h_gt_1m"]["puntos"] for k in HIGH if k in pp))
+
+
+def row(t: dict) -> dict:
+    c, d = t["classification"], t["dtm"]
+    v, vl, vh = veto_counts(t)
+    g = lambda k, f: (d.get(k) or {}).get(f)  # noqa: E731
+    return {"kappa": c["kappa"], "tI": c["tipo_I_pct"], "tII": c["tipo_II_pct"], "veto": v, "veto_le100": vl, "veto_gt100": vh,
+            "p95": g("interior", "p95_abs_m"), "gt1": g("interior", "pct_gt_1m"),
+            "med_p95": g("interior_medidas", "p95_abs_m"), "med_gt1": g("interior_medidas", "pct_gt_1m"),
+            "med_n": g("interior_medidas", "cells"),
+            "int_p95": g("interior_interpoladas", "p95_abs_m"), "int_gt1": g("interior_interpoladas", "pct_gt_1m"),
+            "int_n": g("interior_interpoladas", "cells"),
+            "cob": (d.get("cobertura_pct") or {}).get("interior"),
+            "eh_p95": (d.get("pendiente_100_mas_error_horizontal") or {}).get("p95_m"),
+            "cg_s": t.get("timings", {}).get("classify_ground_s")}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("base", type=Path)
+    ap.add_argument("others", type=Path, nargs="+")
+    ap.add_argument("--veto", type=float, default=5.0, help="tolerancia del veto en %% sobre la base (5)")
+    ap.add_argument("--json", type=Path, help="guarda la tabla en este JSON")
+    a = ap.parse_args()
+    load = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
+    base = load(a.base)
+    brow = {t["tile"]: row(t) for t in base["tiles"]}
+    out = {"base": {"file": a.base.name, "config": base.get("config"), "commit": base.get("commit"), "tiles": brow},
+           "veto_tolerance_pct": a.veto, "configs": []}
+    print(f"base: {a.base.name} ({base.get('config')})")
+    for t, r in brow.items():
+        print(f"  {t}: kappa {r['kappa']}  veto {r['veto']} (<=100 % {r['veto_le100']} / >100 % {r['veto_gt100']})  "
+              f"p95 {r['p95']}  >1 m {r['gt1']} %  medidas p95 {r['med_p95']} >1 m {r['med_gt1']} %  "
+              f"interp p95 {r['int_p95']} >1 m {r['int_gt1']} %  cob {r['cob']} %")
+    for p in a.others:
+        res = load(p)
+        rows = {t["tile"]: row(t) for t in res["tiles"]}
+        passes = all(rows[t]["veto"] <= (1 + a.veto / 100) * brow[t]["veto"] for t in rows if t in brow)
+        out["configs"].append({"file": p.name, "config": res.get("config"), "commit": res.get("commit"),
+                               "config_values": res.get("config_values"), "veto_pass": passes, "tiles": rows})
+        print(f"\n{res.get('config')} ({p.name}) -> veto {'PASA' if passes else 'VETADA'}")
+        for t, r in rows.items():
+            b = brow.get(t, {})
+            pct = lambda k: f"{100 * (r[k] / b[k] - 1):+.0f} %" if b.get(k) else "n/a"  # noqa: E731
+            print(f"  {t}: kappa {r['kappa']}  tI {r['tI']}  tII {r['tII']}  |  veto {r['veto']} ({pct('veto')}; "
+                  f"<=100 % {r['veto_le100']} {pct('veto_le100')}, >100 % {r['veto_gt100']} {pct('veto_gt100')})")
+            print(f"        MDT p95 {r['p95']}  >1 m {r['gt1']} %  |  medidas {r['med_n']} p95 {r['med_p95']} >1 m {r['med_gt1']} %"
+                  f"  |  interp {r['int_n']} p95 {r['int_p95']} >1 m {r['int_gt1']} %  |  cob {r['cob']} %  "
+                  f"err. horiz. p95 {r['eh_p95']}  |  classify_ground {r['cg_s']} s")
+    if a.json:
+        a.json.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+        print("\nresultado:", a.json)
+
+
+if __name__ == "__main__":
+    main()
