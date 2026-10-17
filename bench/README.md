@@ -87,25 +87,55 @@ Las métricas que miden la altura de cada punto sobre el MDT de referencia, como
 - **La clase 12 del PNOA (solape) se conserva como candidata a suelo**, una vez limpia de ruido (decisión H6). Se midió el desfase vertical entre las pasadas 341 y 342 sobre suelo llano (pendiente < 10 %, celdas de 1 m con ≥ 3 puntos por pasada): mediana −0,8 cm en 4512 y −1,0 cm en 4515; NMAD 1,8 y 1,6 cm; RMSDz 2,5 y 2,2 cm; p95 5,0 y 4,4 cm (7 881 y 15 550 celdas). Queda por debajo del límite de 5 cm. El CNIG manda la segunda pasada a la clase 12, sin depurar.
 - **No hay filtro por intensidad** (decisión H10). El ruido del CNIG que aceptamos como suelo son, en su mayoría, retornos débiles bajo vegetación: entre el 83 y el 89 % está a ±0,3 m del MDT del CNIG. Para atrapar el 38 % de esos puntos con la intensidad se perdía un 2,8 % de suelo bueno. Solo los pozos de más de 1 m (`pozos_bajo_1m`) deben tender a 0.
 
-## Refinamiento Axelsson (experimental, sin ganador)
+## Refinamiento Axelsson: EXPERIMENTAL, vetado (vía cerrada)
 
-`refine_algorithm="axelsson"` se evaluó con un barrido de `threshold` {0,15; 0,25; 0,35} × `slope_k` {0; 0,25; 0,5; 0,75} en 4512 y 4515 (`results/20261016_190545_axelsson_barrido.json`).
+`refine_algorithm="axelsson"` (densificación progresiva del TIN) queda como opción **experimental y vetada**: no se asigna a ningún perfil, no se recomienda para entregables, y `AXELSSON_DEFAULTS` no cambia. Cerrado por la dirección técnica el 2026-10-16.
 
-Regla de elección:
-- **Veto:** queda descartada la configuración cuyo conteo de tipo II con h > 1 m sobre el MDT de referencia supere 1,05 × el de la línea base en cualquier tesela.
-- **Minimax sobre el MDT:** de las que pasan el veto, gana la que tenga el mejor peor caso de las dos teselas en p95 interior y % de celdas > 1 m.
+**Regla de elección** (declarada antes de ver los datos):
+- **Veto:** se descarta toda configuración cuyo tipo II con h > 1 m sobre el MDT de referencia (interpolación bilineal, H16) supere 1,05 × el de la línea base en cualquiera de las dos teselas.
+- **Minimax sobre el MDT:** entre las que pasan el veto, gana la que tenga el mejor peor caso de las dos teselas en p95 interior y % de celdas > 1 m.
 
-**Ninguna configuración pasa el veto.** La menos vetada (0,15 / k 0) se midió con el arnés oficial (`results/20261016_190337_montana_axelsson.json`):
+### Barrido y vecinas
 
-| Tesela | Kappa | p95 interior | > 1 m | Tipo II con h > 1 m | Refinado |
-|---|---|---|---|---|---|
-| 4512 | 0,833 → 0,841 | 0,322 → 0,274 m | 0,51 → 0,36 % | 1 064 → 3 742 | ~6 → 41 s |
-| 4515 | 0,867 → 0,891 | 0,368 → 0,256 m | 1,73 → 1,54 % | 3 812 → 11 622 | ~7 → 45 s |
+- **Barrido offline:** `threshold` {0,15; 0,25; 0,35} × `slope_k` {0; 0,25; 0,5; 0,75} (`results/20261016_190545_axelsson_barrido.json`). Todas las configuraciones vetadas; la malla fue monótona.
+- **Vecinas de la mejor (0,15 / k 0)** con el arnés oficial, frente a la base `20261016_211331_actual.json` (`results/20261016_axelsson_vecinas.json`).
 
-- Mejora el MDT en casi todo: p95, sesgo, pozos y roca.
-- A cambio, el TIN sube a la vegetación: el tipo II adicional por encima de 1 m es, sobre todo, de las clases 4 y 5 del CNIG.
-- Los valores por defecto de `AXELSSON_DEFAULTS` se ajustaron con estas mismas dos teselas; el JSON detalla cada cambio frente a la especificación.
-- Queda como opción experimental, sin asignar a ningún perfil.
+Tipo II con h > 1 m, 4512 / 4515:
+
+| Configuración | Total | Pendiente ≤ 100 % | Pendiente > 100 % |
+|---|---|---|---|
+| base | 734 / 2601 | 494 / 345 | 240 / 2256 |
+| 0,15 / k 0 | 2790 / 9172 (+280 / +253 %) | 1728 / 1270 | 1062 / 7902 |
+| 0,15 / k 0,25 | 3268 / 11072 (+345 / +326 %) | 1962 / 1491 | 1306 / 9581 |
+| 0,25 / k 0 | 3447 / 10381 (+370 / +299 %) | 2183 / 1501 | 1264 / 8880 |
+| 0,15 / k 0,5 | 3715 / 12159 (+406 / +367 %) | 2227 / 1708 | 1488 / 10451 |
+
+MDT interior, base → 0,15/k0:
+- p95 total: 0,335 → 0,281 m / 0,368 → 0,257 m;
+- celdas medidas: p95 0,170 → 0,186 / 0,167 → 0,164;
+- celdas interpoladas: p95 0,616 → 0,516 / 1,303 → 1,651.
+
+La mejora del p95 total viene sobre todo de interpolar menos celdas (44 000 menos en 4512), no de mejores cotas. En 4512 las celdas medidas empeoran, porque entra suelo falso; en 4515 empeoran las interpoladas que quedan. El refinado pasa de unos 6 s a unos 42–46 s.
+
+### Desglose por componente
+
+`results/20261016_axelsson_desglose.json`, arnés oficial. Tipo II con h > 1 m, 4512 / 4515:
+
+| Corrida | Total | Pendiente ≤ 100 % | Pendiente > 100 % |
+|---|---|---|---|
+| 0,15 / k 0 completo | 2790 / 9172 | 1728 / 1270 | 1062 / 7902 |
+| D1: sin densificar | 3215 / 10855 | 1956 / 1482 | 1259 / 9373 |
+| D2: D1 con la semilla en el mínimo de la celda (`seed_rank = 0`) | 2145 / 9399 | 1018 / 914 | 1127 / 8485 |
+| D3: 0,15 / k 0 con el mismo ángulo en ladera que en llano (6°) | 2770 / 9206 | 1729 / 1278 | 1041 / 7928 |
+
+### Conclusiones
+
+1. **La densificación no genera los picos:** sin ella (D1) hay más. El ángulo de 20° en ladera tampoco (D3 = completo).
+2. **`seed_rank = 1` aporta la mitad del exceso en terreno con pendiente ≤ 100 %.** `seed_rank = 0` lo reduce a la mitad (D2), pero la configuración sigue vetada (×2,9 / ×3,6 en total).
+3. **El resto sale del TIN de semillas y de su evaluación**, que sin densificar ya acepta como suelo más vegetación que la envolvente. En los paredones (pendiente > 100 %) manda la regla de varios modelos: un punto solo se degrada si todos los modelos lo ven alto.
+4. **Hay picos reales también en terreno normal:** con pendiente ≤ 100 %, ×2–3,5 incluso en la mejor variante. El veto no es un artefacto de los paredones.
+
+Los valores de `AXELSSON_DEFAULTS` se ajustaron con estas mismas dos teselas; `results/20261016_190545_axelsson_barrido.json` detalla cada cambio frente a la especificación.
 
 ## Verificaciones de equivalencia
 
