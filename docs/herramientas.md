@@ -313,8 +313,12 @@ ocluido_sin_clasificar y, con mask_large, no se interpolan.
 ### `refine_dtm`
 
 Refina un MDT existente y genera uno nuevo (el original no cambia):
-- Despike: reemplaza por la mediana local las celdas que se apartan más de despike_threshold (m)
-  de su entorno (picos por vegetación baja mal clasificada, pozos por multitrayectoria).
+- Despike (desactivado por defecto; actívalo con despike_threshold > 0, p. ej. 0,3 m): corrige
+  con la mediana local los picos y pozos AISLADOS, es decir, grupos de hasta 4 celdas que sobresalen
+  más de despike_threshold sobre todas sus vecinas: arbustos tomados como suelo, pozos por
+  multitrayectoria. Conserva talwegs, cunetas, crestas y esquinas de plataformas, que son relieve
+  real. Revisa el mapa de cambios. Las correcciones de más de 1 m se listan con su posición
+  (despike.corrections_gt_1m_list): revísalas antes de entregar; pueden ser sumideros o pozos reales.
 - Suavizado: gaussian (sigma en celdas) o median (ventana = sigma) para reducir rugosidad.
 - max_change (m): tope de cambio vertical por celda del suavizado, para no salirse de la
   tolerancia del levantamiento. None = sin tope.
@@ -323,7 +327,7 @@ Devuelve mapa de cambios y estadísticas (celdas modificadas, RMS y cambio máxi
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
 | `dtm` | texto | **obligatorio** |
-| `despike_threshold` | número | `0.3` |
+| `despike_threshold` | número | `0.0` |
 | `despike_window` | entero | `3` |
 | `smooth` | `none` \| `gaussian` \| `median` | `none` |
 | `sigma` | número | `1.0` |

@@ -252,6 +252,56 @@ def _nan_filter(arr: np.ndarray, valid: np.ndarray, kind: str, size: float) -> n
     raise ToolError("Filtro desconocido.")
 
 
+DESPIKE_MAX_CELLS = 4
+
+
+def _isolated(z: np.ndarray, valid: np.ndarray, cand: np.ndarray, thr: float, sign: int):
+    """Picos (sign=+1) o pozos (-1) AISLADOS entre las celdas candidatas (H21). Una componente
+    conexa de candidatos se corrige solo si:
+    - es pequeña (<= DESPIKE_MAX_CELLS celdas);
+    - su anillo de vecinas válidas es un plano: residuo RMS <= thr/2;
+    - TODA la componente queda más de thr por encima (pico) o por debajo (pozo) de ese plano.
+    Así se conservan talwegs, cunetas y crestas (componentes lineales largas) y las esquinas de
+    plataformas o taludes (su anillo mezcla dos alturas y no es un plano), y la prueba es correcta
+    en ladera (el plano sigue la pendiente). Devuelve la máscara a corregir y cuántas componentes
+    se conservaron como relieve."""
+    lab, n = ndimage.label(cand & valid, structure=np.ones((3, 3)))
+    if not n:
+        return np.zeros_like(cand, dtype=bool), 0
+    size = np.bincount(lab.ravel(), minlength=n + 1)
+    ring_lab = ndimage.grey_dilation(lab, size=(3, 3))
+    ring = (lab == 0) & (ring_lab > 0) & valid
+    rl = ring_lab[ring]
+    rr, cc = np.nonzero(ring)
+    zr = z[ring]
+    cnt = np.bincount(rl, minlength=n + 1).astype(float)
+    safe = np.maximum(cnt, 1)
+    r0, c0 = np.bincount(rl, rr, n + 1) / safe, np.bincount(rl, cc, n + 1) / safe   # centrado por anillo
+    x, y = cc - c0[rl], rr - r0[rl]
+    S = lambda w: np.bincount(rl, w, n + 1)  # noqa: E731
+    A = np.stack([np.stack([S(x * x), S(x * y), S(x)], -1), np.stack([S(x * y), S(y * y), S(y)], -1),
+                  np.stack([S(x), S(y), cnt], -1)], -2)
+    rhs = np.stack([S(x * zr), S(y * zr), S(zr)], -1)
+    good = cnt >= 5
+    good &= np.abs(np.linalg.det(np.where(good[:, None, None], A, np.eye(3)))) > 1e-9
+    coef = np.zeros((n + 1, 3))
+    coef[good] = np.linalg.solve(A[good], rhs[good][..., None])[..., 0]
+    res_ring = zr - (coef[rl, 0] * x + coef[rl, 1] * y + coef[rl, 2])
+    rms = np.sqrt(np.bincount(rl, res_ring ** 2, n + 1) / safe)
+    ir, ic = np.nonzero(lab)
+    il = lab[ir, ic]
+    dz = z[ir, ic] - (coef[il, 0] * (ic - c0[il]) + coef[il, 1] * (ir - r0[il]) + coef[il, 2])
+    if sign > 0:
+        stand = ndimage.minimum(dz, il, np.arange(n + 1)) if il.size else np.zeros(n + 1)
+        stand = np.asarray(stand) > thr
+    else:
+        stand = ndimage.maximum(dz, il, np.arange(n + 1)) if il.size else np.zeros(n + 1)
+        stand = np.asarray(stand) < -thr
+    ok = good & (size <= DESPIKE_MAX_CELLS) & (rms <= thr / 2) & stand
+    ok[0] = False
+    return ok[lab], int(n - ok[1:].sum())
+
+
 def refine(dtm: Path, out: Path, despike_threshold: float, despike_window: int,
            smooth: str, sigma: float, max_change: float | None) -> dict[str, Any]:
     with rasterio.open(dtm) as ds:
@@ -268,11 +318,23 @@ def refine(dtm: Path, out: Path, despike_threshold: float, despike_window: int,
         win = max(3, int(despike_window) | 1)
         med = _nan_filter(z, valid, "median", win)
         resid = z - med
-        spikes = valid & (resid > despike_threshold)
-        pits = valid & (resid < -despike_threshold)
-        z = np.where(spikes | pits, med, z)
+        spikes, kept_hi = _isolated(z, valid, resid > despike_threshold, despike_threshold, +1)
+        pits, kept_lo = _isolated(z, valid, resid < -despike_threshold, despike_threshold, -1)
+        rejected = kept_hi + kept_lo
+        fixed = spikes | pits
+        big = fixed & (np.abs(med - z) > 1.0)
+        rr, cc = np.nonzero(big)
+        order = np.argsort(-np.abs((med - z)[rr, cc]))[:100]
+        big_list = [{"x": round(float(transform.c + (c + 0.5) * transform.a), 2),
+                     "y": round(float(transform.f + (r + 0.5) * transform.e), 2),
+                     "dz_m": round(float(med[r, c] - z[r, c]), 3)} for r, c in zip(rr[order], cc[order])]
+        z = np.where(fixed, med, z)
         report["despike"] = {"window_px": win, "threshold_m": despike_threshold,
-                             "spikes_removed": int(spikes.sum()), "pits_removed": int(pits.sum())}
+                             "max_component_cells": DESPIKE_MAX_CELLS,
+                             "spikes_removed": int(spikes.sum()), "pits_removed": int(pits.sum()),
+                             "candidates_kept_as_relief": rejected,
+                             "corrections_gt_1m": int(big.sum()),
+                             "corrections_gt_1m_list": big_list}
 
     if smooth != "none":
         sm = _nan_filter(z, valid, smooth, sigma)

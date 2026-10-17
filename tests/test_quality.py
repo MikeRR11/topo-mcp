@@ -253,3 +253,29 @@ def test_volume_footprint_without_polygon_h18():
     holed = _box_raster(tmp / "irregular_hueco.tif", z)
     with pytest.raises(ToolError, match="cubriría"):
         s.compute_volume(str(holed), base_elevation=100.0)
+
+
+def test_despike_keeps_real_relief_h21(tmp_path):
+    """H21: el despike corrige picos y pozos aislados, pero no talwegs, cunetas, crestas ni esquinas."""
+    n = 60
+    X = np.tile(np.arange(n) + 0.5, (n, 1)); Y = np.tile((np.arange(n) + 0.5)[:, None], (1, n))
+    cases = {"cauce_V_40": 100 + 0.4 * np.abs(X - 30.0) + 0.01 * Y, "cresta_40": 100 - 0.4 * np.abs(X - 30.0)}
+    plat = np.full((n, n), 100.0); plat[20:40, 20:40] = 101.0; cases["plataforma_1m"] = plat
+    cun = np.full((n, n), 100.0); cun[:, 30] = 99.5; cases["cuneta_0_5m"] = cun
+    for name, z in cases.items():
+        rep = json.loads(s.refine_dtm(str(_box_raster(tmp_path / f"{name}.tif", z, res=1.0)), despike_threshold=0.3)[1])
+        assert rep["cells_changed"] == 0, (name, rep["despike"], rep["max_raise_m"], rep["max_lower_m"])
+    # Picos y pozos reales sobre una ladera del 40 %: se corrigen
+    z = 100 + 0.4 * X
+    z[10, 10] += 2.0; z[30:32, 30:32] += 1.0; z[45, 15] -= 1.5
+    rep = json.loads(s.refine_dtm(str(_box_raster(tmp_path / "ladera_picos.tif", z, res=1.0)), despike_threshold=0.3)[1])
+    assert rep["despike"]["spikes_removed"] == 5 and rep["despike"]["pits_removed"] == 1, rep["despike"]
+    with rasterio.open(rep["file"]) as ds:
+        z2 = ds.read(1)
+    assert abs(z2[10, 10] - (100 + 0.4 * 10.5)) < 0.3 and abs(z2[45, 15] - (100 + 0.4 * 15.5)) < 0.3
+    # Las correcciones > 1 m (el pico de 2 m y el pozo de 1,5 m) se listan con su posición
+    big = {(c["x"], c["y"]): c["dz_m"] for c in rep["despike"]["corrections_gt_1m_list"]}
+    assert rep["despike"]["corrections_gt_1m"] == 2 and big[(1010.5, 1989.5)] == pytest.approx(-2.0, abs=0.05)
+    assert big[(1015.5, 1954.5)] == pytest.approx(1.5, abs=0.05)
+    # Por defecto no hay despike
+    assert "despike" not in json.loads(s.refine_dtm(str(_box_raster(tmp_path / "def.tif", z, res=1.0)))[1])

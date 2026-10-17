@@ -785,12 +785,16 @@ def analyze_gaps(path: str, resolution: float = 1.0,
 
 
 @tool(structured_output=False)
-def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3,
+def refine_dtm(dtm: str, despike_threshold: float = 0.0, despike_window: int = 3,
                smooth: Literal["none", "gaussian", "median"] = "none", sigma: float = 1.0,
                max_change: float | None = 0.10, allow_unknown_crs: bool = False) -> list[Any]:
     """Refina un MDT existente y genera uno nuevo (el original no cambia):
-    - Despike: reemplaza por la mediana local las celdas que se apartan más de despike_threshold (m)
-      de su entorno (picos por vegetación baja mal clasificada, pozos por multitrayectoria).
+    - Despike (desactivado por defecto; actívalo con despike_threshold > 0, p. ej. 0,3 m): corrige
+      con la mediana local los picos y pozos AISLADOS, es decir, grupos de hasta 4 celdas que sobresalen
+      más de despike_threshold sobre todas sus vecinas: arbustos tomados como suelo, pozos por
+      multitrayectoria. Conserva talwegs, cunetas, crestas y esquinas de plataformas, que son relieve
+      real. Revisa el mapa de cambios. Las correcciones de más de 1 m se listan con su posición
+      (despike.corrections_gt_1m_list): revísalas antes de entregar; pueden ser sumideros o pozos reales.
     - Suavizado: gaussian (sigma en celdas) o median (ventana = sigma) para reducir rugosidad.
     - max_change (m): tope de cambio vertical por celda del suavizado, para no salirse de la
       tolerancia del levantamiento. None = sin tope.
