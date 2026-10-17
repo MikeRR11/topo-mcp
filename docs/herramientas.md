@@ -45,8 +45,14 @@ Estadísticas de un ráster (MDT/MDS): tamaño, resolución, CRS, rango de cotas
 
 Asigna y/o transforma el sistema de coordenadas.
 - assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
-- target_crs: transforma las coordenadas a otro CRS. Admite compuestos para alturas, p. ej. 'EPSG:9377+5773'.
-Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen Nacional), 'EPSG:32618' (WGS84 UTM 18N).
+- target_crs: transforma las coordenadas a otro CRS. Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen
+  Nacional), 'EPSG:32618' (WGS84 UTM 18N).
+Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (geoide oficial
+QGeoidCOL2023); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
+compuesto solo si conoces el tipo de altura real de la nube. Si cambia el tipo de altura
+(elipsoidal <-> normal/ortométrica) y falta la rejilla, falla en vez de dejar Z igual; si la nube
+no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
+EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|

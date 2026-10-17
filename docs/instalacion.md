@@ -75,6 +75,20 @@ Ubicación de la configuración: Windows `%APPDATA%\Claude\`, macOS `~/Library/A
 topo-mcp-setup all --wait --relaunch
 ```
 
+## Rejillas de geoide (alturas en Colombia)
+
+Para pasar alturas elipsoidales (GNSS, DJI) a alturas normales del datum vertical oficial de Colombia hay que instalar la rejilla del geoide. El datum es COLGVD2023 (`EPSG:11513`; compuesto con Origen Nacional: `EPSG:9377+11513` o `EPSG:11895`), y su modelo, QGeoidCOL2023 del IGAC. Esta rejilla no viene con el entorno ni con el repositorio.
+
+```bash
+projsync --file co_igac_QGeoidCOL2023.tif
+```
+
+`projsync` necesita conexión. Si no la tienes, descarga `https://cdn.proj.org/co_igac_QGeoidCOL2023.tif`, que tiene licencia abierta, y cópiala en la carpeta `Library\share\proj` del entorno conda (en Linux y macOS, `share/proj`). `PROJ_NETWORK` puede seguir desactivado.
+
+- **Sin la rejilla**, `reproject` hacia `EPSG:9377+11513` falla con un error que indica qué archivo falta. Así no deja Z sin cambiar con una etiqueta falsa. Pasa lo mismo con cualquier transformación vertical que necesite una rejilla ausente; por ejemplo, EGM96 necesita `us_nga_egm96_15.tif`.
+- **Si la nube no declara el tipo de altura** (CRS solo horizontal), declara antes su CRS real con `reproject(assign_crs=...)`. Para alturas elipsoidales usa un CRS 3D: `EPSG:4979` (WGS 84) o `EPSG:20045` (MAGNA-SIRGAS 2018). El tipo de altura nunca se supone.
+- La ondulación de QGeoidCOL2023 va de unos 0 m en el nororiente a más de 20 m en el suroccidente. Por ejemplo, en Bogotá h = 2600 m equivale a H = 2576,64 m. La rejilla no cubre San Andrés.
+
 ## Variables de entorno opcionales
 
 | Variable | Uso |

@@ -23,7 +23,7 @@ from . import __version__  # noqa: E402
 from . import pdal_engine as eng  # noqa: E402
 import numpy as np  # noqa: E402
 
-from . import batch, ground, noise, profiles, progress, quality, render, terrain, viewers  # noqa: E402
+from . import batch, ground, noise, profiles, progress, quality, render, terrain, vertical, viewers  # noqa: E402
 from .workspace import (RASTER_EXTS, ToolError, new_output, output_dir,  # noqa: E402
                         read_jobs, resolve_input, log_job, sibling_output)
 
@@ -177,13 +177,22 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
               output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
     """Asigna y/o transforma el sistema de coordenadas.
     - assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
-    - target_crs: transforma las coordenadas a otro CRS. Admite compuestos para alturas, p. ej. 'EPSG:9377+5773'.
-    Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen Nacional), 'EPSG:32618' (WGS84 UTM 18N)."""
+    - target_crs: transforma las coordenadas a otro CRS. Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen
+      Nacional), 'EPSG:32618' (WGS84 UTM 18N).
+    Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (geoide oficial
+    QGeoidCOL2023); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
+    compuesto solo si conoces el tipo de altura real de la nube. Si cambia el tipo de altura
+    (elipsoidal <-> normal/ortométrica) y falta la rejilla, falla en vez de dejar Z igual; si la nube
+    no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
+    EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió."""
     params = dict(locals())
     if not target_crs and not assign_crs:
         raise ToolError("Indica target_crs, assign_crs o ambos.")
     started = time.time()
     p = resolve_input(path)
+    vinfo = None
+    if target_crs:
+        vinfo = vertical.check_transform(assign_crs or eng.srs_of_cloud(p), target_crs)
     stages: list[dict] = [_reader(p, assign_crs)]
     if target_crs:
         stages.append({"type": "filters.reprojection", "out_srs": target_crs})
@@ -199,7 +208,24 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
         extra = {"scale_x": xy_scale, "scale_y": xy_scale, "scale_z": 0.001,
                  "offset_x": "auto", "offset_y": "auto", "offset_z": "auto"}
     stages.append(eng.writer_for(out, extra))
-    return _execute("reproject", params, [p], stages, out, started)
+    if not (vinfo and vinfo["vertical_change"]):
+        return _execute("reproject", params, [p], stages, out, started)
+    result = _execute("reproject", params, [p], stages, out, started, log=False)
+    # Comprobación posterior: con cambio de tipo de altura, Z tiene que haber cambiado (H17).
+    import numpy as np
+    n = 1000
+    z_in, z_out = (eng.run([{**_reader(f), "count": n}], keep_arrays=True)["pipeline"].arrays[0]["Z"]
+                   for f in (p, out))
+    dz = z_out[:n] - z_in[:n]
+    vinfo["dz_m"] = {"mean": round(float(dz.mean()), 4), "min": round(float(dz.min()), 4),
+                     "max": round(float(dz.max()), 4), "points_checked": int(dz.size)}
+    if np.all(np.abs(dz) < 1e-4):
+        out.unlink(missing_ok=True)
+        raise ToolError(f"La transformación vertical {vinfo['source_heights']} -> {vinfo['target_heights']} "
+                        "dejó Z sin cambiar (PROJ usó una operación aproximada). Se borró la salida.")
+    result["vertical"] = vinfo
+    log_job("reproject", params, [p], [out], pipeline=stages, result=result, started=started)
+    return result
 
 
 @tool()
