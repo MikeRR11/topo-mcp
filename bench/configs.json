@@ -140,5 +140,14 @@
     },
     "dtm": {},
     "_nota": "E0 restringido a pendiente > 150 %"
+  },
+  "actual_con_above_ground": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "above_ground": {},
+    "dtm": {},
+    "_nota": "como el flujo completo: classify_above_ground antes del MDT (bajo edificios se interpola)"
   }
 }

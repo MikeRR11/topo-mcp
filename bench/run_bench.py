@@ -233,6 +233,13 @@ def run_tile(tile: dict, cfg: dict, cache: Path) -> dict:
         for d, v in zip((_ground.AXELSSON_DEFAULTS, _ground.ENVELOPE_DEFAULTS), saved):
             d.clear(); d.update(v)
     timings["classify_ground_s"] = round(time.time() - t, 1)
+    if "above_ground" in cfg:
+        # Opcional: como el flujo completo, clasifica sobre el suelo (vegetación y edificios) antes del
+        # MDT, de modo que bajo los edificios se interpola (ocluido_edificacion) en vez de enmascarar.
+        # No cambia la clase 2: la clasificación puntuada es la misma.
+        t = time.time()
+        g = {**g, "output": s.classify_above_ground(g["output"], **cfg["above_ground"])["output"]}
+        timings["classify_above_ground_s"] = round(time.time() - t, 1)
     t = time.time()
     d = s.create_surface(g["output"], kind="dtm", resolution=1.0, **cfg.get("dtm", {}))
     timings["create_surface_s"] = round(time.time() - t, 1)
