@@ -349,6 +349,7 @@ def classify_ground(path: str,
                     reset_classes: bool = True, last_returns_only: bool = True,
                     refine_ground: bool = True, refine_cell: float | None = None,
                     refine_threshold: float | None = None, pit_threshold: float | None = None,
+                    refine_algorithm: Literal["envelope", "axelsson"] | None = None,
                     neighbors: list[str] | Literal["auto", "none"] = "none", buffer_m: float = 50.0,
                     allow_unknown_crs: bool = False,
                     output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
@@ -370,6 +371,12 @@ def classify_ground(path: str,
       del entorno pasan a ruido (7). En la validación PNOA (montaña con bosque) bajó el sesgo del
       MDT de +11 cm a ~0 y el p95 del error de 0,60 a 0,31 m. Usa refine_threshold mayor (0,25-0,3)
       si el suelo real es muy rugoso (pedregales, cultivos en surco).
+    - refine_algorithm (EXPERIMENTAL, no recomendado para entregables): None/'envelope' = el
+      refinamiento descrito arriba (por defecto). 'axelsson' = grupos de puntos bajos, prueba de
+      pozos con plano local (respeta vaguadas), densificación progresiva del TIN y salvaguarda de
+      pendiente. En PNOA (montaña con bosque) baja el p95 del MDT (0,32 -> 0,27 m y 0,37 -> 0,26 m)
+      pero triplica el suelo falso a más de 1 m sobre el terreno (vegetación), y es ~7 veces más
+      lento. Ver ground.py y bench/README.md.
     - last_returns_only (por defecto): solo el último retorno de cada pulso puede ser suelo.
       Es una salvaguarda: en datos PNOA no cambió el resultado (los filtros ya elegían últimos
       retornos), y no resuelve el matorral denso, que suele dar retornos únicos. No afecta a nubes
@@ -451,7 +458,8 @@ def classify_ground(path: str,
     refine_info = None
     if refine_ground:
         j.step("Refinamiento contra la envolvente inferior", 0.7)
-        refine_info = ground.refine(arr, refine_cell, refine_threshold, pit_threshold)
+        refine_info = ground.refine(arr, refine_cell, refine_threshold, pit_threshold,
+                                    algorithm=refine_algorithm or "envelope")
     buffer_info = None
     if nb_files:
         keep = arr["TopoBuffer"] == 0

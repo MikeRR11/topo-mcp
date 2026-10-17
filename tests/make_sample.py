@@ -89,6 +89,33 @@ def make(path: Path, seed: int = 1, spacing: float = 0.5, mound: float = 0.0, ga
     return path
 
 
+def ground_array(kind: str, seed: int = 0, size: float = 80.0, density: float = 4.0,
+                 slope: float = 1.0) -> np.ndarray:
+    """Array estructurado (X, Y, Z, Classification=2) de un terreno sintético para probar el
+    refinamiento de suelo sin PDAL. kind:
+    - "valley": valle en V a lo largo de X (thalweg en y = size/2), flancos con ``slope`` m/m.
+    - "crest": cresta (V invertida) a lo largo de X.
+    - "flat": plano casi horizontal."""
+    rng = np.random.default_rng(seed)
+    n = int(size * size * density)
+    x = X0 + rng.uniform(0, size, n)
+    y = Y0 + rng.uniform(0, size, n)
+    u = np.abs(y - (Y0 + size / 2))
+    base = 1000 + 0.05 * (x - X0)
+    if kind == "valley":
+        z = base + slope * u
+    elif kind == "crest":
+        z = base - slope * u
+    elif kind == "flat":
+        z = base + 0.02 * (y - Y0)
+    else:
+        raise ValueError(kind)
+    z = z + rng.normal(0, 0.02, n)
+    a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1")])
+    a["X"], a["Y"], a["Z"], a["Classification"] = x, y, z, 2
+    return a
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("sample_data/terreno.laz")
     print(make(out, gaps="--gaps" in sys.argv))
