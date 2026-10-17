@@ -130,7 +130,8 @@ def dz_stats(e: np.ndarray) -> dict:
             "pct_gt_0_5m": round(100 * float((a > 0.5).mean()), 3), "pct_gt_1m": round(100 * float((a > 1).mean()), 3)}
 
 
-def dtm_metrics(ours_tif: Path, ref_tif: Path, ref_cls: np.ndarray, ref_xy: np.ndarray) -> dict:
+def dtm_metrics(ours_tif: Path, ref_tif: Path, ref_cls: np.ndarray, ref_xy: np.ndarray,
+                our_ground_xy: np.ndarray | None = None) -> dict:
     with rasterio.open(ours_tif) as a, rasterio.open(ref_tif) as r:
         if (a.transform != r.transform or a.shape != r.shape) and not ALLOW_GRID_MISMATCH:
             raise RuntimeError(f"Rejilla distinta de la referencia (H11): propia {a.shape} {tuple(a.transform)[:6]}, "
@@ -156,6 +157,23 @@ def dtm_metrics(ours_tif: Path, ref_tif: Path, ref_cls: np.ndarray, ref_xy: np.n
     np.add.at(vegc, (row[ok], col[ok]), np.isin(ref_cls[ok], (3, 4, 5)))
     forest = vegc / np.maximum(allc, 1) > 0.5
     out = {"total": dz_stats(d[valid]), "interior": dz_stats(d[valid & interior]), "borde": dz_stats(d[valid & ~interior])}
+    # Cobertura: % de celdas con cota propia donde la referencia tiene cota. Las métricas solo
+    # miden celdas válidas: más cobertura con celdas difíciles puede empeorarlas, y menos (enmascarar)
+    # mejorarlas. Hay que leerlas juntas.
+    ref_ok = ~np.ma.getmaskarray(zr)
+    own_ok = ~np.ma.getmaskarray(za)
+    out["cobertura_pct"] = {k: round(100 * float((own_ok & ref_ok & m).sum()) / max(int((ref_ok & m).sum()), 1), 3)
+                            for k, m in (("total", np.ones_like(valid)), ("interior", interior))}
+    # Poblaciones del interior: «medidas» (la celda tiene suelo propio, confianza = 0) e
+    # «interpoladas» (sin suelo propio). Un cambio de política de enmascarado solo debe mover las
+    # interpoladas y la cobertura; un cambio de calidad mueve también las medidas.
+    if our_ground_xy is not None:
+        col = np.floor((our_ground_xy[:, 0] - T.c) / T.a).astype(int)
+        row = np.floor((our_ground_xy[:, 1] - T.f) / T.e).astype(int)
+        ok = (row >= 0) & (row < h) & (col >= 0) & (col < w)
+        measured = np.zeros((h, w), dtype=bool); measured[row[ok], col[ok]] = True
+        out["interior_medidas"] = dz_stats(d[valid & interior & measured])
+        out["interior_interpoladas"] = dz_stats(d[valid & interior & ~measured])
     for lbl, (lo, hi) in SLOPE_BINS.items():
         out[lbl] = dz_stats(d[valid & interior & (slope >= lo) & (slope < hi)])
     # En pendiente > 100 % el error vertical es engañoso: error horizontal equivalente |dz|/tan(α)
@@ -227,7 +245,7 @@ def score(src: Path, ref_dtm: Path, cloud: Path, dtm: Path) -> dict:
                                "ruido_CNIG_como_suelo": noise_as_ground(ref_cls, our_cls, ref_xy, ref_dtm, sp),
                                "tipo_II_altura": commission_height(ref_cls, our_cls, ref_xy, ref_dtm, sp),
                                "edificios_ref": buildings_footprint(ref_cls, our_cls, ref_xy, ref_dtm, dtm)},
-            "dtm": dtm_metrics(dtm, ref_dtm, ref_cls, ref_xy)}
+            "dtm": dtm_metrics(dtm, ref_dtm, ref_cls, ref_xy, our_xy[our_cls == 2, :2])}
 
 
 def buildings_footprint(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dtm: Path, our_dtm: Path,
@@ -352,6 +370,8 @@ def rescore(result_json: Path) -> None:
     res["rescored"] = datetime.now().isoformat(timespec="seconds")
     res["rescored_commit"] = git_state()
     out = result_json.with_name(result_json.stem + "_rescored.json")
+    if out.exists():  # nunca sobrescribir un resultado anterior (puede estar en git)
+        out = result_json.with_name(f"{result_json.stem}_rescored_{datetime.now():%Y%m%d_%H%M%S}.json")
     out.write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     print("resultado:", out)
 
@@ -360,7 +380,7 @@ def _print(r: dict) -> None:
     c, di = r["classification"], r["dtm"]["interior"]
     print(f"   {r['tile']}: kappa {c['kappa']}  tipo I {c['tipo_I_pct']} %  tipo II {c['tipo_II_pct']} %  |  interior: "
           f"sesgo {di['bias_m']}  NMAD {di['nmad_m']}  RMSE {di['rmse_m']}  p95 {di['p95_abs_m']}  máx {di['max_abs_m']}  "
-          f">1 m {di['pct_gt_1m']} %", flush=True)
+          f">1 m {di['pct_gt_1m']} %  cobertura {r['dtm'].get('cobertura_pct', {}).get('interior')} %", flush=True)
     for k, v in c.get("por_pendiente", {}).items():
         print(f"      {k:<20} tipo I {v['tipo_I_pct']:>6} %  tipo II {v['tipo_II_pct']:>6} %", flush=True)
     ng = c.get("ruido_CNIG_como_suelo")
@@ -374,6 +394,10 @@ def _print(r: dict) -> None:
         print(f"      edificios ref (+{eb['buffer_m']} m): dentro tipo I {di_['tipo_I_pct']} %  tipo II {di_['tipo_II_pct']} %  |  "
               f"fuera tipo I {fu_['tipo_I_pct']} %  tipo II {fu_['tipo_II_pct']} %  |  clase 6 como suelo "
               f"{eb['clase_6_como_suelo_pct']} %  MDT sin dato bajo edificios {eb['mdt_sin_dato_bajo_edificios_pct']}", flush=True)
+    dm, dp = r["dtm"].get("interior_medidas"), r["dtm"].get("interior_interpoladas")
+    if dm and dp:
+        print(f"      MDT interior medidas: {dm['cells']} celdas  p95 {dm.get('p95_abs_m')}  >1 m {dm.get('pct_gt_1m')} %  |  "
+              f"interpoladas: {dp['cells']} celdas  p95 {dp.get('p95_abs_m')}  >1 m {dp.get('pct_gt_1m')} %", flush=True)
     th = c.get("tipo_II_altura")
     if th:
         print(f"      tipo II por altura sobre MDT ref: {th['puntos']} pts  h<=0,3 m {th['h_le_0_3m']['puntos']} "
