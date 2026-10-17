@@ -1,0 +1,447 @@
+{
+ "date": "2026-10-16T19:46:12",
+ "cpu_logical": 16,
+ "note": "Caché de archivos del sistema caliente; un proceso nuevo por repetición.",
+ "tiles": {
+  "4512": {
+   "reps": [
+    {
+     "total_wall_s": 132.01,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 32.76,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 12.21,
+        "noise.statistical": 8.82,
+        "pdal_engine.read_cloud": 6.05,
+        "pdal_engine.write_array": 5.25,
+        "pdal_engine.quickinfo": 0.06,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.37
+      },
+      "classify_ground": {
+       "wall_s": 44.35,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.write_array": 14.92,
+        "pdal_engine.read_arrays": 14.29,
+        "ground.refine": 5.24,
+        "pdal_engine.class_counts": 4.35,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 5.48
+      },
+      "create_surface": {
+       "wall_s": 46.64,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "quality.write_gaps_vector": 23.53,
+        "pdal_engine.run": 9.11,
+        "quality.analyze": 8.63,
+        "pdal_engine.class_counts": 4.26,
+        "terrain.raster_stats": 0.07,
+        "terrain.fill_nodata": 0.07,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.02
+       },
+       "other_s": 0.9
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 3.85,
+      "points": 12683830,
+      "lazrs_read_raw_s": 3.14
+     }
+    },
+    {
+     "total_wall_s": 131.13,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 29.92,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 12.52,
+        "noise.statistical": 8.68,
+        "pdal_engine.write_array": 4.97,
+        "pdal_engine.read_cloud": 3.36,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.32
+      },
+      "classify_ground": {
+       "wall_s": 44.2,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.read_arrays": 14.63,
+        "pdal_engine.write_array": 14.56,
+        "ground.refine": 5.28,
+        "pdal_engine.class_counts": 4.62,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 5.04
+      },
+      "create_surface": {
+       "wall_s": 48.67,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "quality.write_gaps_vector": 24.47,
+        "pdal_engine.run": 9.29,
+        "quality.analyze": 9.14,
+        "pdal_engine.class_counts": 4.56,
+        "terrain.fill_nodata": 0.07,
+        "terrain.raster_stats": 0.07,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.02
+       },
+       "other_s": 1.0
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 3.83,
+      "points": 12683830,
+      "lazrs_read_raw_s": 3.28
+     }
+    },
+    {
+     "total_wall_s": 129.71,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 28.85,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 12.03,
+        "noise.statistical": 8.16,
+        "pdal_engine.write_array": 4.99,
+        "pdal_engine.read_cloud": 3.29,
+        "pdal_engine.quickinfo": 0.06,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.32
+      },
+      "classify_ground": {
+       "wall_s": 44.62,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.write_array": 15.04,
+        "pdal_engine.read_arrays": 14.59,
+        "ground.refine": 5.49,
+        "pdal_engine.class_counts": 4.53,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 4.89
+      },
+      "create_surface": {
+       "wall_s": 47.23,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "quality.write_gaps_vector": 23.98,
+        "pdal_engine.run": 9.33,
+        "quality.analyze": 8.67,
+        "pdal_engine.class_counts": 4.15,
+        "terrain.fill_nodata": 0.07,
+        "terrain.raster_stats": 0.06,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.01
+       },
+       "other_s": 0.9
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 4.49,
+      "points": 12683830,
+      "lazrs_read_raw_s": 3.32
+     }
+    }
+   ],
+   "median": {
+    "total_wall_s": 131.13,
+    "total_cpu_s": 0.0,
+    "peak_rss_gb": 0.0,
+    "tools": {
+     "clean_noise": {
+      "wall_s": 29.92,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "noise.statistical": 8.68,
+       "pdal_engine.quickinfo": 0.06,
+       "pdal_engine.read_cloud": 3.36,
+       "pdal_engine.run_on_array": 12.21,
+       "pdal_engine.summarize_output": 0.0,
+       "pdal_engine.write_array": 4.99
+      },
+      "other_s": 0.32
+     },
+     "classify_ground": {
+      "wall_s": 44.35,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "ground.refine": 5.28,
+       "pdal_engine.class_counts": 4.53,
+       "pdal_engine.quickinfo": 0.07,
+       "pdal_engine.read_arrays": 14.59,
+       "pdal_engine.summarize_output": 0.0,
+       "pdal_engine.write_array": 14.92
+      },
+      "other_s": 5.04
+     },
+     "create_surface": {
+      "wall_s": 47.23,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "pdal_engine.class_counts": 4.26,
+       "pdal_engine.quickinfo": 0.05,
+       "pdal_engine.run": 9.29,
+       "quality.analyze": 8.67,
+       "quality.write_gaps_vector": 23.98,
+       "quality.write_raster": 0.02,
+       "terrain.fill_nodata": 0.07,
+       "terrain.raster_stats": 0.07
+      },
+      "other_s": 0.9
+     }
+    }
+   }
+  },
+  "4515": {
+   "reps": [
+    {
+     "total_wall_s": 129.68,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 34.85,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 13.77,
+        "noise.statistical": 9.04,
+        "pdal_engine.write_array": 5.85,
+        "pdal_engine.read_cloud": 5.77,
+        "pdal_engine.quickinfo": 0.06,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.36
+      },
+      "classify_ground": {
+       "wall_s": 50.85,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.read_arrays": 17.09,
+        "pdal_engine.write_array": 16.82,
+        "ground.refine": 5.83,
+        "pdal_engine.class_counts": 5.15,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 5.89
+      },
+      "create_surface": {
+       "wall_s": 34.07,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run": 10.04,
+        "quality.analyze": 9.56,
+        "quality.write_gaps_vector": 7.92,
+        "pdal_engine.class_counts": 5.21,
+        "terrain.fill_nodata": 0.07,
+        "terrain.raster_stats": 0.06,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.02
+       },
+       "other_s": 1.14
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 4.39,
+      "points": 14602693,
+      "lazrs_read_raw_s": 4.15
+     }
+    },
+    {
+     "total_wall_s": 123.42,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 31.79,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 13.16,
+        "noise.statistical": 9.12,
+        "pdal_engine.write_array": 5.53,
+        "pdal_engine.read_cloud": 3.54,
+        "pdal_engine.quickinfo": 0.06,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.37
+      },
+      "classify_ground": {
+       "wall_s": 48.58,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.write_array": 16.73,
+        "pdal_engine.read_arrays": 15.39,
+        "pdal_engine.class_counts": 5.33,
+        "ground.refine": 5.09,
+        "pdal_engine.quickinfo": 0.07,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 5.97
+      },
+      "create_surface": {
+       "wall_s": 33.16,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run": 10.07,
+        "quality.analyze": 9.42,
+        "quality.write_gaps_vector": 7.4,
+        "pdal_engine.class_counts": 4.83,
+        "terrain.fill_nodata": 0.07,
+        "terrain.raster_stats": 0.06,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.01
+       },
+       "other_s": 1.24
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 4.5,
+      "points": 14602693,
+      "lazrs_read_raw_s": 3.92
+     }
+    },
+    {
+     "total_wall_s": 128.96,
+     "total_cpu_s": 0.0,
+     "peak_rss_gb": 0.0,
+     "tools": {
+      "clean_noise": {
+       "wall_s": 34.78,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run_on_array": 14.55,
+        "noise.statistical": 10.04,
+        "pdal_engine.write_array": 6.09,
+        "pdal_engine.read_cloud": 3.68,
+        "pdal_engine.quickinfo": 0.06,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 0.37
+      },
+      "classify_ground": {
+       "wall_s": 50.81,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.write_array": 17.27,
+        "pdal_engine.read_arrays": 16.47,
+        "pdal_engine.class_counts": 5.41,
+        "ground.refine": 5.23,
+        "pdal_engine.quickinfo": 0.08,
+        "pdal_engine.summarize_output": 0.0
+       },
+       "other_s": 6.34
+      },
+      "create_surface": {
+       "wall_s": 33.88,
+       "cpu_s": 0.0,
+       "cores_used": 0.0,
+       "parts_exclusive_s": {
+        "pdal_engine.run": 10.41,
+        "quality.analyze": 9.5,
+        "quality.write_gaps_vector": 7.4,
+        "pdal_engine.class_counts": 5.15,
+        "terrain.fill_nodata": 0.07,
+        "terrain.raster_stats": 0.07,
+        "pdal_engine.quickinfo": 0.05,
+        "quality.write_raster": 0.01
+       },
+       "other_s": 1.2
+      }
+     },
+     "io_probe": {
+      "pdal_read_raw_s": 4.5,
+      "points": 14602693,
+      "lazrs_read_raw_s": 3.62
+     }
+    }
+   ],
+   "median": {
+    "total_wall_s": 128.96,
+    "total_cpu_s": 0.0,
+    "peak_rss_gb": 0.0,
+    "tools": {
+     "clean_noise": {
+      "wall_s": 34.78,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "noise.statistical": 9.12,
+       "pdal_engine.quickinfo": 0.06,
+       "pdal_engine.read_cloud": 3.68,
+       "pdal_engine.run_on_array": 13.77,
+       "pdal_engine.summarize_output": 0.0,
+       "pdal_engine.write_array": 5.85
+      },
+      "other_s": 0.37
+     },
+     "classify_ground": {
+      "wall_s": 50.81,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "ground.refine": 5.23,
+       "pdal_engine.class_counts": 5.33,
+       "pdal_engine.quickinfo": 0.07,
+       "pdal_engine.read_arrays": 16.47,
+       "pdal_engine.summarize_output": 0.0,
+       "pdal_engine.write_array": 16.82
+      },
+      "other_s": 5.97
+     },
+     "create_surface": {
+      "wall_s": 33.88,
+      "cores_used": 0.0,
+      "parts_exclusive_s": {
+       "pdal_engine.class_counts": 5.15,
+       "pdal_engine.quickinfo": 0.05,
+       "pdal_engine.run": 10.07,
+       "quality.analyze": 9.5,
+       "quality.write_gaps_vector": 7.4,
+       "quality.write_raster": 0.01,
+       "terrain.fill_nodata": 0.07,
+       "terrain.raster_stats": 0.06
+      },
+      "other_s": 1.2
+     }
+    }
+   }
+  }
+ }
+}
