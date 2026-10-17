@@ -254,6 +254,7 @@ def write_gaps_vector(path: Path, labels: np.ndarray, gaps: list[dict], transfor
         layer.CreateField(ogr.FieldDefn(name, typ))
     layer.ResetReading()
     feats = list(layer)
+    layer.StartTransaction()
     for f in feats:
         g = info.get(f.GetField("gap_id"))
         if g:
@@ -262,6 +263,7 @@ def write_gaps_vector(path: Path, labels: np.ndarray, gaps: list[dict], transfor
             f.SetField("dist_max_m", g["max_interp_dist_m"])
             f.SetField("accion", g["action"])
             layer.SetFeature(f)
+    layer.CommitTransaction()
     ds = None
     return path
 
@@ -353,6 +355,9 @@ def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transf
         layer.CreateField(ogr.FieldDefn(name, typ))
     info = {zz["id"]: zz for zz in zones}
     layer.ResetReading()
+    # Una sola transacción: al abrir el GPKG en modo actualización, cada SetFeature confirmaba por
+    # separado (0,1 s por polígono: 167 s con 1677 polígonos en una tesela urbana).
+    layer.StartTransaction()
     for f in list(layer):
         zz = info.get(f.GetField("zona_id"))
         if zz:
@@ -361,6 +366,7 @@ def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transf
                 f.SetField("densidad_relativa", zz["densidad_relativa"])
             f.SetField("aviso", "escarpe con poco suelo: revisar a mano (CloudCompare o líneas de quiebre)")
             layer.SetFeature(f)
+    layer.CommitTransaction()
     ds = None
     return path
 
