@@ -47,13 +47,14 @@ def _grid_path() -> Path | None:
     return None
 
 
-def _cloud(path: Path, srs: str, lonlat_h: list[tuple[float, float, float]]) -> Path:
+def _cloud(path: Path, srs: str, lonlat_h: list[tuple[float, float, float]], software: str = "topo-mcp") -> Path:
     a = np.zeros(len(lonlat_h), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1")])
     a["X"], a["Y"], a["Z"] = np.array(lonlat_h).T
     a["Classification"] = 2
     p = pdal.Pipeline(json.dumps([{"type": "writers.las", "filename": str(path), "a_srs": srs, "minor_version": 4,
                                    "dataformat_id": 6, "scale_x": 1e-7, "scale_y": 1e-7, "scale_z": 0.001,
-                                   "offset_x": "auto", "offset_y": "auto", "offset_z": "auto"}]), arrays=[a])
+                                   "offset_x": "auto", "offset_y": "auto", "offset_z": "auto",
+                                   "software_id": software}]), arrays=[a])
     p.execute()
     return path
 
@@ -115,3 +116,21 @@ def test_ellipsoidal_to_colgvd2023_with_grid(tmp_path):
     # Ida y vuelta: de COLGVD2023 a elipsoidal de nuevo
     back = s.reproject(out["output"], target_crs="EPSG:4979")
     assert np.allclose(_z(back["output"]), 2600.0, atol=0.001)
+
+
+def test_heights_report_h7(tmp_path):
+    """H7 «lite»: inspect_cloud informa el tipo de altura y avisa; nunca lo asigna."""
+    # Solo horizontal (como la tesela PNOA de Zaragoza, EPSG:25830): no_declarado, con aviso, sin Colombia
+    h = s.inspect_cloud(str(_cloud(tmp_path / "utm.las", "EPSG:25830", [(675000.0, 4614000.0, 250.0)])))["heights"]
+    assert h["tipo"] == "no_declarado" and "no declara" in h["aviso"] and not h["en_area_colombia"]
+    assert "Colombia" not in h["aviso"]
+    # Geográfico 3D en Bogotá, generado por DJI: elipsoidal, aviso de Colombia y heurística DJI
+    h = s.inspect_cloud(str(_cloud(tmp_path / "dji.las", "EPSG:4979", [(-74.08, 4.60, 2600.0)], "DJI Terra")))["heights"]
+    assert h["tipo"] == "elipsoidal" and h["en_area_colombia"] and "COLGVD2023" in h["aviso"] and "DJI" in h["evidencia"]
+    # Compuestos
+    assert vertical.describe_heights("EPSG:9377+11513")["tipo"] == "normal_COLGVD2023"
+    assert vertical.describe_heights("EPSG:9377+11513")["oficial_colombia"] and "aviso" not in vertical.describe_heights("EPSG:9377+11513")
+    g = vertical.describe_heights("EPSG:9377+5773")
+    assert g["tipo"] == "geoide_global" and "no es el datum vertical oficial" in g["aviso"]
+    assert vertical.describe_heights("EPSG:25830+5782")["tipo"] == "otra_gravedad"
+    assert vertical.describe_heights(None)["tipo"] == "no_declarado"

@@ -137,7 +137,10 @@ def _check_positive(**values: float) -> None:
 @tool(dashboard=False)
 def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
     """Metadatos de una nube de puntos: número de puntos, extensión, CRS, densidad,
-    dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS."""
+    dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS.
+    heights: tipo de altura (elipsoidal, normal_COLGVD2023, geoide_global, otra_gravedad o
+    no_declarado) con su evidencia y un aviso. Solo informa: nunca asigna ni convierte el tipo de
+    altura; si falta, pregúntalo al usuario."""
     p = resolve_input(path)
     qi = eng.quickinfo(p)
     b = qi.get("bounds", {})
@@ -155,6 +158,7 @@ def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
         "dimensions": [d.strip() for d in qi.get("dimensions", "").split(",")] if isinstance(qi.get("dimensions"), str) else qi.get("dimensions"),
         "crs": eng.describe_crs(crs),
     }
+    info["heights"] = vertical.describe_heights(crs, b or None, eng.header_software(p))
     if not info["crs"]["defined"]:
         info["crs_warning"] = "Sin CRS: pregunta al usuario el sistema de coordenadas antes de medir."
     elif not info["crs"]["projected"]:

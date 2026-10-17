@@ -192,6 +192,18 @@ def quickinfo(path: Path) -> dict[str, Any]:
     return info.get(reader["type"], next(iter(info.values()), {}))
 
 
+def header_software(path: Path) -> str | None:
+    """software_id de la cabecera LAS/LAZ (None en otros formatos o si no se puede leer)."""
+    if path.suffix.lower() not in (".las", ".laz"):
+        return None
+    try:
+        p = pdal.Pipeline(json.dumps([{**reader_for(path), "count": 1}]))
+        p.execute()
+        return (p.metadata["metadata"].get("readers.las", {}).get("software_id") or "").strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def srs_of_cloud(path: Path) -> CRS | None:
     try:
         srs = quickinfo(path).get("srs", {})

@@ -40,6 +40,9 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 
 Metadatos de una nube de puntos: número de puntos, extensión, CRS, densidad,
 dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS.
+heights: tipo de altura (elipsoidal, normal_COLGVD2023, geoide_global, otra_gravedad o
+no_declarado) con su evidencia y un aviso. Solo informa: nunca asigna ni convierte el tipo de
+altura; si falta, pregúntalo al usuario.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|

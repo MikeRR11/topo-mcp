@@ -62,3 +62,67 @@ def check_transform(src: Any, dst: Any) -> dict[str, Any]:
             "a la carpeta share/proj del entorno; ver docs/instalacion.md) y repite.")
     info["operation"] = group.transformers[0].description
     return info
+
+
+GLOBAL_GEOIDS = {5773: "EGM96", 3855: "EGM2008", 5798: "EGM84"}
+COLGVD2023 = 11513
+
+
+def describe_heights(crs: Any, bounds: dict | None = None, software: str | None = None) -> dict[str, Any]:
+    """Informe del tipo de altura de una nube (H7 «lite»): solo informa, nunca asigna ni convierte.
+    tipo: 'elipsoidal' | 'normal_COLGVD2023' | 'geoide_global' | 'otra_gravedad' | 'no_declarado'.
+    Reglas:
+    - compuesto con 11513 -> normal_COLGVD2023 (oficial en Colombia);
+    - compuesto con 5773 / 3855 / 5798 -> geoide_global (EGM96/2008/84; no oficial en Colombia);
+    - otro CRS vertical -> otra_gravedad;
+    - geográfico o proyectado 3D (p. ej. 4979, 4997, 20045) -> elipsoidal;
+    - solo horizontal o sin CRS -> no_declarado.
+    El aviso se da siempre que el tipo sea no_declarado o elipsoidal. Si la extensión cae en el área
+    de MAGNA-SIRGAS 2018 (EPSG:20045) se añade lo específico de Colombia, y si el software
+    generador contiene «DJI» se refuerza la sospecha de alturas elipsoidales (heurística)."""
+    out: dict[str, Any] = {"tipo": "no_declarado", "vertical_epsg": None, "evidencia": "cabecera", "oficial_colombia": False}
+    c = CRS.from_user_input(crs) if crs is not None else None
+    kind = vertical_kind(c)
+    if kind.startswith("vertical:"):
+        v = next((s for s in c.sub_crs_list if s.is_vertical), c) if c.is_compound else c
+        code = v.to_epsg()
+        out["vertical_epsg"] = code
+        out["vertical_nombre"] = v.name
+        if code == COLGVD2023:
+            out.update(tipo="normal_COLGVD2023", oficial_colombia=True)
+        elif code in GLOBAL_GEOIDS:
+            out["tipo"] = "geoide_global"
+            out["aviso"] = f"Alturas sobre {GLOBAL_GEOIDS[code]} (geoide global): no es el datum vertical oficial de Colombia (COLGVD2023)."
+        else:
+            out["tipo"] = "otra_gravedad"
+    elif kind == ELLIPSOIDAL:
+        out["tipo"] = "elipsoidal"
+    in_colombia = False
+    if bounds and c is not None:
+        try:
+            from pyproj import Transformer
+            horiz = c.sub_crs_list[0] if c.is_compound else c
+            t = Transformer.from_crs(horiz, "EPSG:4326", always_xy=True)
+            lon, lat = t.transform((bounds["minx"] + bounds["maxx"]) / 2, (bounds["miny"] + bounds["maxy"]) / 2)
+            a = CRS.from_epsg(20045).area_of_use
+            in_colombia = a.west <= lon <= a.east and a.south <= lat <= a.north
+        except Exception:  # noqa: BLE001
+            in_colombia = False
+    out["en_area_colombia"] = in_colombia
+    dji = bool(software) and "dji" in software.lower()
+    if out["tipo"] in ("no_declarado", "elipsoidal"):
+        msg = ("La nube no declara el tipo de altura (CRS solo horizontal): no se sabe si Z es elipsoidal u "
+               "ortométrica/normal. No se supone: si lo conoces, declara el CRS 3D o compuesto con "
+               "reproject(assign_crs=...)." if out["tipo"] == "no_declarado" else
+               "Alturas elipsoidales: no son cotas sobre el nivel del mar; difieren de las ortométricas/normales "
+               "en la ondulación del geoide.")
+        if in_colombia:
+            msg += (" En Colombia la diferencia llega a más de 20 m; el datum oficial es COLGVD2023 "
+                    "(EPSG:9377+11513, requiere la rejilla co_igac_QGeoidCOL2023.tif).")
+        if dji:
+            msg += " El software generador es DJI, que suele exportar alturas elipsoidales (heurístico, no verificado)."
+            out["evidencia"] = "cabecera + heurística (software DJI)"
+        out["aviso"] = msg
+    if software:
+        out["software"] = software
+    return out
