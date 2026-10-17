@@ -1,0 +1,188 @@
+{
+ "base": {
+  "file": "20261016_211331_actual.json",
+  "config": "actual",
+  "commit": {
+   "hash": "537eab1d0b8fedb1d0748023665d569924899171",
+   "dirty": false,
+   "dirty_files": []
+  },
+  "tiles": {
+   "4512": {
+    "kappa": 0.8334,
+    "tI": 16.06,
+    "tII": 2.83,
+    "veto": 734,
+    "veto_le100": 494,
+    "veto_gt100": 240,
+    "tI_100_150": 44.61,
+    "tI_150": 65.69,
+    "p95": 0.3347,
+    "gt1": 0.555,
+    "med_p95": 0.1704,
+    "med_gt1": 0.22,
+    "med_n": 659653,
+    "int_p95": 0.6162,
+    "int_gt1": 1.536,
+    "int_n": 224785,
+    "cob": 97.999,
+    "eh_p95": 1.144,
+    "cg_s": 41.9
+   },
+   "4515": {
+    "kappa": 0.8672,
+    "tI": 13.47,
+    "tII": 2.0,
+    "veto": 2601,
+    "veto_le100": 345,
+    "veto_gt100": 2256,
+    "tI_100_150": 42.03,
+    "tI_150": 73.62,
+    "p95": 0.3681,
+    "gt1": 1.754,
+    "med_p95": 0.1667,
+    "med_gt1": 0.703,
+    "med_n": 741389,
+    "int_p95": 1.3028,
+    "int_gt1": 6.605,
+    "int_n": 160645,
+    "cob": 99.948,
+    "eh_p95": 1.828,
+    "cg_s": 46.9
+   }
+  }
+ },
+ "veto_tolerance_pct": 5.0,
+ "configs": [
+  {
+   "file": "20261016_220155_e0_steep_keep_1_0.json",
+   "config": "e0_steep_keep_1_0",
+   "commit": {
+    "hash": "f4f7c83c63dbddfac749366b6b27982a43edbeab",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "auto"
+    },
+    "envelope": {
+     "steep_keep": 1.0
+    },
+    "dtm": {},
+    "_nota": "E0: envelope sin degradar el suelo de SMRF donde la pendiente de las semillas > 100 %"
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8324,
+     "tI": 15.96,
+     "tII": 2.95,
+     "veto": 2952,
+     "veto_le100": 966,
+     "veto_gt100": 1986,
+     "tI_100_150": 36.67,
+     "tI_150": 47.19,
+     "p95": 0.34,
+     "gt1": 0.666,
+     "med_p95": 0.1748,
+     "med_gt1": 0.318,
+     "med_n": 660912,
+     "int_p95": 0.621,
+     "int_gt1": 1.694,
+     "int_n": 223636,
+     "cob": 98.011,
+     "eh_p95": 1.323,
+     "cg_s": 42.1
+    },
+    "4515": {
+     "kappa": 0.8687,
+     "tI": 12.13,
+     "tII": 2.54,
+     "veto": 17126,
+     "veto_le100": 1744,
+     "veto_gt100": 15382,
+     "tI_100_150": 25.57,
+     "tI_150": 44.61,
+     "p95": 0.3581,
+     "gt1": 1.67,
+     "med_p95": 0.1918,
+     "med_gt1": 1.166,
+     "med_n": 752270,
+     "int_p95": 0.8848,
+     "int_gt1": 4.203,
+     "int_n": 149870,
+     "cob": 99.96,
+     "eh_p95": 1.815,
+     "cg_s": 47.0
+    }
+   }
+  },
+  {
+   "file": "20261016_220516_e0_steep_keep_1_5.json",
+   "config": "e0_steep_keep_1_5",
+   "commit": {
+    "hash": "f4f7c83c63dbddfac749366b6b27982a43edbeab",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "auto"
+    },
+    "envelope": {
+     "steep_keep": 1.5
+    },
+    "dtm": {},
+    "_nota": "E0 restringido a pendiente > 150 %"
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8334,
+     "tI": 16.04,
+     "tII": 2.84,
+     "veto": 856,
+     "veto_le100": 518,
+     "veto_gt100": 338,
+     "tI_100_150": 43.63,
+     "tI_150": 60.5,
+     "p95": 0.3347,
+     "gt1": 0.555,
+     "med_p95": 0.1708,
+     "med_gt1": 0.229,
+     "med_n": 659790,
+     "int_p95": 0.6143,
+     "int_gt1": 1.512,
+     "int_n": 224682,
+     "cob": 98.002,
+     "eh_p95": 1.159,
+     "cg_s": 41.5
+    },
+    "4515": {
+     "kappa": 0.8696,
+     "tI": 12.7,
+     "tII": 2.22,
+     "veto": 10758,
+     "veto_le100": 820,
+     "veto_gt100": 9938,
+     "tI_100_150": 35.02,
+     "tI_150": 52.67,
+     "p95": 0.35,
+     "gt1": 1.594,
+     "med_p95": 0.1752,
+     "med_gt1": 0.968,
+     "med_n": 746977,
+     "int_p95": 0.9441,
+     "int_gt1": 4.608,
+     "int_n": 155157,
+     "cob": 99.959,
+     "eh_p95": 1.762,
+     "cg_s": 47.5
+    }
+   }
+  }
+ ]
+}

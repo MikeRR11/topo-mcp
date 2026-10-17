@@ -32,7 +32,10 @@ def row(t: dict) -> dict:
     c, d = t["classification"], t["dtm"]
     v, vl, vh = veto_counts(t)
     g = lambda k, f: (d.get(k) or {}).get(f)  # noqa: E731
+    ps = c.get("por_pendiente", {})
     return {"kappa": c["kappa"], "tI": c["tipo_I_pct"], "tII": c["tipo_II_pct"], "veto": v, "veto_le100": vl, "veto_gt100": vh,
+            "tI_100_150": (ps.get("pendiente_100_150") or {}).get("tipo_I_pct"),
+            "tI_150": (ps.get("pendiente_150_mas") or {}).get("tipo_I_pct"),
             "p95": g("interior", "p95_abs_m"), "gt1": g("interior", "pct_gt_1m"),
             "med_p95": g("interior_medidas", "p95_abs_m"), "med_gt1": g("interior_medidas", "pct_gt_1m"),
             "med_n": g("interior_medidas", "cells"),
@@ -67,6 +70,9 @@ def main() -> None:
         out["configs"].append({"file": p.name, "config": res.get("config"), "commit": res.get("commit"),
                                "config_values": res.get("config_values"), "veto_pass": passes, "tiles": rows})
         print(f"\n{res.get('config')} ({p.name}) -> veto {'PASA' if passes else 'VETADA'}")
+        print("        tipo I con pendiente 100-150 % / > 150 %:  " + "  ".join(
+            f"{t} {brow[t]['tI_100_150']} -> {r['tI_100_150']} / {brow[t]['tI_150']} -> {r['tI_150']}"
+            for t, r in rows.items() if t in brow))
         for t, r in rows.items():
             b = brow.get(t, {})
             pct = lambda k: f"{100 * (r[k] / b[k] - 1):+.0f} %" if b.get(k) else "n/a"  # noqa: E731

@@ -62,6 +62,8 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
            debug: bool = False) -> dict[str, Any]:
     """Refina la clase 2 de ``arr`` (in situ). ``algorithm``: "envelope" (por defecto) o "axelsson".
     Los parámetros con None toman el valor por defecto del algoritmo (ver AXELSSON_DEFAULTS).
+    envelope_steep_keep (solo "envelope", EXPERIMENTAL y vetado, E0): salvaguarda de escarpes; ver
+    ENVELOPE_DEFAULTS, que explica por qué la pendiente sale de la rejilla de semillas y no de la faceta.
     debug=True (solo axelsson) añade ``_tin_vertices``: índices en ``arr`` de los vértices del TIN
     final (semillas y densificados), para validación."""
     if algorithm == "envelope":
@@ -89,8 +91,14 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
 # - La semilla «segundo punto más bajo» evita el TIN hundido por retornos débiles bajo el terreno
 #   (kappa 0,842 → 0,888 en 4515 con el resto igual).
 # Opciones del refinado por envolvente (por defecto, el comportamiento histórico).
-# steep_keep (m/m, EXPERIMENTAL, E0): donde la faceta del TIN de semillas supera esta pendiente, no
-# se degrada (ni a 1 ni a 7) el suelo que aceptó el filtro principal. None = desactivado.
+# steep_keep (m/m, EXPERIMENTAL, E0, vetado): donde la pendiente local de las semillas supera este
+# valor, no se degrada (ni a 1 ni a 7) el suelo que aceptó el filtro principal. None = desactivado.
+# La pendiente es la media 3×3 del |gradiente| de la rejilla de semillas, NO la de la faceta del TIN:
+# en un talweg, la faceta que cruza la V une semillas de los dos flancos a la misma cota y sale casi
+# horizontal (≈ 0,05 en un valle al 300 %), así que con ella el suelo del cauce seguía pasando a 7.
+# En PNOA recupera suelo en paredones (tipo I con pendiente > 150 %: 66 -> 47 % y 74 -> 45 % con
+# 1,0), pero conserva la vegetación que SMRF aceptó allí: el suelo falso con h > 1 m sube +302 / +558 %
+# (con 1,5: +17 / +314 %). Vetado; ver bench/README.md.
 ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None}
 
 AXELSSON_DEFAULTS: dict[str, Any] = {
