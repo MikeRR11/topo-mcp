@@ -456,6 +456,7 @@ def classify_ground(path: str,
     j.step(f"Filtro de suelo {method.upper()}", 0.05, until=0.7)
     arr, meta = eng.read_arrays(stages)
     refine_info = None
+    before = arr["Classification"].copy() if (refine_ground and nb_files) else None
     if refine_ground:
         j.step("Refinamiento contra la envolvente inferior", 0.7)
         refine_info = ground.refine(arr, refine_cell, refine_threshold, pit_threshold,
@@ -465,6 +466,14 @@ def classify_ground(path: str,
         keep = arr["TopoBuffer"] == 0
         buffer_info = {"neighbors": [str(f) for f in nb_files], "buffer_m": buffer_m,
                        "buffer_points_used": int((~keep).sum())}
+        if refine_info is not None:
+            # Los conteos del refinado deben describir la tesela entregada, no el buffer (H2a).
+            b, a = before[keep], arr["Classification"][keep]
+            keys = ("ground_before", "ground_after", "removed_above_envelope", "removed_as_pits")
+            refine_info["including_buffer"] = {k: refine_info[k] for k in keys}
+            refine_info.update({"ground_before": int((b == 2).sum()), "ground_after": int((a == 2).sum()),
+                                "removed_above_envelope": int(((b == 2) & (a == 1)).sum()),
+                                "removed_as_pits": int(((b == 2) & (a == 7)).sum())})
         arr = arr[keep]
         meta = eng.reader_metadata(p)  # con varios lectores PDAL mezcla los metadatos
     j.step("Escribiendo la nube", 0.85)

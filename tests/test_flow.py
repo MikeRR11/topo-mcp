@@ -85,6 +85,22 @@ def test_volumes_and_difference(data):
     assert diff["max_rise"] > 4
 
 
+def test_buffer_refine_counts_main_tile_only(data, tmp_path):
+    """H2a: con teselas vecinas, los conteos del refinado describen la tesela entregada."""
+    from topo_mcp import lasio
+    from topo_mcp import pdal_engine as eng
+    arr = eng.read_cloud(Path(data["base"]))
+    west, east = tmp_path / "oeste.laz", tmp_path / "este.laz"
+    lasio.write_like(arr[arr["X"] < X0 + 100], west, Path(data["base"]))
+    lasio.write_like(arr[arr["X"] >= X0 + 100], east, Path(data["base"]))
+    r = s.classify_ground(str(west), neighbors=[str(east)], buffer_m=50)
+    assert r["buffer"]["buffer_points_used"] > 0
+    ref = r["refine"]
+    assert ref["ground_after"] == r["classes"]["2 Suelo"], (ref, r["classes"])
+    assert ref["ground_after"] < ref["including_buffer"]["ground_after"]
+    assert ref["ground_before"] - ref["ground_after"] == ref["removed_above_envelope"] + ref["removed_as_pits"]
+
+
 def test_guards(data):
     with pytest.raises(ToolError):
         s.thin(str(data["base"]), cell=0)
