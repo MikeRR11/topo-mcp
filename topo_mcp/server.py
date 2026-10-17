@@ -721,8 +721,8 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
         # cada uno y con la distancia de búsqueda que exige su celda más lejana al suelo.
         pending = interp & (z == nod)
         filled = 0
-        if pending.any():
-            ks = np.unique(labels[pending])
+        if (pending & (labels > 0)).any():
+            ks = np.unique(labels[pending & (labels > 0)])
             maxd = dict(zip(ks.tolist(), np.atleast_1d(ndimage.maximum(an["dist"], labels, ks)).tolist()))
             boxes = ndimage.find_objects(labels)
             for k in ks:
@@ -737,6 +737,16 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
                 ok = pending[win] & (labels[win] == k) & (zf != nod)
                 sub[ok] = zf[ok]
                 filled += int(ok.sum())
+        # Celdas de muestreo (sin etiqueta de hueco, H20): todas están a <= core_d del suelo medido,
+        # así que basta un relleno de corto alcance. Va después de los huecos, que pueden ser sus
+        # únicas vecinas con cota.
+        samp = interp & (z == nod) & (labels == 0)
+        if samp.any():
+            d = int(np.ceil(1.5 * an["stats"]["gap_core_distance_m"] / abs(transform.a))) + 2
+            zf = terrain.fill_array(z, nod, d)
+            ok = samp & (zf != nod)
+            z[ok] = zf[ok]
+            filled += int(ok.sum())
         z[mask] = nod
         ds.write(z, 1)
     conf = sibling_output(dtm, "confianza", ".tif")

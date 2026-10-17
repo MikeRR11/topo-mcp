@@ -115,7 +115,29 @@ def analyze(cloud: Path, transform, width: int, height: int,
     dist = ndimage.distance_transform_edt(~measured) * res  # m al centro de celda con suelo
 
     gap_mask = footprint & ~measured
-    labels, n = ndimage.label(gap_mask, structure=np.ones((3, 3)))
+    # H20: a una resolución cercana al espaciado del suelo hay celdas vacías por simple muestreo en
+    # todo el MDT, y al etiquetarlas 8-conexas se fusionaban con los huecos reales (a 0,5 m y
+    # 4 pts/m², un hueco de 225 m² salía de 372 m², con causa equivocada y suelo medido enmascarado).
+    # Un hueco real tiene un NÚCLEO de celdas a más de core_d del suelo medido: se etiquetan los
+    # núcleos y se les añade su franja (celdas vacías del mismo componente a pocas celdas del
+    # núcleo). El resto de celdas vacías son muestreo: se interpolan y no se listan. El hueco real
+    # se enmascara ENTERO (núcleo + franja): la franja tiene suelo medido por un solo lado, e
+    # interpolarla sería extrapolar (en PNOA 4512, p95 de 1,15 m frente a 0,31 m).
+    spacing = float(np.sqrt(footprint.sum() * res * res / max(int(ground.sum()), 1)))
+    core_d = max(2 * res, spacing)
+    core = gap_mask & (dist > core_d + 1e-9)
+    core_labels, n = ndimage.label(core, structure=np.ones((3, 3)))
+    labels = core_labels
+    if n:
+        comp, _ = ndimage.label(gap_mask, structure=np.ones((3, 3)))
+        dcore, (ri, ci) = ndimage.distance_transform_edt(~core, return_indices=True)
+        # Hasta el borde real del hueco, y solo celdas más cerca del núcleo que del suelo medido:
+        # una celda vacía por muestreo pegada al hueco tiene suelo a una celda y no es parte del hueco.
+        near = gap_mask & ~core & (dcore * res <= core_d + 1e-9) & (dist >= dcore * res - res / 2 + 1e-9)
+        near &= comp == comp[ri, ci]
+        labels = core_labels.copy()
+        labels[near] = core_labels[ri[near], ci[near]]
+    sampling_cells = gap_mask & (labels == 0)
     # Tablas por hueco (índice = etiqueta): todo vectorizado. Recorrer el ráster una vez por hueco
     # era O(huecos × celdas) y tardaba minutos en nubes reales con decenas de miles de huecos.
     cause_k = np.zeros(n + 1, dtype=np.uint8)
@@ -134,21 +156,16 @@ def analyze(cloud: Path, transform, width: int, height: int,
         # Edificación solo con puntos de clase 6; sin clases 3-6 no se sabe qué ocluye.
         occluded = with_pts / cells >= 0.5
         c = np.where(occluded, np.where((bld > 0) & (bld >= vg), 1, np.where(vg > 0, 2, 4)), 3)
-        # Muestreo: celdas vacías solo por la densidad (todas a <= 2 celdas de un punto de suelo).
-        # No son oclusiones; se interpolan siempre y no se listan una por una.
-        samp = (maxd <= 2 * res + 1e-9) & (area <= fill_max_area)
-        c = np.where(samp, 5, c)
         if void_policy == "interpolate_all":
             a = np.ones(n, dtype=np.uint8)
         elif void_policy == "mask_all":
-            a = np.where(samp, 1, 2)
+            a = np.full(n, 2, dtype=np.uint8)
         else:
-            a = np.where(samp | (area <= fill_max_area) | (maxd <= max_interp_dist) | (c == 1), 1, 2)
+            a = np.where((area <= fill_max_area) | (maxd <= max_interp_dist) | (c == 1), 1, 2)
         cause_k[1:], act_k[1:] = c, a
-        sampling = int(samp.sum())
 
-        # Detalle solo de los huecos reales (no de muestreo)
-        real = np.flatnonzero(~samp)
+        # Detalle de los huecos reales (los de muestreo no tienen núcleo y no se listan)
+        real = np.arange(n)
         if real.size:
             centers = ndimage.center_of_mass(np.ones_like(labels), labels, idx[real])
             for j, (r, cl) in zip(real, centers):
@@ -159,7 +176,9 @@ def analyze(cloud: Path, transform, width: int, height: int,
                              "action": ACTION_LABELS[int(a[j])], "center": [round(x, 2), round(y, 2)]})
     cause = cause_k[labels]
     action = act_k[labels]
+    cause[sampling_cells], action[sampling_cells] = 5, 1
     action[~footprint] = 2
+    sampling = int(ndimage.label(sampling_cells, structure=np.ones((3, 3)))[1]) if sampling_cells.any() else 0
     inside = footprint.sum()
     stats = {
         "cells_in_footprint": int(inside),
@@ -176,6 +195,7 @@ def analyze(cloud: Path, transform, width: int, height: int,
         "largest_gaps": sorted(gaps, key=lambda g: -g["area_m2"])[:10],
         "mean_ground_pts_per_cell": round(float(ground[measured].mean()), 2),
         "max_interp_dist_m": round(float(dist[footprint].max()), 2) if inside else 0,
+        "ground_spacing_m": round(spacing, 3), "gap_core_distance_m": round(core_d, 3),
     }
     return {"stats": stats, "gaps": gaps, "labels": labels, "cause": cause, "action": action,
             "dist": dist, "footprint": footprint, "measured": measured, "ground_count": ground}

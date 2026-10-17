@@ -1,6 +1,8 @@
 # Propuesta de interfaz gráfica: panel de seguimiento de topo-mcp
 
-> Estado: **propuesta de diseño, sin implementar.** Nada de esto existe todavía en el código.
+> **Documento histórico**, con las cifras de su fecha (por ejemplo, el número de herramientas). El panel que se implementó está descrito en [interfaz.md](interfaz.md).
+>
+> Estado original: **propuesta de diseño, sin implementar.** Nada de esto existía todavía en el código.
 
 ## 1. Objetivo
 

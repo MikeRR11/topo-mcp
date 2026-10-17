@@ -279,3 +279,51 @@ def test_despike_keeps_real_relief_h21(tmp_path):
     assert big[(1015.5, 1954.5)] == pytest.approx(1.5, abs=0.05)
     # Por defecto no hay despike
     assert "despike" not in json.loads(s.refine_dtm(str(_box_raster(tmp_path / "def.tif", z, res=1.0)))[1])
+
+
+def _plane_cloud_with_holes(path):
+    """4 pts/m² sobre un plano, con un hueco sin datos de 15 x 15 m (225 m²) y otro bajo vegetación."""
+    import json as _json
+    import pdal
+    from make_sample import X0, Y0
+    rng = np.random.default_rng(1)
+    n = 100 * 100 * 4
+    x, y = rng.uniform(0, 100, n), rng.uniform(0, 100, n)
+    z = 1500 + 0.05 * x + 0.02 * y
+    cls = np.full(n, 2, np.uint8)
+    keep = ~((x > 60) & (y > 60)) & ~((x > 10) & (x < 25) & (y > 10) & (y < 25))
+    veg = (x > 40) & (x < 55) & (y > 20) & (y < 35)
+    cls[veg] = 5; z[veg] += 8
+    a = np.zeros(int(keep.sum()), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1")])
+    a["X"], a["Y"], a["Z"], a["Classification"] = x[keep] + X0, y[keep] + Y0, z[keep], cls[keep]
+    pdal.Pipeline(_json.dumps([{"type": "writers.las", "filename": str(path), "a_srs": "EPSG:9377",
+                                "scale_x": 0.001, "scale_y": 0.001, "scale_z": 0.001,
+                                "offset_x": "auto", "offset_y": "auto"}]), arrays=[a]).execute()
+    return path
+
+
+def test_gaps_not_merged_with_sampling_h20(tmp_path):
+    """H20: a 0,5 m con 4 pts/m², las celdas vacías por muestreo no inflan ni cambian los huecos."""
+    from make_sample import X0, Y0
+    cloud = _plane_cloud_with_holes(tmp_path / "plano_huecos.las")
+    st = json.loads(s.analyze_gaps(str(cloud), resolution=0.5)[1])
+    hole = _find(st["largest_gaps"], X0 + 17.5, Y0 + 17.5, 3)
+    veg = _find(st["largest_gaps"], X0 + 47.5, Y0 + 27.5, 3)
+    assert hole and 200 <= hole[0]["area_m2"] <= 235 and hole[0]["cause"] == "sin_datos", hole   # antes ~372 m²
+    assert veg and veg[0]["cause"] == "ocluido_vegetacion", veg
+    dtm = s.create_surface(str(cloud), kind="dtm", resolution=0.5)
+    with rasterio.open(dtm["output"]) as ds:
+        z = ds.read(1, masked=True)
+        rows, cols = np.indices(z.shape)
+        xs, ys = rasterio.transform.xy(ds.transform, rows.ravel(), cols.ravel())
+    xs = np.asarray(xs).reshape(z.shape) - X0; ys = np.asarray(ys).reshape(z.shape) - Y0
+    masked = np.ma.getmaskarray(z)
+    # Fuera del hueco (a 0-1 m de su borde) hay suelo medido y celdas vacías por muestreo: no se
+    # enmascaran. Solo queda la ambigüedad de una celda cuando la celda ≈ el espaciado del suelo
+    # (dos celdas vacías seguidas por azar junto al borde): < 10 % del anillo (antes, el 35 %).
+    ring = (xs > 9) & (xs < 26) & (ys > 9) & (ys < 26) & ~((xs > 10) & (xs < 25) & (ys > 10) & (ys < 25))
+    assert masked[ring].sum() < 0.1 * ring.sum(), int(masked[ring].sum())
+    # Lo enmascarado del hueco es como mucho el propio hueco (225 m² = 900 celdas)
+    inner = (xs > 9) & (xs < 26) & (ys > 9) & (ys < 26)
+    assert 0 < masked[inner].sum() <= 900
+
