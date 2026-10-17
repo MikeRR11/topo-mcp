@@ -75,5 +75,48 @@
       "slope_k": 0.5
     },
     "dtm": {}
+  },
+  "desglose_D1_sin_densificar": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
+    },
+    "axelsson": {
+      "slope_k": 0.0,
+      "densify_iterations": 0
+    },
+    "dtm": {},
+    "_nota": "semillas (seed_rank 1) + salvaguarda + grupos bajos, sin densificación"
+  },
+  "desglose_D2_sin_densificar_semilla_min": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
+    },
+    "axelsson": {
+      "slope_k": 0.0,
+      "densify_iterations": 0,
+      "seed_rank": 0
+    },
+    "dtm": {},
+    "_nota": "D1 con la semilla en el punto más bajo de la celda"
+  },
+  "desglose_D3_angulo_ladera_6": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
+    },
+    "axelsson": {
+      "slope_k": 0.0,
+      "densify_angle_steep": 6.0
+    },
+    "dtm": {},
+    "_nota": "0,15/k0 con el mismo ángulo de densificación en ladera que en llano"
   }
 }
