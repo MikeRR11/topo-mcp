@@ -1,0 +1,309 @@
+{
+ "base": {
+  "file": "20261016_211331_actual.json",
+  "config": "actual",
+  "commit": {
+   "hash": "537eab1d0b8fedb1d0748023665d569924899171",
+   "dirty": false,
+   "dirty_files": []
+  },
+  "tiles": {
+   "4512": {
+    "kappa": 0.8334,
+    "tI": 16.06,
+    "tII": 2.83,
+    "veto": 734,
+    "veto_le100": 494,
+    "veto_gt100": 240,
+    "p95": 0.3347,
+    "gt1": 0.555,
+    "med_p95": 0.1704,
+    "med_gt1": 0.22,
+    "med_n": 659653,
+    "int_p95": 0.6162,
+    "int_gt1": 1.536,
+    "int_n": 224785,
+    "cob": 97.999,
+    "eh_p95": 1.144,
+    "cg_s": 41.9
+   },
+   "4515": {
+    "kappa": 0.8672,
+    "tI": 13.47,
+    "tII": 2.0,
+    "veto": 2601,
+    "veto_le100": 345,
+    "veto_gt100": 2256,
+    "p95": 0.3681,
+    "gt1": 1.754,
+    "med_p95": 0.1667,
+    "med_gt1": 0.703,
+    "med_n": 741389,
+    "int_p95": 1.3028,
+    "int_gt1": 6.605,
+    "int_n": 160645,
+    "cob": 99.948,
+    "eh_p95": 1.828,
+    "cg_s": 46.9
+   }
+  }
+ },
+ "veto_tolerance_pct": 5.0,
+ "configs": [
+  {
+   "file": "20261016_211935_montana_axelsson.json",
+   "config": "montana_axelsson",
+   "commit": {
+    "hash": "06a444f7b29a48532826df640b0c0c3cce0ff2a7",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "montana",
+     "refine_algorithm": "axelsson",
+     "refine_threshold": 0.15
+    },
+    "dtm": {},
+    "axelsson": {
+     "slope_k": 0.0
+    }
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8406,
+     "tI": 11.38,
+     "tII": 4.76,
+     "veto": 2790,
+     "veto_le100": 1728,
+     "veto_gt100": 1062,
+     "p95": 0.2805,
+     "gt1": 0.39,
+     "med_p95": 0.1862,
+     "med_gt1": 0.195,
+     "med_n": 703961,
+     "int_p95": 0.5162,
+     "int_gt1": 1.149,
+     "int_n": 180766,
+     "cob": 98.031,
+     "eh_p95": 1.13,
+     "cg_s": 74.1
+    },
+    "4515": {
+     "kappa": 0.8906,
+     "tI": 7.73,
+     "tII": 3.24,
+     "veto": 9172,
+     "veto_le100": 1270,
+     "veto_gt100": 7902,
+     "p95": 0.2571,
+     "gt1": 1.556,
+     "med_p95": 0.1636,
+     "med_gt1": 0.673,
+     "med_n": 782553,
+     "int_p95": 1.651,
+     "int_gt1": 7.331,
+     "int_n": 119745,
+     "cob": 99.978,
+     "eh_p95": 1.683,
+     "cg_s": 82.4
+    }
+   }
+  },
+  {
+   "file": "20261016_213850_desglose_D1_sin_densificar.json",
+   "config": "desglose_D1_sin_densificar",
+   "commit": {
+    "hash": "f29a106049ad9c3331daa852c2bf51b09dcdfbc8",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "montana",
+     "refine_algorithm": "axelsson",
+     "refine_threshold": 0.15
+    },
+    "axelsson": {
+     "slope_k": 0.0,
+     "densify_iterations": 0
+    },
+    "dtm": {},
+    "_nota": "semillas (seed_rank 1) + salvaguarda + grupos bajos, sin densificación"
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8383,
+     "tI": 12.3,
+     "tII": 4.45,
+     "veto": 3215,
+     "veto_le100": 1956,
+     "veto_gt100": 1259,
+     "p95": 0.2844,
+     "gt1": 0.403,
+     "med_p95": 0.1902,
+     "med_gt1": 0.206,
+     "med_n": 698232,
+     "int_p95": 0.5128,
+     "int_gt1": 1.139,
+     "int_n": 186478,
+     "cob": 98.029,
+     "eh_p95": 1.14,
+     "cg_s": 43.0
+    },
+    "4515": {
+     "kappa": 0.8858,
+     "tI": 8.67,
+     "tII": 3.1,
+     "veto": 10855,
+     "veto_le100": 1482,
+     "veto_gt100": 9373,
+     "p95": 0.264,
+     "gt1": 1.579,
+     "med_p95": 0.1683,
+     "med_gt1": 0.707,
+     "med_n": 777915,
+     "int_p95": 1.5858,
+     "int_gt1": 7.035,
+     "int_n": 124383,
+     "cob": 99.978,
+     "eh_p95": 1.701,
+     "cg_s": 48.5
+    }
+   }
+  },
+  {
+   "file": "20261016_214213_desglose_D2_sin_densificar_semilla_min.json",
+   "config": "desglose_D2_sin_densificar_semilla_min",
+   "commit": {
+    "hash": "f29a106049ad9c3331daa852c2bf51b09dcdfbc8",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "montana",
+     "refine_algorithm": "axelsson",
+     "refine_threshold": 0.15
+    },
+    "axelsson": {
+     "slope_k": 0.0,
+     "densify_iterations": 0,
+     "seed_rank": 0
+    },
+    "dtm": {},
+    "_nota": "D1 con la semilla en el punto más bajo de la celda"
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8399,
+     "tI": 14.37,
+     "tII": 3.28,
+     "veto": 2145,
+     "veto_le100": 1018,
+     "veto_gt100": 1127,
+     "p95": 0.2882,
+     "gt1": 0.359,
+     "med_p95": 0.1692,
+     "med_gt1": 0.163,
+     "med_n": 673297,
+     "int_p95": 0.504,
+     "int_gt1": 0.983,
+     "int_n": 211356,
+     "cob": 98.022,
+     "eh_p95": 1.163,
+     "cg_s": 43.3
+    },
+    "4515": {
+     "kappa": 0.8809,
+     "tI": 10.34,
+     "tII": 2.62,
+     "veto": 9399,
+     "veto_le100": 914,
+     "veto_gt100": 8485,
+     "p95": 0.2612,
+     "gt1": 1.486,
+     "med_p95": 0.161,
+     "med_gt1": 0.672,
+     "med_n": 764692,
+     "int_p95": 1.3126,
+     "int_gt1": 6.01,
+     "int_n": 137596,
+     "cob": 99.977,
+     "eh_p95": 1.68,
+     "cg_s": 48.0
+    }
+   }
+  },
+  {
+   "file": "20261016_214641_desglose_D3_angulo_ladera_6.json",
+   "config": "desglose_D3_angulo_ladera_6",
+   "commit": {
+    "hash": "f29a106049ad9c3331daa852c2bf51b09dcdfbc8",
+    "dirty": false,
+    "dirty_files": []
+   },
+   "config_values": {
+    "noise": {},
+    "ground": {
+     "profile": "montana",
+     "refine_algorithm": "axelsson",
+     "refine_threshold": 0.15
+    },
+    "axelsson": {
+     "slope_k": 0.0,
+     "densify_angle_steep": 6.0
+    },
+    "dtm": {},
+    "_nota": "0,15/k0 con el mismo ángulo de densificación en ladera que en llano"
+   },
+   "veto_pass": false,
+   "tiles": {
+    "4512": {
+     "kappa": 0.8407,
+     "tI": 11.38,
+     "tII": 4.76,
+     "veto": 2770,
+     "veto_le100": 1729,
+     "veto_gt100": 1041,
+     "p95": 0.2805,
+     "gt1": 0.389,
+     "med_p95": 0.1862,
+     "med_gt1": 0.194,
+     "med_n": 703933,
+     "int_p95": 0.5164,
+     "int_gt1": 1.149,
+     "int_n": 180794,
+     "cob": 98.031,
+     "eh_p95": 1.127,
+     "cg_s": 73.5
+    },
+    "4515": {
+     "kappa": 0.8906,
+     "tI": 7.75,
+     "tII": 3.22,
+     "veto": 9206,
+     "veto_le100": 1278,
+     "veto_gt100": 7928,
+     "p95": 0.257,
+     "gt1": 1.55,
+     "med_p95": 0.1636,
+     "med_gt1": 0.671,
+     "med_n": 782503,
+     "int_p95": 1.6439,
+     "int_gt1": 7.292,
+     "int_n": 119795,
+     "cob": 99.978,
+     "eh_p95": 1.69,
+     "cg_s": 82.6
+    }
+   }
+  }
+ ]
+}
