@@ -29,7 +29,18 @@ Cada tesela se procesa **desde la nube con todas las clases a 1** (el ruido de l
 
 ## Línea base oficial
 
-**Vigente desde H11: `results/20261016_201040_actual.json`** (rejilla anclada, commit `6e05676`, árbol limpio). Coincide campo por campo con `20261016_193324_actual.json`. Clasificación idéntica a la anterior:
+**Vigente desde H20: `results/20261016_211331_actual.json`** (commit `537eab1`, árbol limpio). Es la referencia para las vecinas de Axelsson, E1/E2 y el holdout.
+
+| Tesela | Kappa | Interior: p95 | > 1 m | Cobertura | Medidas: celdas / p95 | Interpoladas: celdas / p95 / > 1 m | Tipo II h > 1 m (bilineal) |
+|---|---|---|---|---|---|---|---|
+| 4512 | 0,833 | 0,335 m | 0,56 % | 98,0 % | 659 653 / 0,170 m | 224 785 / 0,616 m / 1,54 % | 734 |
+| 4515 | 0,867 | 0,368 m | 1,75 % | 99,9 % | 741 389 / 0,167 m | 160 645 / 1,303 m / 6,61 % | 2 601 |
+
+Frente a la anterior (201040), H20 deja idénticas la clasificación y las celdas medidas. Interpola 24 435 celdas de muestreo (4512) que la fusión de componentes enmascaraba: la cobertura sube de 95,3 a 98,0 % y el p95 interior total, de 0,312 a 0,335 m. **Las métricas del MDT se leen junto con la cobertura y la división medidas / interpoladas.**
+
+### Línea base desde H11 (anterior a H20)
+
+`results/20261016_201040_actual.json` (rejilla anclada, commit `6e05676`, árbol limpio). Coincide campo por campo con `20261016_193324_actual.json`. Clasificación idéntica a la anterior:
 
 | Tesela | Kappa | Tipo I | Tipo II | Interior: sesgo | NMAD | RMSE | p95 | > 1 m | Máx. | Tipo II h > 1 m |
 |---|---|---|---|---|---|---|---|---|---|---|
