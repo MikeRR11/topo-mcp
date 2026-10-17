@@ -75,6 +75,23 @@ def sample(raster: np.ndarray, T, xy: np.ndarray) -> np.ndarray:
     return raster[row, col]
 
 
+def sample_bilinear(raster: np.ndarray, T, xy: np.ndarray) -> np.ndarray:
+    """Interpolación bilineal entre centros de celda (H16). La celda más cercana cambiaba las
+    alturas por punto hasta un 24 % al mover la rejilla medio píxel: en un escarpe del 200 %,
+    0,5 m en planta son 1 m en altura. Donde algún vecino es NaN se usa la celda más cercana."""
+    c = (xy[:, 0] - T.c) / T.a - 0.5
+    r = (xy[:, 1] - T.f) / T.e - 0.5
+    h, w = raster.shape
+    c0 = np.clip(np.floor(c).astype(int), 0, w - 2); r0 = np.clip(np.floor(r).astype(int), 0, h - 2)
+    fc = np.clip(c - c0, 0, 1); fr = np.clip(r - r0, 0, 1)
+    z = (raster[r0, c0] * (1 - fc) * (1 - fr) + raster[r0, c0 + 1] * fc * (1 - fr)
+         + raster[r0 + 1, c0] * (1 - fc) * fr + raster[r0 + 1, c0 + 1] * fc * fr)
+    bad = ~np.isfinite(z)
+    if bad.any():
+        z[bad] = sample(raster, T, xy[bad])
+    return z
+
+
 def classification_by_slope(ref: np.ndarray, ours: np.ndarray, slope_pts: np.ndarray) -> dict:
     out = {}
     for lbl, (lo, hi) in SLOPE_BINS.items():
@@ -259,7 +276,7 @@ def noise_as_ground(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dtm:
     m = np.isin(ref, (7, 18)) & (ours == 2)
     out = {"puntos": int(m.sum()), "pct_del_ruido_ref": round(100 * float(m.sum() / max(np.isin(ref, (7, 18)).sum(), 1)), 3)}
     if m.any():
-        dh = xyz[m, 2] - sample(zr, T, xyz[m])
+        dh = xyz[m, 2] - sample_bilinear(zr, T, xyz[m])
         dh = dh[np.isfinite(dh)]
         if dh.size:
             # |h| <= 0,3 m: retornos débiles bajo vegetación (informativo, no se corrige; ver
@@ -292,7 +309,7 @@ def commission_height(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dt
     m = og & np.isin(ref, REF_NONGROUND)
     h = np.full(len(ref), np.nan)
     sel = np.flatnonzero(og & ~np.isin(ref, REF_GROUND + (7, 18)))
-    h[sel] = xyz[sel, 2] - sample(zr, T, xyz[sel])
+    h[sel] = xyz[sel, 2] - sample_bilinear(zr, T, xyz[sel])
     hm = h[m]
     ok = np.isfinite(hm)
     out = {"puntos": int(m.sum()), **_h_bins(hm[ok])}
@@ -333,6 +350,7 @@ def rescore(result_json: Path) -> None:
         t["outputs"]["ref_dtm"] = str(ref_dtm)
         _print(t)
     res["rescored"] = datetime.now().isoformat(timespec="seconds")
+    res["rescored_commit"] = git_state()
     out = result_json.with_name(result_json.stem + "_rescored.json")
     out.write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     print("resultado:", out)
@@ -374,7 +392,8 @@ def git_state() -> dict:
         return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout
     try:
         # Sin strip(): en --porcelain la 1.ª columna puede ser un espacio y forma parte del estado.
-        dirty = [l for l in g("status", "--porcelain", "--", "topo_mcp", "bench/run_bench.py").splitlines() if l]
+        # Código y configuración que determinan el resultado (no bench/results ni tests/).
+        dirty = [l for l in g("status", "--porcelain", "--", "topo_mcp", "bench/*.py", "bench/configs.json").splitlines() if l]
         return {"hash": g("rev-parse", "HEAD").strip(), "dirty": bool(dirty),
                 "dirty_files": [l[3:] for l in dirty][:30]}
     except Exception:  # noqa: BLE001
