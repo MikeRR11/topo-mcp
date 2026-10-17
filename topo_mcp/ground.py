@@ -329,7 +329,7 @@ def _evaluate(tri: Delaunay, pts: np.ndarray, zv: np.ndarray, gv: np.ndarray, sv
     """Residuos de cada consulta respecto a varios modelos locales del terreno:
     - dz_f: faceta que la contiene (TIN);
     - dz_v: planos tangentes de sus 3 vértices (cota + gradiente del vértice), mín. y máx.;
-    - dz_nb: facetas vecinas (mín.), solo usadas en pendiente > ``steep``.
+    - dz_nb / dz_nb_hi: facetas vecinas (mín. y máx.), solo usadas en pendiente > ``steep``.
     ``hi`` = el modelo que deja el punto más bajo (para decidir «está por encima»: se degrada solo
     si TODOS los modelos lo ven alto); ``lo`` = el que lo deja más alto (pozos: todos lo ven bajo).
     Fuera del casco convexo se usa el plano tangente del vértice más cercano."""
@@ -350,24 +350,31 @@ def _evaluate(tri: Delaunay, pts: np.ndarray, zv: np.ndarray, gv: np.ndarray, sv
     s = (bary * sv[V]).sum(axis=1) / np.maximum(bary.sum(axis=1), 1e-12)
     slope_f = np.hypot(a[si], b[si])
     dz_nb = dz_f.copy()
+    dz_nb_hi = dz_f.copy()
     nbr = tri.neighbors[si]
     for j in range(3):
         f = nbr[:, j]
         okf = f >= 0
         fs = np.where(okf, f, 0)
-        dz_nb = np.where(okf, np.minimum(dz_nb, qz - (a[fs] * qx + b[fs] * qy + c[fs])), dz_nb)
+        dzj = qz - (a[fs] * qx + b[fs] * qy + c[fs])
+        dz_nb = np.where(okf, np.minimum(dz_nb, dzj), dz_nb)
+        dz_nb_hi = np.where(okf, np.maximum(dz_nb_hi, dzj), dz_nb_hi)
     l2, l3 = L2.min(axis=1), L3.min(axis=1)
     dv_min, dv_max = dzv_all.min(axis=1), dzv_all.max(axis=1)
     if (~inside).any():
         o = np.flatnonzero(~inside)
         dd, ii = cKDTree(pts).query(q[o], workers=-1)
         dzt = qz[o] - (zv[ii] + gv[ii, 0] * (qx[o] - pts[ii, 0]) + gv[ii, 1] * (qy[o] - pts[ii, 1]))
-        dz_f[o] = dz_nb[o] = dv_min[o] = dv_max[o] = dzt
+        dz_f[o] = dz_nb[o] = dz_nb_hi[o] = dv_min[o] = dv_max[o] = dzt
         s[o] = sv[ii]; slope_f[o] = sv[ii]; l2[o] = dd; l3[o] = np.hypot(dd, qz[o] - zv[ii])
     steep_m = np.maximum(s, slope_f) > steep
     hi = np.minimum(dz_f, dv_min) if vertex_planes else dz_f
     hi = np.where(steep_m, np.minimum(hi, dz_nb), hi)
     lo = np.maximum(dz_f, dv_max) if vertex_planes else dz_f
+    # H14: en pendiente, un punto solo es pozo si TODOS los modelos (también las facetas vecinas)
+    # lo ven bajo, simétrico a ``hi``. Antes, en un talweg o al pie de un paredón, el suelo bajo
+    # la cuerda de su faceta pasaba a 7 con pit_threshold fijo.
+    lo = np.where(steep_m, np.maximum(lo, dz_nb_hi), lo)
     return {"dz_f": dz_f, "hi": hi, "lo": lo, "s": np.maximum(s, 0.0), "slope_f": slope_f,
             "steep": steep_m, "l2": l2, "l3": l3}
 
@@ -431,6 +438,16 @@ def _refine_axelsson(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     num = ndimage.correlate(np.nan_to_num(g3), np.ones((3, 3)), mode="constant")
     den = ndimage.correlate(np.isfinite(g3).astype(float), np.ones((3, 3)), mode="constant")
     s_grid = np.where(den > 0, num / np.maximum(den, 1), 0.0)
+    # H14: en pendiente > steep_slope la prueba de grupos bajos no distingue un talweg de un pozo (el
+    # plano de los vecinos de una V simétrica queda por encima del cauce). Allí los grupos vuelven
+    # a ser candidatos y los decide la prueba final con todos los modelos (facetas vecinas incluidas).
+    low_restored = 0
+    if low_groups and n_low:
+        back = (new_g == 7) & (s_grid.ravel()[key] > steep_slope)
+        new_g[back] = 2
+        alive = alive | back
+        low_restored = int(back.sum())
+        n_low -= low_restored
     # semillas bajas: el mínimo por celda recoge también retornos débiles y ruido bajo unos
     # centímetros-decímetros bajo el terreno; con ellos el TIN queda hundido y se rechaza suelo
     # bueno. Se excluyen como semillas (siguen siendo candidatas) las que quedan más de
@@ -514,7 +531,8 @@ def _refine_axelsson(arr: np.ndarray, cell: float, threshold: float, pit_thresho
             "densify_angle_steep_deg": densify_angle_steep,
             "ground_before": int(g.size), "ground_after": int((new_g == 2).sum()),
             "seed_tolerance_m": seed_tolerance,
-            "low_groups": n_low, "seeds": int(good.size), "pit_seeds": int(pit_seed.sum()),
+            "low_groups": n_low, "low_groups_restored_steep": low_restored,
+            "seeds": int(good.size), "pit_seeds": int(pit_seed.sum()),
             "low_seeds_excluded": int(excl.sum()),
             "densified_vertices": int(in_tin.sum() - good.size),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(lowp.sum()),

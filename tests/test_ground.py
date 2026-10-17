@@ -114,3 +114,17 @@ def test_low_point_groups_ignore_slopes():
     a = ground_array("valley", seed=7, slope=1.5)
     m = ground.low_point_groups(a["X"] - X0, a["Y"] - Y0, a["Z"])
     assert m.sum() == 0
+
+
+def test_steep_valley_thalweg_not_pits_h14():
+    """H14: en un valle con flancos del 300 %, el suelo del talweg queda bajo la cuerda de su faceta;
+    no debe pasar a 7 (antes, 120 puntos). Un pozo aislado real en el flanco sí se detecta."""
+    a = ground_array("valley", seed=1, slope=3.0)
+    ground.refine(a, algorithm="axelsson")
+    assert (a["Classification"] == 7).sum() == 0, int((a["Classification"] == 7).sum())
+    b = ground_array("valley", seed=2, slope=3.0)
+    i = int(np.argmin(np.hypot(b["X"] - (X0 + 40), b["Y"] - (Y0 + 52))))   # flanco, 12 m del talweg
+    b["Z"][i] -= 4.0
+    ground.refine(b, algorithm="axelsson")
+    assert b["Classification"][i] == 7
+    assert (b["Classification"] == 7).sum() <= 3, int((b["Classification"] == 7).sum())
