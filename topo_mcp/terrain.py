@@ -43,6 +43,16 @@ def fill_nodata(path: Path, max_distance_px: int = 20) -> int:
     return int(before - after)
 
 
+def fill_array(arr: np.ndarray, nodata: float, max_distance_px: int) -> np.ndarray:
+    """Igual que fill_nodata pero sobre un array en memoria (devuelve una copia rellenada)."""
+    mem = gdal.GetDriverByName("MEM").Create("", arr.shape[1], arr.shape[0], 1, gdal.GDT_Float32)
+    band = mem.GetRasterBand(1)
+    band.SetNoDataValue(float(nodata))
+    band.WriteArray(arr.astype("float32"))
+    gdal.FillNodata(band, None, maxSearchDist=int(max_distance_px), smoothingIterations=0)
+    return band.ReadAsArray()
+
+
 def _count_nodata(band) -> int:
     arr = band.ReadAsArray()
     nd = band.GetNoDataValue()
@@ -272,7 +282,7 @@ def difference(surface_new: Path, surface_old: Path, out: Path,
     dod = new - old
     if threshold > 0:
         dod = np.ma.masked_where(np.abs(dod) < threshold, dod)
-    profile_.update(dtype="float32", nodata=-9999.0, count=1, compress="deflate")
+    profile_.update(dtype="float32", nodata=-9999.0, count=1, compress="deflate", num_threads="all_cpus")
     with rasterio.open(out, "w", **profile_) as dst:
         dst.write(dod.filled(-9999.0).astype("float32"), 1)
     valid = dod.compressed()

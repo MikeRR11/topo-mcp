@@ -13,11 +13,26 @@ from pyproj import CRS
 
 from .workspace import POINT_EXTS, ToolError, output_dir
 
-# Etapas que ejecutan código arbitrario o acceden a bases de datos externas.
+# Etapas bloqueadas en run_pipeline (se comprueban aunque no estén instaladas: un cambio de
+# PDAL_DRIVER_PATH o de versión podría activarlas).
 BLOCKED_STAGES = {
-    "filters.python", "filters.julia", "filters.programmable", "filters.predicate",
+    # Ejecutan código arbitrario: Python (pdal-plugins instala filters.python y readers.numpy;
+    # readers.numpy importa y llama 'module'/'function'), Julia o comandos del sistema
+    # (filters.shell, condicionado a PDAL_ALLOW_SHELL, pero se bloquea igual).
+    "filters.python", "filters.programmable", "filters.predicate", "readers.numpy",
+    "filters.julia", "filters.shell",
+    # Ganchos de la API C++ (callbacks y punteros de memoria): sin uso legítimo desde JSON.
+    "filters.streamcallback", "readers.memoryview",
+    # Acceden a bases de datos o almacenes externos.
     "readers.pgpointcloud", "writers.pgpointcloud", "readers.tiledb", "writers.tiledb",
+    # Leen archivos o URL listados dentro de otro archivo (índice de teselas, catálogo STAC),
+    # saltándose la comprobación de entradas.
+    "readers.tindex", "readers.stac",
 }
+# Opciones de filtros que abren otro origen de datos con GDAL/OGR. Deben ser archivos locales
+# existentes: así no se aceptan cadenas de conexión ('PG:...') ni rutas remotas ('/vsicurl/...').
+FILE_OPTIONS = {"filters.colorization": "raster", "filters.hag_dem": "raster",
+                "filters.dem": "raster", "filters.overlay": "datasource"}
 ALLOWED_WRITERS = {"writers.las", "writers.copc", "writers.gdal", "writers.raster",
                    "writers.text", "writers.ply"}
 
@@ -86,6 +101,9 @@ def validate_pipeline(stages: list[dict[str, Any]], allowed_out: Path | None = N
             raise ToolError(f"Etapa {i}: '{t}' está bloqueada por seguridad.")
         if available and t not in available:
             raise ToolError(f"Etapa {i}: '{t}' no existe en esta instalación de PDAL.")
+        opt = FILE_OPTIONS.get(t)
+        if opt and opt in st and not Path(str(st[opt])).is_file():
+            raise ToolError(f"Etapa {i}: '{opt}' de {t} debe ser un archivo local existente: {st[opt]}")
         kind = t.split(".")[0]
         if kind == "readers":
             has_reader = True
@@ -194,7 +212,7 @@ def require_metric_crs(path: Path, allow_unknown: bool = False) -> CRS | None:
         if allow_unknown:
             return None
         raise ToolError(
-            f"{path.name} no tiene CRS definido. Asígnalo con reproject(assign_epsg=...) "
+            f"{path.name} no tiene CRS definido. Asígnalo con reproject(assign_crs=...) "
             "o confirma que las coordenadas ya están en metros con allow_unknown_crs=True.")
     horiz = crs.sub_crs_list[0] if crs.is_compound else crs
     if not horiz.is_projected:
@@ -231,6 +249,20 @@ def class_counts(path: Path) -> dict[str, int]:
     return out
 
 
+def read_cloud(path: Path):
+    """Lee una nube completa a un array. LAS/LAZ con lazrs en paralelo cuando está disponible
+    (≈5× más rápido que PDAL); en cualquier otro caso, PDAL."""
+    from . import lasio
+    name = path.name.lower()
+    if lasio.available() and path.suffix.lower() in (".las", ".laz") and not name.endswith(".copc.laz"):
+        try:
+            return lasio.read(path)
+        except Exception:  # noqa: BLE001 - formato raro: se usa PDAL
+            pass
+    arr, _ = read_arrays([reader_for(path)])
+    return arr
+
+
 def read_arrays(stages: list[dict[str, Any]]):
     """Ejecuta un pipeline sin escritor y devuelve (array numpy, metadatos)."""
     validate_pipeline(stages)
@@ -242,8 +274,45 @@ def read_arrays(stages: list[dict[str, Any]]):
     return pipe.arrays[0], pipe.metadata["metadata"]
 
 
-def write_array(arr, out: Path, reader_meta: dict[str, Any]) -> int:
-    """Escribe un array con las dimensiones estándar LAS, conservando CRS y formato del original."""
+def run_on_array(stages: list[dict[str, Any]], arr) -> Any:
+    """Ejecuta filtros PDAL sobre un array en memoria y devuelve el array resultante."""
+    for i, st in enumerate(stages):
+        t = st.get("type", "")
+        if t in BLOCKED_STAGES or not t.startswith("filters."):
+            raise ToolError(f"Etapa {i}: solo se admiten filtros permitidos en memoria ({t}).")
+    pipe = pdal.Pipeline(json.dumps(stages), arrays=[arr])
+    try:
+        pipe.execute()
+    except RuntimeError as e:
+        raise ToolError(f"PDAL falló: {e}") from e
+    return pipe.arrays[0]
+
+
+def reader_metadata(path: Path) -> dict[str, Any]:
+    """Metadatos del lector de un archivo (escala, formato, CRS) leyendo un solo punto."""
+    r = {**reader_for(path), "count": 1}
+    pipe = pdal.Pipeline(json.dumps([r]))
+    pipe.execute()
+    return pipe.metadata["metadata"]
+
+
+def write_array(arr, out: Path, reader_meta: dict[str, Any] | None = None, like: Path | None = None) -> int:
+    """Escribe un array con las dimensiones estándar LAS, conservando CRS y formato del original.
+    Con 'like' (archivo LAS/LAZ de origen) escribe con lazrs en paralelo y la cabecera del origen;
+    si no es posible, usa PDAL con los metadatos del lector."""
+    if Path(out).exists():
+        raise ToolError(f"La salida ya existe: {out}")
+    if like is not None and Path(out).suffix.lower() in (".las", ".laz") \
+            and Path(like).suffix.lower() in (".las", ".laz"):
+        from . import lasio
+        if lasio.available():
+            try:
+                return lasio.write_like(arr, Path(out), Path(like))
+            except Exception:  # noqa: BLE001
+                if Path(out).exists():
+                    Path(out).unlink()
+    if reader_meta is None:
+        reader_meta = reader_metadata(Path(like)) if like is not None else {}
     meta = next((v for k, v in reader_meta.items() if k.startswith("readers.")), {})
     meta = meta[0] if isinstance(meta, list) else meta
     w = writer_for(out)

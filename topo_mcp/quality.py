@@ -4,7 +4,11 @@ Conceptos:
 - Celda medida: contiene al menos un punto de suelo.
 - Hueco: grupo conectado de celdas sin suelo dentro de la huella de datos.
   * ocluido_edificacion / ocluido_vegetacion: hay puntos, pero ninguno de suelo (bajo techos o dosel).
+  * ocluido_sin_clasificar: hay puntos, pero ninguno de clases 3-6 (falta classify_above_ground);
+    se trata como vegetación: no se interpola automáticamente.
   * sin_datos: no hay ningún punto (agua, sombras de escaneo, pérdida de señal).
+  * muestreo: celdas vacías solo por la densidad (todas a <= 2 celdas de un punto de suelo y área
+    <= fill_max_area). No es una oclusión: se interpola siempre y no se lista como hueco.
 - Distancia de interpolación: distancia de cada celda al punto de suelo más cercano. Es la medida
   de confianza del MDT: cuanto mayor, más "inventada" está la cota.
 """
@@ -30,6 +34,8 @@ CAUSE_LABELS = {
     1: "ocluido_edificacion",
     2: "ocluido_vegetacion",
     3: "sin_datos",
+    4: "ocluido_sin_clasificar",
+    5: "muestreo",
 }
 ACTION_LABELS = {0: "medido", 1: "interpolado", 2: "enmascarado"}
 
@@ -96,49 +102,63 @@ def analyze(cloud: Path, transform, width: int, height: int,
 
     gap_mask = footprint & ~measured
     labels, n = ndimage.label(gap_mask, structure=np.ones((3, 3)))
-    cause = np.zeros(labels.shape, dtype=np.uint8)
-    action = np.zeros(labels.shape, dtype=np.uint8)
-    action[~footprint] = 2
+    # Tablas por hueco (índice = etiqueta): todo vectorizado. Recorrer el ráster una vez por hueco
+    # era O(huecos × celdas) y tardaba minutos en nubes reales con decenas de miles de huecos.
+    cause_k = np.zeros(n + 1, dtype=np.uint8)
+    act_k = np.zeros(n + 1, dtype=np.uint8)
     gaps: list[dict[str, Any]] = []
+    sampling = 0
     if n:
         idx = np.arange(1, n + 1)
-        cells = ndimage.sum_labels(np.ones_like(labels), labels, idx)
-        with_pts = ndimage.sum_labels(allpts > 0, labels, idx)
-        bld = ndimage.sum_labels(building, labels, idx)
-        vg = ndimage.sum_labels(veg, labels, idx)
+        cells = np.bincount(labels.ravel(), minlength=n + 1)[1:].astype(float)
+        with_pts = np.bincount(labels.ravel(), weights=(allpts > 0).ravel(), minlength=n + 1)[1:]
+        bld = np.bincount(labels.ravel(), weights=building.ravel(), minlength=n + 1)[1:]
+        vg = np.bincount(labels.ravel(), weights=veg.ravel(), minlength=n + 1)[1:]
         maxd = ndimage.maximum(dist, labels, idx)
-        centers = ndimage.center_of_mass(np.ones_like(labels), labels, idx)
-        for i, k in enumerate(idx):
-            area = float(cells[i] * res * res)
-            if with_pts[i] / cells[i] >= 0.5:
-                c = 1 if bld[i] >= vg[i] else 2
-            else:
-                c = 3
-            if void_policy == "interpolate_all":
-                act = 1
-            elif void_policy == "mask_all":
-                act = 2
-            else:
-                act = 1 if (area <= fill_max_area or maxd[i] <= max_interp_dist or c == 1) else 2
-            sel = labels == k
-            cause[sel] = c
-            action[sel] = act
-            r, cl = centers[i]
-            x = transform.c + (cl + 0.5) * transform.a
-            y = transform.f + (r + 0.5) * transform.e
-            gaps.append({"id": int(k), "area_m2": round(area, 1), "cause": CAUSE_LABELS[c],
-                         "max_interp_dist_m": round(float(maxd[i]), 2),
-                         "action": ACTION_LABELS[act], "center": [round(x, 2), round(y, 2)]})
+        area = cells * res * res
+
+        # Edificación solo con puntos de clase 6; sin clases 3-6 no se sabe qué ocluye.
+        occluded = with_pts / cells >= 0.5
+        c = np.where(occluded, np.where((bld > 0) & (bld >= vg), 1, np.where(vg > 0, 2, 4)), 3)
+        # Muestreo: celdas vacías solo por la densidad (todas a <= 2 celdas de un punto de suelo).
+        # No son oclusiones; se interpolan siempre y no se listan una por una.
+        samp = (maxd <= 2 * res + 1e-9) & (area <= fill_max_area)
+        c = np.where(samp, 5, c)
+        if void_policy == "interpolate_all":
+            a = np.ones(n, dtype=np.uint8)
+        elif void_policy == "mask_all":
+            a = np.where(samp, 1, 2)
+        else:
+            a = np.where(samp | (area <= fill_max_area) | (maxd <= max_interp_dist) | (c == 1), 1, 2)
+        cause_k[1:], act_k[1:] = c, a
+        sampling = int(samp.sum())
+
+        # Detalle solo de los huecos reales (no de muestreo)
+        real = np.flatnonzero(~samp)
+        if real.size:
+            centers = ndimage.center_of_mass(np.ones_like(labels), labels, idx[real])
+            for j, (r, cl) in zip(real, centers):
+                x = transform.c + (cl + 0.5) * transform.a
+                y = transform.f + (r + 0.5) * transform.e
+                gaps.append({"id": int(idx[j]), "area_m2": round(float(area[j]), 1),
+                             "cause": CAUSE_LABELS[int(c[j])], "max_interp_dist_m": round(float(maxd[j]), 2),
+                             "action": ACTION_LABELS[int(a[j])], "center": [round(x, 2), round(y, 2)]})
+    cause = cause_k[labels]
+    action = act_k[labels]
+    action[~footprint] = 2
     inside = footprint.sum()
     stats = {
         "cells_in_footprint": int(inside),
         "measured_pct": round(100 * float(measured[footprint].mean()), 2) if inside else 0,
         "interpolated_pct": round(100 * float((action[footprint] == 1).mean()), 2) if inside else 0,
         "masked_pct": round(100 * float((action[footprint] == 2).mean()), 2) if inside else 0,
+        "sampling_gaps": sampling,
+        "sampling_pct": round(100 * float((cause[footprint] == 5).mean()), 2) if inside else 0,
         "gaps_total": len(gaps),
         "gaps_significant": sum(1 for g in gaps if g["area_m2"] > fill_max_area or g["action"] == "enmascarado"),
         "gaps_small_interpolated": sum(1 for g in gaps if g["area_m2"] <= fill_max_area and g["action"] == "interpolado"),
-        "gaps_by_cause": {lbl: sum(1 for g in gaps if g["cause"] == lbl) for lbl in CAUSE_LABELS.values()},
+        "gaps_by_cause": {lbl: sum(1 for g in gaps if g["cause"] == lbl)
+                          for k, lbl in CAUSE_LABELS.items() if k != 5},
         "largest_gaps": sorted(gaps, key=lambda g: -g["area_m2"])[:10],
         "mean_ground_pts_per_cell": round(float(ground[measured].mean()), 2),
         "max_interp_dist_m": round(float(dist[footprint].max()), 2) if inside else 0,
@@ -152,7 +172,7 @@ def analyze(cloud: Path, transform, width: int, height: int,
 def write_raster(path: Path, arr: np.ndarray, transform, crs, nodata: float | None = -9999.0,
                  dtype: str = "float32") -> Path:
     profile = {"driver": "GTiff", "height": arr.shape[0], "width": arr.shape[1], "count": 1,
-               "dtype": dtype, "crs": crs, "transform": transform, "compress": "deflate",
+               "dtype": dtype, "crs": crs, "transform": transform, "compress": "deflate", "num_threads": "all_cpus",
                "tiled": True}
     if nodata is not None:
         profile["nodata"] = nodata
@@ -169,7 +189,10 @@ def write_gaps_vector(path: Path, labels: np.ndarray, gaps: list[dict], transfor
     if crs_wkt:
         mem.SetProjection(crs_wkt)
     band = mem.GetRasterBand(1)
-    band.WriteArray(labels.astype(np.int32))
+    # Solo los huecos listados (los de muestreo se omiten: serían miles de polígonos sin interés)
+    keep = np.zeros(int(labels.max()) + 1, dtype=bool)
+    keep[[g["id"] for g in gaps]] = True
+    band.WriteArray(np.where(keep[labels], labels, 0).astype(np.int32))
     band.SetNoDataValue(0)
 
     srs = osr.SpatialReference()

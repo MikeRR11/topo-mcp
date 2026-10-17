@@ -9,6 +9,8 @@ from . import env
 
 env.configure()
 
+import functools  # noqa: E402
+import inspect  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -17,10 +19,13 @@ from typing import Any, Literal  # noqa: E402
 import rasterio  # noqa: E402
 from mcp.server.mcpserver import Image, MCPServer  # noqa: E402
 
+from . import __version__  # noqa: E402
 from . import pdal_engine as eng  # noqa: E402
-from . import quality, render, terrain, viewers  # noqa: E402
+import numpy as np  # noqa: E402
+
+from . import batch, ground, noise, profiles, progress, quality, render, terrain, viewers  # noqa: E402
 from .workspace import (RASTER_EXTS, ToolError, new_output, output_dir,  # noqa: E402
-                        read_jobs, resolve_input, log_job)
+                        read_jobs, resolve_input, log_job, sibling_output)
 
 INSTRUCTIONS = """\
 Herramientas de topografía sobre nubes de puntos (PDAL + GDAL).
@@ -48,19 +53,64 @@ Reglas:
 - run_pipeline es para casos fuera del catálogo; usa list_pdal_stages para ver las etapas disponibles.
 """
 
-mcp = MCPServer("topo-mcp", instructions=INSTRUCTIONS, version="0.1.0")
+mcp = MCPServer("topo-mcp", instructions=INSTRUCTIONS, version=__version__)
+
+_INPUT_PARAMS = ("path", "paths", "raster", "dtm", "surface", "surface_new", "surface_old", "base_surface")
+
+
+def tool(*, dashboard: bool = True, **mcp_kwargs: Any):
+    """Registra una herramienta MCP y la sigue como trabajo en el panel (topo_mcp.progress).
+    dashboard=False para consultas rápidas que no deben abrir el panel. Las herramientas que
+    llaman a otras (process_terrain) generan trabajos hijos automáticamente."""
+    def deco(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any):
+            try:
+                bound = sig.bind(*args, **kwargs)
+                bound.apply_defaults()
+                params = dict(bound.arguments)
+            except TypeError:
+                params = dict(kwargs)
+            inputs: list[str] = []
+            for k in _INPUT_PARAMS:
+                v = params.get(k)
+                if isinstance(v, str):
+                    inputs.append(v)
+                elif isinstance(v, list):
+                    inputs += [x for x in v if isinstance(x, str)]
+            with progress.job(fn.__name__, params=params, inputs=inputs, dashboard=dashboard) as j:
+                out = fn(*args, **kwargs)
+                if isinstance(out, dict):
+                    j.result({k: v for k, v in out.items() if k != "summary"})
+                return out
+
+        mcp.tool(**mcp_kwargs)(wrapper)
+        return wrapper
+    return deco
 
 
 # --------------------------------------------------------------------------- utilidades
 
 def _execute(tool: str, params: dict, inputs: list[Path], stages: list[dict],
-             out: Path, started: float) -> dict[str, Any]:
+             out: Path, started: float, log: bool = True) -> dict[str, Any]:
+    """Ejecuta el pipeline y registra el trabajo. log=False si la herramienta añade pasos
+    posteriores y registra ella misma la entrada completa al final."""
+    j = progress.current()
+    j.pipeline(stages)
+    j.step("Ejecutando pipeline PDAL", 0.1, until=0.85)
     res = eng.run(stages, allowed_out=output_dir(inputs[0]))
+    j.step("Resumiendo el producto", 0.85)
     summary = eng.summarize_output(out) if out.suffix.lower() not in RASTER_EXTS else terrain.raster_stats(out)
     result = {"output": str(out), "points_processed": res["points"], "summary": summary}
     if res["warnings"]:
         result["warnings"] = res["warnings"]
-    log_job(tool, params, inputs, [out], pipeline=stages, result=result, started=started)
+        for w in res["warnings"]:
+            j.warning(w)
+    j.output(out)
+    if log:
+        log_job(tool, params, inputs, [out], pipeline=stages, result=result, started=started)
     return result
 
 
@@ -84,7 +134,7 @@ def _check_positive(**values: float) -> None:
 
 # --------------------------------------------------------------------------- inspección
 
-@mcp.tool()
+@tool(dashboard=False)
 def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
     """Metadatos de una nube de puntos: número de puntos, extensión, CRS, densidad,
     dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS."""
@@ -114,7 +164,7 @@ def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
     return info
 
 
-@mcp.tool()
+@tool(dashboard=False)
 def inspect_raster(path: str) -> dict[str, Any]:
     """Estadísticas de un ráster (MDT/MDS): tamaño, resolución, CRS, rango de cotas y celdas sin dato."""
     return terrain.raster_stats(resolve_input(path))
@@ -122,13 +172,14 @@ def inspect_raster(path: str) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- preparación
 
-@mcp.tool()
+@tool()
 def reproject(path: str, target_crs: str | None = None, assign_crs: str | None = None,
               output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
     """Asigna y/o transforma el sistema de coordenadas.
     - assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
     - target_crs: transforma las coordenadas a otro CRS. Admite compuestos para alturas, p. ej. 'EPSG:9377+5773'.
     Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen Nacional), 'EPSG:32618' (WGS84 UTM 18N)."""
+    params = dict(locals())
     if not target_crs and not assign_crs:
         raise ToolError("Indica target_crs, assign_crs o ambos.")
     started = time.time()
@@ -148,22 +199,47 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
         extra = {"scale_x": xy_scale, "scale_y": xy_scale, "scale_z": 0.001,
                  "offset_x": "auto", "offset_y": "auto", "offset_z": "auto"}
     stages.append(eng.writer_for(out, extra))
-    return _execute("reproject", locals_params(path=path, target_crs=target_crs, assign_crs=assign_crs),
-                    [p], stages, out, started)
+    return _execute("reproject", params, [p], stages, out, started)
 
 
-@mcp.tool()
+@tool()
 def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistical",
                 mean_k: int = 8, multiplier: float = 2.5, radius: float = 1.0, min_k: int = 2,
                 low_points: bool = True, remove: bool = False,
-                output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
-    """Detecta ruido y lo marca como clase 7 (ruido bajo).
-    - statistical: distancia media a mean_k vecinos > media + multiplier·σ.
-    - radius: menos de min_k vecinos dentro de 'radius'.
-    - low_points: además aplica ELM para puntos aislados por debajo del terreno (multitrayectoria).
+                output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
+    """Detecta ruido y lo marca: clase 18 (ruido alto) y 7 (ruido bajo).
+    - statistical: distancia media a mean_k vecinos > media + multiplier·σ (mismo criterio que
+      PDAL, calculado en paralelo con todos los núcleos). Los atípicos por encima de sus vecinos
+      van a 18 (aves, nubes, reflejos) y los de abajo a 7 (multitrayectoria).
+    - radius: menos de min_k vecinos dentro de 'radius' (PDAL, todo a 7).
+    - low_points: además aplica ELM para puntos aislados por debajo del terreno (7).
     - remove=True elimina el ruido en vez de solo marcarlo."""
+    params = dict(locals())
     started = time.time()
     p = resolve_input(path)
+    if method == "statistical":
+        j = progress.current()
+        j.step("Leyendo la nube", 0.02)
+        arr = eng.read_cloud(p)
+        j.step("Ruido estadístico (paralelo)", 0.25)
+        info = noise.statistical(arr, int(mean_k), float(multiplier))
+        stages = [{"type": "filters.elm"}] if low_points else []
+        if remove:
+            stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
+        if stages:
+            j.step("Puntos bajos (ELM)" if low_points else "Filtrando", 0.55)
+            arr = eng.run_on_array(stages, arr)
+        out = _out_cloud(p, "limpia" if remove else "ruido", output_format)
+        j.step("Escribiendo la nube", 0.75)
+        n = eng.write_array(arr, out, like=p)
+        j.output(out)
+        u, c = np.unique(arr["Classification"], return_counts=True)
+        result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
+                  "statistical": info,
+                  "classes": {f"{int(k)} {eng.ASPRS_CLASSES.get(int(k), 'Usuario')}": int(v) for k, v in zip(u, c)}}
+        log_job("clean_noise", params, [p], [out], pipeline=[{"type": "topo_mcp.noise.statistical", **info}] + stages,
+                result={k: v for k, v in result.items() if k != "summary"}, started=started)
+        return result
     stages: list[dict] = [_reader(p)]
     if method == "statistical":
         stages.append({"type": "filters.outlier", "method": "statistical",
@@ -178,21 +254,20 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
         stages.append({"type": "filters.expression", "expression": "Classification != 7"})
     out = _out_cloud(p, "limpia" if remove else "ruido", output_format)
     stages.append(eng.writer_for(out))
-    result = _execute("clean_noise", locals_params(path=path, method=method, mean_k=mean_k,
-                      multiplier=multiplier, radius=radius, min_k=min_k, low_points=low_points,
-                      remove=remove), [p], stages, out, started)
+    result = _execute("clean_noise", params, [p], stages, out, started)
     if not remove:
         result["classes"] = eng.class_counts(out)
     return result
 
 
-@mcp.tool()
+@tool()
 def thin(path: str, cell: float, method: Literal["voxel_nearest", "voxel_centroid", "poisson"] = "voxel_nearest",
          output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
     """Submuestrea la nube.
     - voxel_nearest: conserva el punto real más cercano al centro de cada vóxel de tamaño 'cell' (recomendado).
     - voxel_centroid: idem al centroide.
     - poisson: distancia mínima 'cell' entre puntos."""
+    params = dict(locals())
     _check_positive(cell=cell)
     started = time.time()
     p = resolve_input(path)
@@ -201,15 +276,16 @@ def thin(path: str, cell: float, method: Literal["voxel_nearest", "voxel_centroi
              "poisson": {"type": "filters.sample", "radius": cell}}[method]
     out = _out_cloud(p, f"thin_{cell:g}", output_format)
     stages = [_reader(p), stage, eng.writer_for(out)]
-    return _execute("thin", locals_params(path=path, cell=cell, method=method), [p], stages, out, started)
+    return _execute("thin", params, [p], stages, out, started)
 
 
-@mcp.tool()
+@tool()
 def clip(path: str, bounds: list[float] | None = None, polygon_wkt: str | None = None,
          z_min: float | None = None, z_max: float | None = None, outside: bool = False,
          output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
     """Recorta la nube por rectángulo [minx, miny, maxx, maxy] o por polígono WKT (en el CRS de la nube),
     y opcionalmente por rango de cotas. outside=True conserva lo de fuera del polígono."""
+    params = dict(locals())
     if not bounds and not polygon_wkt and z_min is None and z_max is None:
         raise ToolError("Indica bounds, polygon_wkt o un rango de Z.")
     started = time.time()
@@ -228,14 +304,14 @@ def clip(path: str, bounds: list[float] | None = None, polygon_wkt: str | None =
         stages.append({"type": "filters.range", "limits": f"Z[{lo}:{hi}]"})
     out = _out_cloud(p, "recorte", output_format)
     stages.append(eng.writer_for(out))
-    return _execute("clip", locals_params(path=path, bounds=bounds, polygon_wkt=polygon_wkt,
-                    z_min=z_min, z_max=z_max, outside=outside), [p], stages, out, started)
+    return _execute("clip", params, [p], stages, out, started)
 
 
-@mcp.tool()
+@tool()
 def merge_clouds(paths: list[str], output_name: str = "union",
                  output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
     """Une varias nubes en un solo archivo. Todas deben estar en el mismo CRS."""
+    params = dict(locals())
     if len(paths) < 2:
         raise ToolError("Se necesitan al menos dos archivos.")
     started = time.time()
@@ -246,40 +322,106 @@ def merge_clouds(paths: list[str], output_name: str = "union",
     ext = ".copc.laz" if output_format == "copc" else "." + output_format
     out = new_output(ps[0], "", ext, name=output_name)
     stages = [eng.reader_for(x) for x in ps] + [{"type": "filters.merge"}, eng.writer_for(out)]
-    return _execute("merge_clouds", {"paths": paths}, ps, stages, out, started)
+    return _execute("merge_clouds", params, ps, stages, out, started)
 
 
-@mcp.tool()
+@tool()
 def convert_format(path: str, output_format: Literal["laz", "las", "copc", "csv", "ply"]) -> dict[str, Any]:
     """Convierte entre formatos. COPC (LAZ optimizado en la nube) es ideal para QGIS y visores web."""
+    params = dict(locals())
     started = time.time()
     p = resolve_input(path)
     out = _out_cloud(p, "conv", output_format)
     stages = [_reader(p), eng.writer_for(out)]
-    return _execute("convert_format", {"path": path, "output_format": output_format}, [p], stages, out, started)
+    return _execute("convert_format", params, [p], stages, out, started)
 
 
 # --------------------------------------------------------------------------- clasificación
 
-@mcp.tool()
-def classify_ground(path: str, method: Literal["smrf", "csf", "pmf"] = "smrf",
-                    cell: float = 1.0, slope: float = 0.15, window: float = 18.0,
-                    threshold: float = 0.5, scalar: float = 1.25,
-                    csf_resolution: float = 1.0, csf_rigidness: int = 3,
-                    reset_classes: bool = True, allow_unknown_crs: bool = False,
-                    output_format: Literal["laz", "las", "copc"] = "laz") -> dict[str, Any]:
+@tool()
+def classify_ground(path: str,
+                    profile: Literal["auto", "llano", "ondulado", "montana", "alta_montana", "selva_densa",
+                                     "urbano", "fotogrametria", "manual"] = "auto",
+                    method: Literal["smrf", "csf", "pmf"] | None = None,
+                    cell: float | None = None, slope: float | None = None, window: float | None = None,
+                    threshold: float | None = None, scalar: float | None = None,
+                    csf_resolution: float | None = None, csf_rigidness: int | None = None,
+                    reset_classes: bool = True, last_returns_only: bool = True,
+                    refine_ground: bool = True, refine_cell: float | None = None,
+                    refine_threshold: float | None = None, pit_threshold: float | None = None,
+                    neighbors: list[str] | Literal["auto", "none"] = "none", buffer_m: float = 50.0,
+                    allow_unknown_crs: bool = False,
+                    output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
     """Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 18).
+    - profile: 'auto' (por defecto) mide la nube (pendiente, dosel, retornos) y elige el perfil de
+      terreno y sus parámetros; también se puede fijar un perfil o 'manual' (valores base).
+      Cualquier parámetro indicado explícitamente manda sobre el perfil; los demás (None) salen de él.
+      Usa suggest_profile para ver el análisis antes de procesar.
+    - neighbors / buffer_m (EXPERIMENTAL, desactivado por defecto): los filtros de suelo fallan en
+      los bordes de una tesela (no ven el terreno del otro lado; en PNOA había errores de hasta
+      17 m en el borde). Con 'auto' se buscan en la misma carpeta teselas vecinas que toquen la
+      tesela ampliada buffer_m metros; sus puntos se usan para clasificar y luego se descartan.
+      También admite una lista explícita de archivos. Aún no está validado con teselas reales
+      adyacentes (en una prueba con cuadrantes recortados no mejoró el borde): revisa el borde
+      con view/compare_surfaces si lo usas.
+    - refine_ground (por defecto): tras el filtro, compara cada punto de suelo con la envolvente
+      inferior (mínimos por celda de refine_cell m). Los que quedan más de refine_threshold m por
+      encima (matorral, hierba densa) pasan a clase 1; los pozos más de pit_threshold m por debajo
+      del entorno pasan a ruido (7). En la validación PNOA (montaña con bosque) bajó el sesgo del
+      MDT de +11 cm a ~0 y el p95 del error de 0,60 a 0,31 m. Usa refine_threshold mayor (0,25-0,3)
+      si el suelo real es muy rugoso (pedregales, cultivos en surco).
+    - last_returns_only (por defecto): solo el último retorno de cada pulso puede ser suelo.
+      Es una salvaguarda: en datos PNOA no cambió el resultado (los filtros ya elegían últimos
+      retornos), y no resuelve el matorral denso, que suele dar retornos únicos. No afecta a nubes
+      de un solo retorno (fotogrametría).
     - smrf (recomendado general): cell, slope (pendiente, m/m), window (m), threshold (m), scalar.
       Terreno montañoso: slope 0.3-0.5; urbano con edificios grandes: window 30-40.
     - csf (Cloth Simulation): csf_resolution (m), csf_rigidness 1=montaña, 2=ondulado, 3=llano; threshold.
-    - pmf: cell, slope, window (máx.), threshold (distancia máx.)."""
+    - pmf: usa los mismos argumentos que SMRF: cell (cell_size), slope, window (max_window_size)
+      y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
+      PMF es mucho más estricto que con los propios de PDAL (slope 1.0, max_window_size 33,
+      max_distance 2.5): ajústalos explícitamente y compara con SMRF."""
+    params = dict(locals())
     started = time.time()
     p = resolve_input(path)
     eng.require_metric_crs(p, allow_unknown_crs)
+    j = progress.current()
+    j.step("Analizando el terreno" if profile == "auto" else "Preparando parámetros", 0.01)
+    gp, profile_info = profiles.resolve(profile, p, {
+        "method": method, "cell": cell, "slope": slope, "window": window, "threshold": threshold, "scalar": scalar,
+        "csf_resolution": csf_resolution, "csf_rigidness": csf_rigidness, "refine_cell": refine_cell,
+        "refine_threshold": refine_threshold, "pit_threshold": pit_threshold})
+    method, cell, slope, window, threshold, scalar = (gp["method"], gp["cell"], gp["slope"], gp["window"],
+                                                      gp["threshold"], gp["scalar"])
+    csf_resolution, csf_rigidness = gp["csf_resolution"], gp["csf_rigidness"]
+    refine_cell, refine_threshold, pit_threshold = gp["refine_cell"], gp["refine_threshold"], gp["pit_threshold"]
+    params["resolved"] = gp
+    if profile_info:
+        params["profile_detected"] = profile_info["profile"]
     not_noise = "Classification != 7 && Classification != 18"
-    stages: list[dict] = [_reader(p)]
+    nb_files, main_b = _find_neighbors(p, neighbors, buffer_m)
+    if nb_files:
+        stages = [{**_reader(p), "tag": "principal"}]
+        tags = ["principal"]
+        bx = (f"([{main_b['minx'] - buffer_m},{main_b['maxx'] + buffer_m}],"
+              f"[{main_b['miny'] - buffer_m},{main_b['maxy'] + buffer_m}])")
+        for i, nb in enumerate(nb_files):
+            t = f"vecina{i}"
+            stages += [{**eng.reader_for(nb), "tag": f"{t}_r"},
+                       {"type": "filters.crop", "bounds": bx, "inputs": [f"{t}_r"], "tag": f"{t}_c"},
+                       {"type": "filters.ferry", "dimensions": "=>TopoBuffer", "inputs": [f"{t}_c"], "tag": f"{t}_f"},
+                       {"type": "filters.assign", "value": "TopoBuffer = 1", "inputs": [f"{t}_f"], "tag": t}]
+            tags.append(t)
+        stages.append({"type": "filters.merge", "inputs": tags})
+    else:
+        stages = [_reader(p)]
     if reset_classes:
         stages.append({"type": "filters.assign", "value": f"Classification = 1 WHERE {not_noise}"})
+    candidates = not_noise
+    if last_returns_only:
+        # NumberOfReturns <= 1 cubre retornos únicos y nubes sin información de retornos (0).
+        candidates += " && (NumberOfReturns <= 1 || ReturnNumber == NumberOfReturns)"
+    not_noise = candidates
     if method == "smrf":
         _check_positive(cell=cell, window=window, threshold=threshold, slope=slope)
         stages.append({"type": "filters.smrf", "cell": cell, "slope": slope, "window": window,
@@ -293,24 +435,84 @@ def classify_ground(path: str, method: Literal["smrf", "csf", "pmf"] = "smrf",
         stages.append({"type": "filters.pmf", "cell_size": cell, "slope": slope,
                        "max_window_size": window, "max_distance": threshold, "where": not_noise})
     out = _out_cloud(p, f"suelo_{method}", output_format)
-    stages.append(eng.writer_for(out))
-    result = _execute("classify_ground", locals_params(path=path, method=method, cell=cell, slope=slope,
-                      window=window, threshold=threshold, scalar=scalar, csf_resolution=csf_resolution,
-                      csf_rigidness=csf_rigidness), [p], stages, out, started)
-    result["classes"] = eng.class_counts(out)
+    if not refine_ground and not nb_files:
+        stages.append(eng.writer_for(out))
+        result = _execute("classify_ground", params, [p], stages, out, started)
+        result["classes"] = eng.class_counts(out)
+        result["parameters"] = gp
+        if profile_info:
+            result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
+        return result
+
+    _check_positive(refine_cell=refine_cell, refine_threshold=refine_threshold, pit_threshold=pit_threshold)
+    j.pipeline(stages)
+    j.step(f"Filtro de suelo {method.upper()}", 0.05, until=0.7)
+    arr, meta = eng.read_arrays(stages)
+    refine_info = None
+    if refine_ground:
+        j.step("Refinamiento contra la envolvente inferior", 0.7)
+        refine_info = ground.refine(arr, refine_cell, refine_threshold, pit_threshold)
+    buffer_info = None
+    if nb_files:
+        keep = arr["TopoBuffer"] == 0
+        buffer_info = {"neighbors": [str(f) for f in nb_files], "buffer_m": buffer_m,
+                       "buffer_points_used": int((~keep).sum())}
+        arr = arr[keep]
+        meta = eng.reader_metadata(p)  # con varios lectores PDAL mezcla los metadatos
+    j.step("Escribiendo la nube", 0.85)
+    n = eng.write_array(arr, out, meta)
+    j.output(out)
+    result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
+              "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts(out),
+              "parameters": gp}
+    if profile_info:
+        result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
+    log_job("classify_ground", params, [p], [out], pipeline=stages,
+            result={k: v for k, v in result.items() if k != "summary"}, started=started)
     return result
 
 
-@mcp.tool()
+def _find_neighbors(p: Path, neighbors: Any, buffer_m: float) -> tuple[list[Path], dict]:
+    """Teselas vecinas (mismo CRS) cuya extensión toca la tesela ampliada buffer_m metros."""
+    main_b = eng.quickinfo(p).get("bounds", {})
+    if neighbors in (None, "none") or buffer_m <= 0 or not main_b:
+        return [], main_b
+    if neighbors == "auto":
+        cands = [f for f in p.parent.iterdir()
+                 if f.is_file() and f != p and (f.suffix.lower() in (".las", ".laz") or f.name.lower().endswith(".copc.laz"))]
+    else:
+        cands = [resolve_input(f) for f in neighbors]
+    crs = eng.describe_crs(eng.srs_of_cloud(p)).get("name")
+    found = []
+    for f in cands:
+        try:
+            b = eng.quickinfo(f).get("bounds", {})
+        except Exception:
+            continue
+        touches = (b and b["minx"] <= main_b["maxx"] + buffer_m and b["maxx"] >= main_b["minx"] - buffer_m
+                   and b["miny"] <= main_b["maxy"] + buffer_m and b["maxy"] >= main_b["miny"] - buffer_m)
+        overlaps_main = b and b["minx"] < main_b["maxx"] and b["maxx"] > main_b["minx"] \
+            and b["miny"] < main_b["maxy"] and b["maxy"] > main_b["miny"]
+        if touches and not overlaps_main and eng.describe_crs(eng.srs_of_cloud(f)).get("name") == crs:
+            found.append(f)
+    return found, main_b
+
+
+@tool()
 def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: float = 2.0,
                           detect_buildings: bool = True, building_min_height: float = 2.5,
                           building_min_area: float = 20.0, building_min_planar: float = 0.5,
                           output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
     """Clasifica lo que no es suelo según la altura sobre el terreno (requiere suelo clase 2):
     vegetación baja (3), media (4), alta (5) y, opcionalmente, edificaciones (6).
+    Solo reclasifica los puntos sin clasificar (0, 1) o de pasadas anteriores (3-6); conserva el
+    suelo, el ruido y cualquier otra clase (agua 9, puentes 17...).
+    Los puntos más de 0,3 m por debajo del suelo quedan como no clasificados (1) y se informan en
+    below_ground_points para revisarlos (posible ruido bajo o suelo mal clasificado).
     Edificaciones: se agrupan los puntos elevados en objetos y se marcan los que tienen al menos
     building_min_planar de puntos planos y horizontales y una huella >= building_min_area m².
     Es una clasificación geométrica orientativa: revisa el resultado con view(color_by='classification')."""
+    params = dict(locals())
     import numpy as np
 
     started = time.time()
@@ -318,7 +520,7 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
     counts = eng.class_counts(p)
     if not any(k.startswith("2 ") for k in counts):
         raise ToolError("La nube no tiene puntos de suelo (clase 2). Ejecuta classify_ground primero.")
-    free = "Classification != 2 && Classification != 7 && Classification != 18"
+    free = "(Classification <= 1 || (Classification >= 3 && Classification <= 6))"
     tall = f"{free} && HeightAboveGround > {building_min_height}"
     stages: list[dict] = [_reader(p), {"type": "filters.hag_nn"}]
     if detect_buildings:
@@ -331,17 +533,20 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
 
     cls = arr["Classification"]
     hag = arr["HeightAboveGround"]
-    free_m = (cls != 2) & (cls != 7) & (cls != 18)
-    cls[free_m & (hag <= low_veg_max)] = 3
-    cls[free_m & (hag > low_veg_max) & (hag <= medium_veg_max)] = 4
-    cls[free_m & (hag > medium_veg_max)] = 5
+    free_m = (cls <= 1) | ((cls >= 3) & (cls <= 6))
+    below = free_m & (hag < -0.3)
+    cls[below] = 1
+    above = free_m & ~below
+    cls[above & (hag <= low_veg_max)] = 3
+    cls[above & (hag > low_veg_max) & (hag <= medium_veg_max)] = 4
+    cls[above & (hag > medium_veg_max)] = 5
 
     buildings = []
     if detect_buildings:
         cid = arr["ClusterID"]
         planar = (arr["Planarity"] > 0.7) & (np.abs(arr["NormalZ"]) > 0.8)
-        for c in np.unique(cid[cid > 0]):
-            m = cid == c
+        for c in np.unique(cid[(cid > 0) & free_m]):
+            m = (cid == c) & free_m
             x, y = arr["X"][m], arr["Y"][m]
             area = float((x.max() - x.min()) * (y.max() - y.min()))
             frac = float(planar[m].mean())
@@ -354,20 +559,18 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
     arr["Classification"] = cls
 
     out = _out_cloud(p, "clasificada", output_format)
-    n = eng.write_array(arr, out, meta)
+    n = eng.write_array(arr, out, meta, like=p)
     result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
-              "classes": eng.class_counts(out), "buildings": buildings}
-    log_job("classify_above_ground", locals_params(path=path, low_veg_max=low_veg_max,
-            medium_veg_max=medium_veg_max, detect_buildings=detect_buildings,
-            building_min_height=building_min_height, building_min_area=building_min_area,
-            building_min_planar=building_min_planar), [p], [out], pipeline=stages,
+              "classes": eng.class_counts(out), "buildings": buildings,
+              "below_ground_points": int(below.sum())}
+    log_job("classify_above_ground", params, [p], [out], pipeline=stages,
             result={k: v for k, v in result.items() if k != "summary"}, started=started)
     return result
 
 
 # --------------------------------------------------------------------------- superficies
 
-@mcp.tool()
+@tool()
 def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = "dtm",
                    resolution: float = 0.5, method: Literal["tin", "idw", "mean", "min", "max"] = "tin",
                    fill_gaps: bool = True, max_fill_px: int = 20,
@@ -384,15 +587,19 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     fill_gaps rellena huecos internos de hasta max_fill_px celdas.
 
     Control de huecos del MDT (gap_control=True):
-    - Clasifica cada hueco sin suelo: ocluido_edificacion, ocluido_vegetacion o sin_datos.
+    - Clasifica cada hueco sin suelo: ocluido_edificacion, ocluido_vegetacion, sin_datos u
+      ocluido_sin_clasificar (sin clases 3-6: ejecuta antes classify_above_ground).
     - void_policy 'mask_large' (por defecto): interpola huecos pequeños (<= fill_max_area_m2 o
       con distancia al suelo <= max_interp_dist_m) y bajo edificaciones (convención de MDT de
-      suelo desnudo); deja sin dato los vacíos grandes sin datos o bajo vegetación densa.
+      suelo desnudo); deja sin dato los vacíos grandes sin datos, bajo vegetación densa o sin clasificar.
       'interpolate_all' lo interpola todo; 'mask_all' deja sin dato cualquier hueco.
     - Fuera de la huella de datos siempre queda sin dato (el TIN no extrapola bordes cóncavos).
     - tin_max_edge_m: no triangula a través de huecos mayores que esto (m).
+    - Todo hueco con acción 'interpolado' recibe cota aunque supere max_fill_px (se rellena con
+      la distancia necesaria); el resultado lo informa en gap_control.filled_interpolated_cells.
     Productos extra: *_confianza.tif (distancia en m al punto de suelo más cercano) y
     *_huecos.gpkg (polígonos con área, causa, distancia máxima y acción tomada)."""
+    params = dict(locals())
     _check_positive(resolution=resolution)
     started = time.time()
     p = resolve_input(path)
@@ -414,7 +621,7 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
 
     out = new_output(p, f"{kind}_{resolution:g}m", ".tif")
-    gdal_opts = "COMPRESS=DEFLATE,TILED=YES,PREDICTOR=3"
+    gdal_opts = "COMPRESS=DEFLATE,TILED=YES,PREDICTOR=3,NUM_THREADS=ALL_CPUS"
     if kind == "dtm" and method == "tin":
         face = {"type": "filters.faceraster", "resolution": resolution}
         if tin_max_edge_m:
@@ -435,55 +642,90 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                        "dimension": dim, "output_type": out_type, "gdaldriver": "GTiff",
                        "gdalopts": gdal_opts, "data_type": "float32", "nodata": -9999,
                        "window_size": 3})
-    result = _execute("create_surface", locals_params(path=path, kind=kind, resolution=resolution,
-                      method=method, fill_gaps=fill_gaps), [p], stages, out, started)
+    result = _execute("create_surface", params, [p], stages, out, started, log=False)
+    outputs = [out]
     if fill_gaps:
         result["filled_cells"] = terrain.fill_nodata(out, max_fill_px)
     if kind == "dtm" and gap_control:
-        result["gap_control"] = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m)
+        gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m)
+        result["gap_control"] = gc
+        outputs += [Path(f) for f in (gc["confidence_raster"], gc["gaps_vector"]) if f]
     result["summary"] = terrain.raster_stats(out)
+    log_job("create_surface", params, [p], outputs, pipeline=stages, result=result, started=started)
     return result
 
 
 def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: float,
                        max_interp_dist: float) -> dict[str, Any]:
     import numpy as np
+    from scipy import ndimage
 
     transform, w, h, crs = quality.grid_of_raster(dtm)
     an = quality.analyze(cloud, transform, w, h, fill_max_area, max_interp_dist, void_policy)
+    mask = an["action"] == 2
+    interp = an["action"] == 1
+    labels = an["labels"]
     with rasterio.open(dtm, "r+") as ds:
         z = ds.read(1)
         nod = ds.nodata if ds.nodata is not None else -9999.0
-        mask = an["action"] == 2
+        z[mask] = nod
+        # Huecos 'interpolado' que siguen sin dato (TIN limitado por tin_max_edge_m, método no TIN
+        # o hueco mayor que max_fill_px): se rellenan hueco a hueco, en una ventana alrededor de
+        # cada uno y con la distancia de búsqueda que exige su celda más lejana al suelo.
+        pending = interp & (z == nod)
+        filled = 0
+        if pending.any():
+            ks = np.unique(labels[pending])
+            maxd = dict(zip(ks.tolist(), np.atleast_1d(ndimage.maximum(an["dist"], labels, ks)).tolist()))
+            boxes = ndimage.find_objects(labels)
+            for k in ks:
+                d = int(np.ceil(1.5 * maxd[int(k)] / abs(transform.a))) + 2
+                rs, cs = boxes[k - 1]
+                win = (slice(max(rs.start - d, 0), min(rs.stop + d, h)),
+                       slice(max(cs.start - d, 0), min(cs.stop + d, w)))
+                sub = z[win]
+                if not (sub != nod).any():
+                    continue
+                zf = terrain.fill_array(sub, nod, d)
+                ok = pending[win] & (labels[win] == k) & (zf != nod)
+                sub[ok] = zf[ok]
+                filled += int(ok.sum())
         z[mask] = nod
         ds.write(z, 1)
-    conf = dtm.with_name(dtm.stem + "_confianza.tif")
+    conf = sibling_output(dtm, "confianza", ".tif")
     dist = np.where(an["footprint"], an["dist"], -9999.0)
     quality.write_raster(conf, dist, transform, crs)
-    gaps_path = dtm.with_name(dtm.stem + "_huecos.gpkg")
-    if an["gaps"]:
+    gaps_path = sibling_output(dtm, "huecos", ".gpkg") if an["gaps"] else None  # sin huecos reales: no hay capa
+    if gaps_path:
         quality.write_gaps_vector(gaps_path, an["labels"], an["gaps"], transform,
                                   crs.to_wkt() if crs else None)
+    j = progress.current()
+    j.outputs([p for p in (conf, gaps_path) if p])
     stats = an["stats"]
     stats.update({"policy": void_policy, "fill_max_area_m2": fill_max_area,
                   "max_interp_dist_m": max_interp_dist, "confidence_raster": str(conf),
-                  "gaps_vector": str(gaps_path) if an["gaps"] else None,
-                  "masked_cells": int(mask.sum())})
+                  "gaps_vector": str(gaps_path) if gaps_path else None,
+                  "masked_cells": int(mask.sum()), "filled_interpolated_cells": filled,
+                  "interpolated_cells_left_empty": int((interp & (z == nod)).sum())})
     return stats
 
 
-@mcp.tool(structured_output=False)
+@tool(structured_output=False)
 def analyze_gaps(path: str, resolution: float = 1.0,
                  void_policy: Literal["mask_large", "interpolate_all", "mask_all"] = "mask_large",
-                 fill_max_area_m2: float = 100.0, max_interp_dist_m: float = 5.0) -> list[Any]:
+                 fill_max_area_m2: float = 100.0, max_interp_dist_m: float = 5.0,
+                 allow_unknown_crs: bool = False) -> list[Any]:
     """Diagnóstico de huecos ANTES de generar el MDT (requiere suelo clasificado).
     Muestra qué porcentaje del área tiene suelo medido, dónde habrá que interpolar y por qué
     (edificación, vegetación densa o ausencia de datos), y qué se enmascararía con la política dada.
-    Sirve para decidir resolución, parámetros de suelo o zonas a revisar en CloudCompare."""
+    Sirve para decidir resolución, parámetros de suelo o zonas a revisar en CloudCompare.
+    Ejecuta antes classify_above_ground: sin clases 3-6 las oclusiones salen como
+    ocluido_sin_clasificar y, con mask_large, no se interpolan."""
+    params = dict(locals())
     _check_positive(resolution=resolution)
     started = time.time()
     p = resolve_input(path)
-    eng.require_metric_crs(p)
+    eng.require_metric_crs(p, allow_unknown_crs)
     b = eng.quickinfo(p)["bounds"]
     transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
     an = quality.analyze(p, transform, w, h, fill_max_area_m2, max_interp_dist_m, void_policy)
@@ -491,13 +733,11 @@ def analyze_gaps(path: str, resolution: float = 1.0,
     render.render_gap_map(an, transform, png, f"Huecos de suelo · {p.name} · celda {resolution:g} m")
     stats = an["stats"]
     stats.update({"resolution": resolution, "policy": void_policy, "map": str(png)})
-    log_job("analyze_gaps", {"path": path, "resolution": resolution, "void_policy": void_policy,
-            "fill_max_area_m2": fill_max_area_m2, "max_interp_dist_m": max_interp_dist_m},
-            [p], [png], result=stats, started=started)
+    log_job("analyze_gaps", params, [p], [png], result=stats, started=started)
     return [Image(path=png), json.dumps(stats, ensure_ascii=False)]
 
 
-@mcp.tool(structured_output=False)
+@tool(structured_output=False)
 def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3,
                smooth: Literal["none", "gaussian", "median"] = "none", sigma: float = 1.0,
                max_change: float | None = 0.10) -> list[Any]:
@@ -508,27 +748,26 @@ def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3
     - max_change (m): tope de cambio vertical por celda del suavizado, para no salirse de la
       tolerancia del levantamiento. None = sin tope.
     Devuelve mapa de cambios y estadísticas (celdas modificadas, RMS y cambio máximo)."""
+    params = dict(locals())
     if despike_threshold < 0 or sigma <= 0:
         raise ToolError("despike_threshold >= 0 y sigma > 0.")
     started = time.time()
     d = resolve_input(dtm)
     out = new_output(d, "refinado", ".tif")
     res = quality.refine(d, out, despike_threshold, despike_window, smooth, sigma, max_change)
-    diff_tif = out.with_name(out.stem + "_cambios.tif")
+    diff_tif = sibling_output(out, "cambios", ".tif")
     import numpy as np
     quality.write_raster(diff_tif, np.nan_to_num(res["diff"], nan=-9999.0), res["transform"], res["crs"])
-    png = render.render_raster(diff_tif, out.with_name(out.stem + "_cambios.png"), hillshade=False,
+    png = render.render_raster(diff_tif, sibling_output(out, "cambios", ".png"), hillshade=False,
                                diverging=True)
     report = res["report"]
     report.update({"changes_raster": str(diff_tif), "changes_map": str(png),
                    "summary": terrain.raster_stats(out)})
-    log_job("refine_dtm", {"dtm": dtm, "despike_threshold": despike_threshold,
-            "despike_window": despike_window, "smooth": smooth, "sigma": sigma,
-            "max_change": max_change}, [d], [out, diff_tif, png], result=report, started=started)
+    log_job("refine_dtm", params, [d], [out, diff_tif, png], result=report, started=started)
     return [Image(path=png), json.dumps(report, ensure_ascii=False)]
 
 
-@mcp.tool()
+@tool()
 def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_every: int = 5,
                   smooth_sigma_px: float = 1.0, min_closed_length: float | None = None,
                   output_format: Literal["gpkg", "dxf", "shp", "geojson"] = "gpkg") -> dict[str, Any]:
@@ -538,6 +777,7 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
     - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
       de celda; 0 conserva todos (útil si interesan micro-relieves reales como montículos)."""
+    params = dict(locals())
     started = time.time()
     r = resolve_input(raster)
     if min_closed_length is None:
@@ -546,68 +786,68 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     out = new_output(r, f"curvas_{interval:g}m", "." + output_format)
     result = terrain.contours(r, out, interval, base, index_every, smooth_sigma_px, min_closed_length)
     result["min_closed_length"] = min_closed_length
-    log_job("make_contours", {"raster": raster, "interval": interval, "base": base,
-            "index_every": index_every, "smooth_sigma_px": smooth_sigma_px,
-            "min_closed_length": min_closed_length}, [r], [out], result=result, started=started)
+    params["min_closed_length"] = min_closed_length
+    log_job("make_contours", params, [r], [out], result=result, started=started)
     return result
 
 
-@mcp.tool(structured_output=False)
+@tool(structured_output=False)
 def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.0) -> list[Any]:
     """Perfil longitudinal sobre un MDT. 'line' es una lista de vértices [[x1,y1],[x2,y2],...]
     o un LINESTRING en WKT. Devuelve CSV, gráfico PNG y resumen."""
+    params = dict(locals())
     started = time.time()
     r = resolve_input(raster)
     csv_out = new_output(r, "perfil", ".csv")
     res = terrain.profile(r, line, step, csv_out)
-    png = render.render_profile(res.pop("rows"), csv_out.with_suffix(".png"),
+    png = render.render_profile(res.pop("rows"), sibling_output(csv_out, "", ".png"),
                                 f"Perfil sobre {r.name} · L={res['length']} m")
     res["plot"] = str(png)
-    log_job("extract_profile", {"raster": raster, "line": line, "step": step}, [r], [csv_out, png],
-            result=res, started=started)
+    log_job("extract_profile", params, [r], [csv_out, png], result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
 
 
-@mcp.tool()
+@tool()
 def compute_volume(surface: str, base_elevation: float | None = None, base_surface: str | None = None,
                    polygon_wkt: str | None = None) -> dict[str, Any]:
     """Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
     o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
     Útil para acopios, explanaciones y movimientos de tierra."""
+    params = dict(locals())
     started = time.time()
     s = resolve_input(surface)
     terrain.require_projected_raster(s)
     b = resolve_input(base_surface) if base_surface else None
     result = terrain.volume(s, base_elevation, b, polygon_wkt)
-    log_job("compute_volume", {"surface": surface, "base_elevation": base_elevation,
-            "base_surface": base_surface, "polygon_wkt": polygon_wkt},
-            [s] + ([b] if b else []), [], result=result, started=started)
+    log_job("compute_volume", params, [s] + ([b] if b else []), [], result=result, started=started)
     return result
 
 
-@mcp.tool(structured_output=False)
+@tool(structured_output=False)
 def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0) -> list[Any]:
     """Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
     volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de detección)."""
+    params = dict(locals())
     started = time.time()
     a, b = resolve_input(surface_new), resolve_input(surface_old)
     out = new_output(a, "diferencia", ".tif")
     res = terrain.difference(a, b, out, threshold)
-    png = render.render_raster(out, out.with_suffix(".png"), hillshade=False, diverging=True)
+    png = render.render_raster(out, sibling_output(out, "", ".png"), hillshade=False, diverging=True)
     res["plot"] = str(png)
-    log_job("compare_surfaces", {"surface_new": surface_new, "surface_old": surface_old,
-            "threshold": threshold}, [a, b], [out, png], result=res, started=started)
+    log_job("compare_surfaces", params, [a, b], [out, png], result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
 
 
 # --------------------------------------------------------------------------- visualización
 
-@mcp.tool(structured_output=False)
+@tool(dashboard=False, structured_output=False)
 def view(path: str, color_by: Literal["elevation", "classification", "intensity", "rgb"] = "elevation",
          orientation: Literal["top", "front", "side"] = "top", contours_overlay: str | None = None,
          max_points: int = 1_500_000) -> list[Any]:
     """Genera una vista PNG de una nube (planta, frontal o lateral) o de un ráster con sombreado.
     Úsala para verificar los resultados. contours_overlay dibuja curvas sobre un ráster."""
+    params = dict(locals())
+    started = time.time()
     p = resolve_input(path)
     out = new_output(p, f"vista_{orientation}_{color_by}", ".png")
     if p.suffix.lower() in RASTER_EXTS:
@@ -615,10 +855,11 @@ def view(path: str, color_by: Literal["elevation", "classification", "intensity"
         render.render_raster(p, out, overlay_vector=overlay)
     else:
         render.render_cloud(p, out, color_by=color_by, view=orientation, max_points=max_points)
+    log_job("view", params, [p], [out], started=started)
     return [Image(path=out), f"Imagen guardada en {out}"]
 
 
-@mcp.tool()
+@tool(dashboard=False)
 def open_in_viewer(paths: list[str], app: Literal["qgis", "cloudcompare"] = "qgis") -> dict[str, Any]:
     """Abre archivos en QGIS (rásters, curvas, COPC) o CloudCompare (nubes) en el equipo del usuario."""
     files = [resolve_input(x) for x in paths]
@@ -628,77 +869,186 @@ def open_in_viewer(paths: list[str], app: Literal["qgis", "cloudcompare"] = "qgi
 
 # --------------------------------------------------------------------------- flujo completo
 
-@mcp.tool(structured_output=False)
-def process_terrain(path: str, resolution: float = 0.5, contour_interval: float = 1.0,
-                    ground_method: Literal["smrf", "csf"] = "smrf", remove_noise: bool = True,
-                    slope: float = 0.15, window: float = 18.0, contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
+@tool()
+def process_batch(paths: list[str] | str, workers: int | None = None,
+                  resolution: float | None = None, contour_interval: float | None = None,
+                  profile: Literal["auto", "llano", "ondulado", "montana", "alta_montana", "selva_densa",
+                                   "urbano", "fotogrametria", "manual"] = "auto",
+                  ground: Literal["auto", "reclassify", "existing"] = "auto",
+                  contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
+                  allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Ejecuta process_terrain sobre varias nubes EN PARALELO (un proceso por archivo).
+    'paths' es una lista de archivos o una carpeta (se toman sus .las/.laz). El número de procesos
+    se ajusta a los núcleos y a la RAM libre (workers lo limita); los hilos de las etapas ya
+    paralelas se reparten entre procesos. Un archivo con error no detiene el lote."""
+    started = time.time()
+    params = dict(locals())
+    if isinstance(paths, str):
+        d = resolve_input_dir(paths) if Path(paths).is_dir() else None
+        files = sorted(f for f in d.iterdir() if f.suffix.lower() in (".las", ".laz")) if d else [resolve_input(paths)]
+    else:
+        files = [resolve_input(x) for x in paths]
+    if not files:
+        raise ToolError("No hay archivos .las/.laz para procesar.")
+    for f in files:
+        eng.require_metric_crs(f, allow_unknown_crs)
+    pts = [int(eng.quickinfo(f).get("num_points", 0)) for f in files]
+    j = progress.current()
+    j.step(f"Procesando {len(files)} archivos en paralelo", 0.02, until=0.98)
+    kwargs = {k: v for k, v in dict(resolution=resolution, contour_interval=contour_interval, profile=profile,
+                                    ground=ground, contour_format=contour_format,
+                                    allow_unknown_crs=allow_unknown_crs).items() if v is not None}
+    res = batch.run(files, pts, kwargs, workers,
+                    on_done=lambda i, n, r: j.step(f"{i}/{n} terminados ({Path(r['path']).name})", 0.02 + 0.96 * i / n))
+    for r in res["results"]:
+        for v in (r.get("products") or {}).values():
+            j.output(v)
+    log_job("process_batch", params, files, [Path(v) for r in res["results"] for v in (r.get("products") or {}).values()],
+            result={k: v for k, v in res.items() if k != "results"}, started=started)
+    return res
+
+
+def resolve_input_dir(path: str) -> Path:
+    d = Path(path).expanduser()
+    if not d.is_dir():
+        raise ToolError(f"No es una carpeta: {d}")
+    return d.resolve()
+
+
+@tool(dashboard=False)
+def suggest_profile(path: str) -> dict[str, Any]:
+    """Analiza la nube (muestra rápida) y recomienda perfil de terreno, parámetros de suelo,
+    resolución del MDT e intervalo de curvas, con las razones. Úsalo para explicar al usuario
+    qué se va a hacer antes de procesar. Perfiles: llano, ondulado, montana, alta_montana,
+    selva_densa, urbano, fotogrametria."""
+    return profiles.suggest(resolve_input(path))
+
+
+@tool(structured_output=False)
+def process_terrain(path: str, resolution: float | None = None, contour_interval: float | None = None,
+                    profile: Literal["auto", "llano", "ondulado", "montana", "alta_montana", "selva_densa",
+                                     "urbano", "fotogrametria", "manual"] = "auto",
+                    ground: Literal["auto", "reclassify", "existing"] = "auto",
+                    remove_noise: bool = True, ground_method: Literal["smrf", "csf"] | None = None,
+                    slope: float | None = None, window: float | None = None,
+                    contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
                     allow_unknown_crs: bool = False) -> list[Any]:
-    """Flujo topográfico completo en una llamada:
-    ruido -> clasificación de suelo -> MDT (TIN) -> curvas de nivel -> vista de control.
+    """Flujo topográfico completo en una llamada, sin necesidad de ajustar parámetros:
+    análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curvas -> vista.
+    - profile 'auto': detecta el tipo de terreno y elige los parámetros de suelo.
+    - resolution / contour_interval: si no se indican, se usan los recomendados para la densidad
+      de suelo y el desnivel de la nube (y se informan).
+    - ground 'auto': si la nube ya trae suelo clasificado (>= 5 % de clase 2, p. ej. datos
+      oficiales PNOA/IGAC) se usa tal cual; si no, se clasifica. 'reclassify' fuerza la
+      clasificación propia; 'existing' exige la existente.
     contour_smooth_px y min_closed_length controlan la generalización de curvas (ver make_contours).
+    No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
+    sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
     Devuelve la imagen del MDT con curvas y la lista de productos."""
+    params = dict(locals())
+    started = time.time()
     p = resolve_input(path)
     eng.require_metric_crs(p, allow_unknown_crs)
     steps: dict[str, Any] = {}
     cloud = str(p)
-    if remove_noise:
-        steps["noise"] = clean_noise(cloud, output_format="laz")
-        cloud = steps["noise"]["output"]
-    steps["ground"] = classify_ground(cloud, method=ground_method, slope=slope, window=window,
-                                      allow_unknown_crs=allow_unknown_crs)
-    cloud = steps["ground"]["output"]
+    j = progress.current()
+    j.step("Analizando el terreno", 0.0)
+    suggestion = profiles.suggest(p)
+    if profile != "auto":
+        suggestion["profile"] = profile
+    resolution = resolution or suggestion["recommended_dtm_resolution_m"]
+    contour_interval = contour_interval or suggestion["recommended_contour_interval_m"]
+    counts = eng.class_counts(p)
+    total = sum(counts.values()) or 1
+    ground_pct = 100 * sum(v for k, v in counts.items() if k.startswith("2 ")) / total
+    use_existing = ground == "existing" or (ground == "auto" and ground_pct >= 5)
+    if ground == "existing" and ground_pct == 0:
+        raise ToolError("ground='existing' pero la nube no tiene puntos de suelo (clase 2).")
+    if use_existing:
+        steps["ground"] = {"output": cloud, "classes": counts, "note": f"suelo existente ({ground_pct:.1f} %)"}
+    else:
+        if remove_noise:
+            j.step("Limpieza de ruido", 0.03, until=0.2)
+            steps["noise"] = clean_noise(cloud, output_format="laz")
+            cloud = steps["noise"]["output"]
+        j.step("Clasificación de suelo", 0.2, until=0.45)
+        steps["ground"] = classify_ground(cloud, profile=suggestion["profile"], method=ground_method,
+                                          slope=slope, window=window, allow_unknown_crs=allow_unknown_crs)
+        cloud = steps["ground"]["output"]
+    j.step("MDT con control de huecos", 0.45, until=0.85)
     steps["dtm"] = create_surface(cloud, kind="dtm", resolution=resolution, method="tin",
                                   allow_unknown_crs=allow_unknown_crs)
     dtm = steps["dtm"]["output"]
+    j.step("Curvas de nivel", 0.85, until=0.95)
     steps["contours"] = make_contours(dtm, interval=contour_interval, output_format=contour_format,
                                       smooth_sigma_px=contour_smooth_px,
                                       min_closed_length=min_closed_length)
     overlay = steps["contours"]["file"] if contour_format != "dxf" else None
+    j.step("Vista de control", 0.95)
     img = view(dtm, contours_overlay=overlay)[0]
+    j.outputs([cloud, dtm, steps["contours"]["file"]])
     summary = {
         "products": {
             "cloud_classified": cloud,
             "dtm": dtm,
             "contours": steps["contours"]["file"],
         },
+        "terrain": {k: suggestion[k] for k in ("profile", "description", "reasons", "metrics")},
+        "ground_source": "existente" if use_existing else "clasificado por topo-mcp",
+        "ground_parameters": steps["ground"].get("parameters"),
+        "resolution_m": resolution, "contour_interval_m": contour_interval,
         "ground_classes": steps["ground"].get("classes"),
         "dtm_stats": steps["dtm"]["summary"],
+        "gap_control": {k: v for k, v in steps["dtm"].get("gap_control", {}).items() if k != "largest_gaps"},
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         "folder": str(output_dir(p)),
     }
+    log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],
+            result=summary, started=started)
     return [img, json.dumps(summary, ensure_ascii=False, default=str)]
 
 
 # --------------------------------------------------------------------------- avanzado
 
-@mcp.tool()
+@tool(dashboard=False)
 def list_pdal_stages(contains: str = "") -> list[dict[str, str]]:
     """Lista las etapas PDAL disponibles (filtra por texto, p. ej. 'filters.' o 'hag')."""
     return eng.list_stages(contains)
 
 
-@mcp.tool()
+@tool()
 def run_pipeline(stages: list[dict[str, Any]]) -> dict[str, Any]:
     """Ejecuta un pipeline PDAL personalizado (lista de etapas JSON) para casos fuera del catálogo.
     Se valida antes de ejecutar: etapas existentes, sin código arbitrario, entradas existentes y
-    salidas nuevas dentro de topo_out de la primera entrada."""
+    salidas nuevas dentro de topo_out de la primera entrada. Las rutas relativas de los escritores
+    se resuelven dentro de esa carpeta topo_out."""
+    import copy
+
+    params = {"stages": copy.deepcopy(stages)}
     started = time.time()
     readers = [s for s in stages if isinstance(s, dict) and str(s.get("type", "")).startswith("readers.")]
     if not readers:
         raise ToolError("El pipeline no tiene lector (readers.*).")
-    first = resolve_input(readers[0]["filename"])
     for s in readers:
-        s["filename"] = str(resolve_input(s["filename"]))
-    res = eng.run(stages, allowed_out=output_dir(first))
+        if not s.get("filename"):
+            raise ToolError(f"El lector {s['type']} necesita 'filename' (archivo de entrada existente).")
+        s["filename"] = str(resolve_input(str(s["filename"])))
+    first = Path(readers[0]["filename"])
+    out_dir = output_dir(first)
+    for s in stages:
+        if isinstance(s, dict) and str(s.get("type", "")).startswith("writers.") and s.get("filename"):
+            fn = Path(str(s["filename"])).expanduser()
+            s["filename"] = str(fn if fn.is_absolute() else out_dir / fn)
+    res = eng.run(stages, allowed_out=out_dir)
     outs = [Path(s["filename"]) for s in stages if str(s.get("type", "")).startswith("writers.")]
     result = {"points_processed": res["points"], "outputs": [str(o) for o in outs],
               "warnings": res["warnings"]}
-    log_job("run_pipeline", {}, [first], outs, pipeline=stages, result=result, started=started)
+    log_job("run_pipeline", params, [first], outs, pipeline=stages, result=result, started=started)
     return result
 
 
-@mcp.tool()
+@tool(dashboard=False)
 def job_history(folder: str, last: int = 20) -> list[dict[str, Any]]:
     """Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo)."""
     d = Path(folder)
@@ -706,8 +1056,14 @@ def job_history(folder: str, last: int = 20) -> list[dict[str, Any]]:
     return read_jobs(d, last)
 
 
-def locals_params(**kw: Any) -> dict[str, Any]:
-    return {k: v for k, v in kw.items() if v is not None}
+@tool(dashboard=False)
+def open_dashboard() -> dict[str, Any]:
+    """Abre el panel de seguimiento en el navegador (estados de procesamiento, historial,
+    productos y mapa). Se abre solo al iniciar un procesamiento; esta herramienta lo fuerza."""
+    url = progress.ensure_dashboard(block=True, force_open=True)
+    if not url:
+        raise ToolError("No se pudo iniciar el panel; revisa ui.log en la carpeta de estado de topo-mcp.")
+    return {"url": url}
 
 
 def main() -> None:

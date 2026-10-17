@@ -149,8 +149,10 @@ GAP_CATEGORIES = [
     ("Interpolado bajo edificación", "#fb8c00"),
     ("Interpolado bajo vegetación", "#7cb342"),
     ("Interpolado sin datos", "#fdd835"),
+    ("Interpolado bajo puntos sin clasificar", "#26a69a"),
     ("Sin dato (vacío enmascarado)", "#e53935"),
     ("Fuera de la huella", "#ffffff"),
+    ("Interpolado por muestreo (densidad)", "#c9ced6"),
 ]
 
 
@@ -160,8 +162,10 @@ def render_gap_map(an: dict, transform, out: Path, title: str, dpi: int = 130) -
     cat[interp & (an["cause"] == 1)] = 1
     cat[interp & (an["cause"] == 2)] = 2
     cat[interp & (an["cause"] == 3)] = 3
-    cat[(an["action"] == 2) & an["footprint"]] = 4
-    cat[~an["footprint"]] = 5
+    cat[interp & (an["cause"] == 4)] = 4
+    cat[interp & (an["cause"] == 5)] = 7
+    cat[(an["action"] == 2) & an["footprint"]] = 5
+    cat[~an["footprint"]] = 6
     h, w = cat.shape
     extent = (transform.c, transform.c + w * transform.a, transform.f + h * transform.e, transform.f)
     cmap = ListedColormap([c for _, c in GAP_CATEGORIES])

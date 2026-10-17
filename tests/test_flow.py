@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from topo_mcp import server as s  # noqa: E402
-from topo_mcp.workspace import ToolError  # noqa: E402
+from topo_mcp.workspace import ToolError, output_dir  # noqa: E402
 from make_sample import X0, Y0, make  # noqa: E402
 
 
@@ -99,3 +99,21 @@ def test_guards(data):
     geo = s.reproject(str(data["base"]), target_crs="EPSG:4326")
     with pytest.raises(ToolError):
         s.classify_ground(geo["output"])
+
+
+def test_run_pipeline_guards(data):
+    base = str(data["base"])
+    for st in ({"type": "filters.shell", "command": "echo x"}, {"type": "readers.numpy", "filename": base},
+               {"type": "filters.overlay", "datasource": "PG:dbname=x", "column": "c", "dimension": "Classification"}):
+        stages = [st] if st["type"].startswith("readers.") else [{"type": "readers.las", "filename": base}, st]
+        with pytest.raises(ToolError):
+            s.run_pipeline(stages)
+    with pytest.raises(ToolError, match="filename"):          # lector sin archivo: ToolError, no KeyError
+        s.run_pipeline([{"type": "readers.faux", "count": 10, "mode": "constant"}])
+    # Escritor con ruta relativa: va a topo_out de la primera entrada, no al directorio actual
+    res = s.run_pipeline([{"type": "readers.las", "filename": base}, {"type": "filters.head", "count": 100},
+                          {"type": "writers.las", "filename": "muestra_rel.las"}])
+    out = Path(res["outputs"][0])
+    assert out.exists() and out.parent == output_dir(data["base"]) and res["points_processed"] == 100
+    with pytest.raises(ToolError):                            # no se escapa de topo_out
+        s.run_pipeline([{"type": "readers.las", "filename": base}, {"type": "writers.las", "filename": "../fuera.las"}])

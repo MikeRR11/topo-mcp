@@ -1,0 +1,87 @@
+"""Procesamiento por lotes en paralelo: un proceso por archivo/tesela.
+
+PDAL ejecuta SMRF, ELM y la triangulación en un solo hilo; la forma de usar todos los núcleos
+con varias teselas es procesarlas a la vez en procesos separados. El número de procesos se
+limita por la RAM libre (se estima ~260 bytes por punto en el pico de un flujo completo) y los
+hilos de las partes ya paralelas (vecinos del filtro de ruido, GDAL) se reparten entre procesos
+para que no compitan.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import platform
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+BYTES_PER_POINT_PEAK = 260
+
+
+def free_ram_bytes() -> int:
+    if platform.system() == "Windows":
+        class MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        m = MS(); m.dwLength = ctypes.sizeof(MS)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return int(m.ullAvailPhys)
+    try:
+        return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    except (ValueError, OSError, AttributeError):
+        return 8 * 1024 ** 3
+
+
+def plan_workers(points: list[int], requested: int | None = None) -> dict[str, Any]:
+    cpus = os.cpu_count() or 1
+    peak = max(points) * BYTES_PER_POINT_PEAK if points else 1
+    by_ram = max(1, int(free_ram_bytes() * 0.8 // peak))
+    workers = min(requested or cpus, cpus, by_ram, max(len(points), 1))
+    return {"workers": workers, "threads_per_worker": max(1, cpus // workers), "cpus": cpus,
+            "limited_by_ram": by_ram < min(requested or cpus, cpus, len(points)),
+            "est_peak_gb_per_worker": round(peak / 1e9, 1), "free_ram_gb": round(free_ram_bytes() / 1e9, 1)}
+
+
+def _worker(path: str, kwargs: dict[str, Any], threads: int) -> dict[str, Any]:
+    os.environ["TOPO_MCP_THREADS"] = str(threads)
+    os.environ["GDAL_NUM_THREADS"] = str(threads)
+    os.environ["TOPO_MCP_UI_AUTOOPEN"] = "0"           # el panel ya lo abrió el proceso principal
+    os.environ.setdefault("TOPO_MCP_CLIENT", "lote")
+    t = time.time()
+    from . import server
+    try:
+        res = server.process_terrain(path, **kwargs)
+        import json
+        summary = json.loads(res[1])
+        return {"path": path, "ok": True, "seconds": round(time.time() - t, 1),
+                "products": summary.get("products"), "profile": summary.get("terrain", {}).get("profile"),
+                "resolution_m": summary.get("resolution_m"), "contour_interval_m": summary.get("contour_interval_m")}
+    except Exception as e:  # noqa: BLE001 - un archivo malo no detiene el lote
+        return {"path": path, "ok": False, "seconds": round(time.time() - t, 1), "error": str(e)}
+
+
+def run(paths: list[Path], points: list[int], kwargs: dict[str, Any], workers: int | None,
+        on_done=None) -> dict[str, Any]:
+    plan = plan_workers(points, workers)
+    results: list[dict[str, Any]] = []
+    t = time.time()
+    if plan["workers"] == 1:
+        for p in paths:
+            results.append(_worker(str(p), kwargs, plan["threads_per_worker"]))
+            if on_done:
+                on_done(len(results), len(paths), results[-1])
+    else:
+        with ProcessPoolExecutor(max_workers=plan["workers"]) as ex:
+            futs = [ex.submit(_worker, str(p), kwargs, plan["threads_per_worker"]) for p in paths]
+            for f in as_completed(futs):
+                results.append(f.result())
+                if on_done:
+                    on_done(len(results), len(paths), results[-1])
+    return {"plan": plan, "seconds": round(time.time() - t, 1), "files": len(paths),
+            "ok": sum(r["ok"] for r in results), "failed": [r for r in results if not r["ok"]],
+            "results": sorted(results, key=lambda r: r["path"])}

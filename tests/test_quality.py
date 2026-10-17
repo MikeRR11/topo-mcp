@@ -14,15 +14,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from topo_mcp import server as s  # noqa: E402
-from make_sample import FOREST, LAKE, ROOF, make  # noqa: E402
+from make_sample import FOREST, LAKE, ROOF, X0, make  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def ground(tmp_path_factory):
+def clouds(tmp_path_factory):
     cloud = make(tmp_path_factory.mktemp("gaps") / "huecos.laz", seed=3, gaps=True)
     noise = s.clean_noise(str(cloud))
-    g = s.classify_ground(noise["output"])
-    return s.classify_above_ground(g["output"])["output"]
+    g = s.classify_ground(noise["output"])["output"]
+    return {"ground_only": g, "above": s.classify_above_ground(g)["output"]}
+
+
+@pytest.fixture(scope="module")
+def ground(clouds):
+    return clouds["above"]
 
 
 def _find(gaps, x, y, r):
@@ -75,3 +80,63 @@ def test_refine_dtm(ground, tmp_path):
 
     sm = json.loads(s.refine_dtm(dtm, despike_threshold=0, smooth="gaussian", sigma=1.5, max_change=0.05)[1])
     assert sm["max_raise_m"] <= 0.0501 and sm["max_lower_m"] >= -0.0501
+
+
+def test_gaps_without_above_ground(clouds):
+    # Sin clases 3-6 no se sabe qué ocluye el suelo: el bosque no debe tomarse por edificación
+    st = json.loads(s.analyze_gaps(clouds["ground_only"], resolution=1.0)[1])
+    forest = _find(st["largest_gaps"], FOREST[0] + FOREST[2] / 2, FOREST[1] + FOREST[3] / 2, 6)
+    assert forest and forest[0]["cause"] == "ocluido_sin_clasificar", forest
+    assert forest[0]["action"] == "enmascarado", forest
+    assert st["gaps_by_cause"]["ocluido_edificacion"] == 0
+
+
+def test_create_surface_log_and_interpolated_fill(ground):
+    # TIN limitado y relleno previo corto: el techo ('interpolado') debe quedar con cota igualmente
+    dtm = s.create_surface(ground, kind="dtm", resolution=1.0, tin_max_edge_m=2.0, max_fill_px=2)
+    gc = dtm["gap_control"]
+    assert gc["filled_interpolated_cells"] > 0 and gc["interpolated_cells_left_empty"] == 0, gc
+    with rasterio.open(dtm["output"]) as ds:
+        z = ds.read(1)
+        assert z[ds.index(ROOF[0] + 10, ROOF[1] + 7)] != ds.nodata
+        assert z[ds.index(LAKE[0], LAKE[1])] == ds.nodata
+    log = Path(dtm["output"]).parent / "jobs.jsonl"
+    entry = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines()
+             if json.loads(l)["tool"] == "create_surface"][-1]
+    assert entry["outputs"][0] == dtm["output"]
+    for k in ("void_policy", "fill_max_area_m2", "max_interp_dist_m", "tin_max_edge_m", "max_fill_px", "gap_control"):
+        assert k in entry["params"], k
+    assert entry["params"]["tin_max_edge_m"] == 2.0
+    assert gc["confidence_raster"] in entry["outputs"] and gc["gaps_vector"] in entry["outputs"]
+    assert entry["result"]["gap_control"]["masked_cells"] == gc["masked_cells"]
+
+
+def test_derived_outputs_not_overwritten(ground):
+    a = s.create_surface(ground, kind="dtm", resolution=2.0)
+    b = s.create_surface(ground, kind="dtm", resolution=2.0)
+    assert a["gap_control"]["confidence_raster"] != b["gap_control"]["confidence_raster"]
+    # Si se borra el MDT principal, el nuevo reutiliza su nombre pero no pisa los derivados viejos
+    conf_a = Path(a["gap_control"]["confidence_raster"])
+    stamp = conf_a.stat().st_mtime_ns
+    Path(a["output"]).unlink()
+    c = s.create_surface(ground, kind="dtm", resolution=2.0)
+    assert c["output"] == a["output"]
+    assert Path(c["gap_control"]["confidence_raster"]) != conf_a and conf_a.stat().st_mtime_ns == stamp
+    assert c["gap_control"]["gaps_vector"] != a["gap_control"]["gaps_vector"]
+
+
+def test_above_ground_preserves_other_classes(clouds, tmp_path):
+    import laspy
+
+    las = laspy.read(clouds["ground_only"])
+    cls = np.asarray(las.classification)
+    water = (cls == 1) & (np.asarray(las.x) < X0 + 20)
+    assert water.sum() > 100
+    cls[water] = 9
+    las.classification = cls
+    src = tmp_path / "con_agua.laz"
+    las.write(src)
+    res = s.classify_above_ground(str(src))
+    assert res["classes"].get("9 Agua") == int(water.sum()), res["classes"]
+    assert res["classes"].get("2 Suelo") == int((cls == 2).sum())
+    assert "below_ground_points" in res

@@ -20,6 +20,10 @@ def configure() -> None:
         if var not in os.environ and path.exists():
             os.environ[var] = str(path)
 
+    # GDAL multihilo: compresión DEFLATE, remuestreo y relleno usan todos los núcleos.
+    os.environ.setdefault("GDAL_NUM_THREADS", "ALL_CPUS")
+    os.environ.setdefault("GDAL_CACHEMAX", "1024")  # MB
+
     if os.name == "nt":
         bin_dir = lib / "bin"
         if bin_dir.exists():

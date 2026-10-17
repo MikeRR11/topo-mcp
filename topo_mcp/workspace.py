@@ -70,9 +70,18 @@ def stem_of(p: Path) -> str:
 
 def new_output(source: Path | None, suffix: str, ext: str, name: str | None = None) -> Path:
     """Devuelve una ruta de salida que no existe todavía."""
-    ext = ext if ext.startswith(".") else "." + ext
     base = name or (f"{stem_of(source)}_{suffix}" if source else suffix)
-    d = output_dir(source)
+    return _unique(output_dir(source), base, ext)
+
+
+def sibling_output(base: Path, suffix: str, ext: str) -> Path:
+    """Producto derivado junto a 'base' (p. ej. dtm_1m.tif -> dtm_1m_confianza.tif), con la misma
+    regla de no sobrescritura (_2, _3, ...). suffix='' conserva el nombre y solo cambia la extensión."""
+    return _unique(base.parent, f"{stem_of(base)}_{suffix}" if suffix else stem_of(base), ext)
+
+
+def _unique(d: Path, base: str, ext: str) -> Path:
+    ext = ext if ext.startswith(".") else "." + ext
     candidate = d / f"{base}{ext}"
     i = 2
     while candidate.exists():

@@ -19,3 +19,8 @@ topo_out/
 
 # Registro de Claude por máquina (lo genera topo-mcp-setup)
 .mcp.json
+
+# Arnés: rutas locales y caché (ver bench/datasets.example.json)
+bench/datasets.json
+bench/datasets_holdout.json
+bench/cache/
