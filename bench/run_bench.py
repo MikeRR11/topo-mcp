@@ -192,7 +192,7 @@ def run_tile(tile: dict, cfg: dict, cache: Path) -> dict:
     d = s.create_surface(g["output"], kind="dtm", resolution=1.0, **cfg.get("dtm", {}))
     timings["create_surface_s"] = round(time.time() - t, 1)
 
-    return {"tile": tile["name"], "seconds": round(time.time() - t0, 1), "timings": timings,
+    return {"tile": tile["name"], "holdout": bool(tile.get("holdout")), "profile": g.get("profile"), "seconds": round(time.time() - t0, 1), "timings": timings,
             "ground_parameters": g.get("parameters"), "refine": g.get("refine"),
             **score(src, ref_dtm, Path(g["output"]), Path(d["output"])),
             "outputs": {"cloud": g["output"], "dtm": d["output"], "ref_dtm": str(ref_dtm)}}
@@ -208,8 +208,48 @@ def score(src: Path, ref_dtm: Path, cloud: Path, dtm: Path) -> dict:
     return {"classification": {**classification_metrics(ref_cls, our_cls),
                                "por_pendiente": classification_by_slope(ref_cls, our_cls, sp),
                                "ruido_CNIG_como_suelo": noise_as_ground(ref_cls, our_cls, ref_xy, ref_dtm, sp),
-                               "tipo_II_altura": commission_height(ref_cls, our_cls, ref_xy, ref_dtm, sp)},
+                               "tipo_II_altura": commission_height(ref_cls, our_cls, ref_xy, ref_dtm, sp),
+                               "edificios_ref": buildings_footprint(ref_cls, our_cls, ref_xy, ref_dtm, dtm)},
             "dtm": dtm_metrics(dtm, ref_dtm, ref_cls, ref_xy)}
+
+
+def buildings_footprint(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dtm: Path, our_dtm: Path,
+                        buffer_m: float = 2.0) -> dict | None:
+    """Tipo I y II dentro y fuera de la huella de edificios de la referencia (clase 6, con un
+    buffer de buffer_m) y huecos del MDT bajo los edificios. La clase 6 cuenta aquí como no suelo;
+    en classification_metrics no entra, para mantener comparable la línea base. None si la
+    referencia no trae edificios."""
+    from scipy import ndimage
+    b6 = ref == 6
+    if not b6.any():
+        return None
+    with rasterio.open(ref_dtm) as r, rasterio.open(our_dtm) as a:
+        T, shape = r.transform, r.shape
+        ref_nod, our_nod = r.read_masks(1) == 0, a.read_masks(1) == 0
+    res = abs(T.a)
+    roof = np.zeros(shape, dtype=bool)
+    col = np.floor((xyz[b6, 0] - T.c) / T.a).astype(int); row = np.floor((xyz[b6, 1] - T.f) / T.e).astype(int)
+    ok = (row >= 0) & (row < shape[0]) & (col >= 0) & (col < shape[1])
+    roof[row[ok], col[ok]] = True
+    rad = max(1, int(round(buffer_m / res)))
+    yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1]
+    foot = ndimage.binary_dilation(roof, structure=(xx ** 2 + yy ** 2) <= rad ** 2)
+    inside = sample(foot, T, xyz).astype(bool)
+    rg, og = ref == 2, ours == 2
+    valid = np.isin(ref, (2, 3, 4, 5, 6))
+
+    def m(sel):
+        v = valid & sel
+        tp = int((og & rg & v).sum()); fn = int((~og & rg & v).sum())
+        fp = int((og & ~rg & v).sum()); tn = int((~og & ~rg & v).sum())
+        return {"puntos": int(v.sum()), "tipo_I_pct": round(100 * fn / max(tp + fn, 1), 2),
+                "tipo_II_pct": round(100 * fp / max(fp + tn, 1), 2)}
+    return {"buffer_m": buffer_m, "puntos_clase_6": int(b6.sum()),
+            "clase_6_como_suelo_pct": round(100 * float(og[b6].mean()), 3),
+            "dentro_huella": m(inside), "fuera_huella": m(~inside),
+            "mdt_celdas_huella": int(roof.sum()),
+            "mdt_sin_dato_bajo_edificios_pct": {"propio": round(100 * float(our_nod[roof].mean()), 2),
+                                                "referencia": round(100 * float(ref_nod[roof].mean()), 2)}}
 
 
 def noise_as_ground(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dtm: Path, slope_pts: np.ndarray) -> dict:
@@ -269,11 +309,23 @@ def commission_height(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_dt
     return out
 
 
+def load_datasets(holdout: bool = False) -> dict:
+    """Teselas de bench/datasets.json. Las de retención (bench/datasets_holdout.json, o con
+    "holdout": true) solo se cargan con holdout=True: nunca se usan para calibrar."""
+    ds = json.loads((BENCH / "datasets.json").read_text(encoding="utf-8"))
+    tiles = [t for t in ds["tiles"] if holdout or not t.get("holdout")]
+    hf = BENCH / "datasets_holdout.json"
+    if holdout and hf.exists():
+        tiles += [{**t, "holdout": True} for t in json.loads(hf.read_text(encoding="utf-8"))["tiles"]]
+    return {**ds, "tiles": tiles}
+
+
 def rescore(result_json: Path) -> None:
     """Recalcula las métricas de un resultado existente sin volver a procesar."""
     res = json.loads(result_json.read_text(encoding="utf-8"))
-    datasets = {t["name"]: t for t in json.loads((BENCH / "datasets.json").read_text(encoding="utf-8"))["tiles"]}
-    cache = Path(json.loads((BENCH / "datasets.json").read_text(encoding="utf-8")).get("cache_dir", BENCH / "cache"))
+    ds = load_datasets(holdout=any(t.get("holdout") for t in res["tiles"]))
+    datasets = {t["name"]: t for t in ds["tiles"]}
+    cache = Path(ds.get("cache_dir", BENCH / "cache"))
     for t in res["tiles"]:
         ref_dtm = Path(t["outputs"].get("ref_dtm") or cache / REF_DTM.format(t["tile"]))
         t.update(score(Path(datasets[t["tile"]]["reference_cloud"]), ref_dtm,
@@ -298,6 +350,12 @@ def _print(r: dict) -> None:
         print(f"      ruido de la referencia tomado como suelo: {ng['puntos']} pts ({ng['pct_del_ruido_ref']} %)  "
               f"|h|<=0,3 m: {ng.get('cerca_del_mdt_ref_0_3m')}  pozos h<-1 m: {ng.get('pozos_bajo_1m')}  "
               f"altura {ng.get('altura_sobre_mdt_ref_m')}", flush=True)
+    eb = c.get("edificios_ref")
+    if eb:
+        di_, fu_ = eb["dentro_huella"], eb["fuera_huella"]
+        print(f"      edificios ref (+{eb['buffer_m']} m): dentro tipo I {di_['tipo_I_pct']} %  tipo II {di_['tipo_II_pct']} %  |  "
+              f"fuera tipo I {fu_['tipo_I_pct']} %  tipo II {fu_['tipo_II_pct']} %  |  clase 6 como suelo "
+              f"{eb['clase_6_como_suelo_pct']} %  MDT sin dato bajo edificios {eb['mdt_sin_dato_bajo_edificios_pct']}", flush=True)
     th = c.get("tipo_II_altura")
     if th:
         print(f"      tipo II por altura sobre MDT ref: {th['puntos']} pts  h<=0,3 m {th['h_le_0_3m']['puntos']} "
@@ -329,6 +387,8 @@ def main() -> None:
     ap.add_argument("--config", default="actual", help="configuración de bench/configs.json")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--rescore", type=Path, help="recalcula las métricas de un JSON de resultados existente")
+    ap.add_argument("--holdout", action="store_true",
+                    help="incluye las teselas de retención (bench/datasets_holdout.json); uso único, no calibrar")
     ap.add_argument("--allow-grid-mismatch", action="store_true",
                     help="permite rejillas distintas de la referencia (solo para resultados anteriores a H11)")
     args = ap.parse_args()
@@ -336,7 +396,7 @@ def main() -> None:
     ALLOW_GRID_MISMATCH = args.allow_grid_mismatch
     if args.rescore:
         rescore(args.rescore); return
-    datasets = json.loads((BENCH / "datasets.json").read_text(encoding="utf-8"))
+    datasets = load_datasets(holdout=args.holdout)
     configs = json.loads((BENCH / "configs.json").read_text(encoding="utf-8"))
     if args.list:
         print("teselas:", [t["name"] for t in datasets["tiles"]]); print("configs:", list(configs)); return
