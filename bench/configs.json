@@ -118,5 +118,27 @@
     },
     "dtm": {},
     "_nota": "0,15/k0 con el mismo ángulo de densificación en ladera que en llano"
+  },
+  "e0_steep_keep_1_0": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "steep_keep": 1.0
+    },
+    "dtm": {},
+    "_nota": "E0: envelope sin degradar el suelo de SMRF donde la pendiente de las semillas > 100 %"
+  },
+  "e0_steep_keep_1_5": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "steep_keep": 1.5
+    },
+    "dtm": {},
+    "_nota": "E0 restringido a pendiente > 150 %"
   }
 }

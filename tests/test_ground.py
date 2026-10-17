@@ -128,3 +128,22 @@ def test_steep_valley_thalweg_not_pits_h14():
     ground.refine(b, algorithm="axelsson")
     assert b["Classification"][i] == 7
     assert (b["Classification"] == 7).sum() <= 3, int((b["Classification"] == 7).sum())
+
+
+def test_envelope_steep_keep_e0():
+    """E0: con steep_keep, en pendiente > umbral el envelope no degrada el suelo del filtro; sin la
+    opción el resultado es el histórico (en un valle al 300 % el talweg pasa a 7)."""
+    a = ground_array("valley", seed=1, slope=3.0)
+    b = a.copy()
+    ground.refine(a)                                   # histórico
+    info = ground.refine(b, envelope_steep_keep=1.0)
+    lost_a = int((a["Classification"] != 2).sum())
+    assert lost_a > 0 and int((b["Classification"] != 2).sum()) == 0, (lost_a, info)
+    assert info["kept_steep_high"] + info["kept_steep_low"] == lost_a
+    # En llano no cambia nada: un arbusto sigue saliendo como 1
+    f = ground_array("flat", seed=3)
+    i = int(np.argmin(np.hypot(f["X"] - (X0 + 40), f["Y"] - (Y0 + 40))))
+    f["Z"][i] += 0.6
+    g = f.copy()
+    ground.refine(f); ground.refine(g, envelope_steep_keep=1.0)
+    assert f["Classification"][i] == 1 and np.array_equal(f["Classification"], g["Classification"])

@@ -58,13 +58,15 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
            low_group_delta: float | None = None, low_group_radius: float | None = None,
            seed_tolerance: float | None = None, vertex_planes: bool | None = None,
            seed_rank: int | None = None, densify_floor: float | None = None,
-           steep_keep: bool | None = None, debug: bool = False) -> dict[str, Any]:
+           steep_keep: bool | None = None, envelope_steep_keep: float | None = None,
+           debug: bool = False) -> dict[str, Any]:
     """Refina la clase 2 de ``arr`` (in situ). ``algorithm``: "envelope" (por defecto) o "axelsson".
     Los parámetros con None toman el valor por defecto del algoritmo (ver AXELSSON_DEFAULTS).
     debug=True (solo axelsson) añade ``_tin_vertices``: índices en ``arr`` de los vértices del TIN
     final (semillas y densificados), para validación."""
     if algorithm == "envelope":
-        return _refine_envelope(arr, cell, threshold, pit_threshold)
+        sk = envelope_steep_keep if envelope_steep_keep is not None else ENVELOPE_DEFAULTS["steep_keep"]
+        return _refine_envelope(arr, cell, threshold, pit_threshold, steep_keep=sk)
     if algorithm != "axelsson":
         raise ValueError(f"algoritmo de refinamiento desconocido: {algorithm!r}")
     given = {"slope_k": slope_k, "threshold_cap": threshold_cap, "steep_slope": steep_slope,
@@ -86,6 +88,11 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
 #   pendientes aceptaban matorral (tipo II 10-12 %); la salvaguarda se limita a pendiente > 100 %.
 # - La semilla «segundo punto más bajo» evita el TIN hundido por retornos débiles bajo el terreno
 #   (kappa 0,842 → 0,888 en 4515 con el resto igual).
+# Opciones del refinado por envolvente (por defecto, el comportamiento histórico).
+# steep_keep (m/m, EXPERIMENTAL, E0): donde la faceta del TIN de semillas supera esta pendiente, no
+# se degrada (ni a 1 ni a 7) el suelo que aceptó el filtro principal. None = desactivado.
+ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None}
+
 AXELSSON_DEFAULTS: dict[str, Any] = {
     "slope_k": 0.0,               # t = threshold + k·s·L (k > 0: umbral adaptado a la pendiente)
     "threshold_cap": 1.0,         # tope del umbral adaptado (m)
@@ -108,7 +115,8 @@ AXELSSON_DEFAULTS: dict[str, Any] = {
 
 # --------------------------------------------------------------------------- envolvente (histórico)
 
-def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_threshold: float) -> dict[str, Any]:
+def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_threshold: float,
+                     steep_keep: float | None = None) -> dict[str, Any]:
     cls = arr["Classification"]
     g = np.flatnonzero(cls == 2)
     if g.size < 10:
@@ -149,12 +157,25 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
 
     low = res < -pit_threshold
     high = res > threshold
+    kept = {}
+    if steep_keep is not None:
+        # E0: en escarpes la cuerda del TIN de semillas no representa el terreno (H9/H14): ahí se
+        # respeta la decisión del filtro principal y no se degrada nada.
+        # Pendiente local de las semillas: media 3×3 del |gradiente| de la rejilla de semillas. No se
+        # anula en talwegs ni crestas, donde la faceta que cruza la V es casi horizontal.
+        gy_, gx_ = np.gradient(filled, cell)
+        slope_cell = ndimage.uniform_filter(np.hypot(gx_, gy_), size=3, mode="nearest").ravel()
+        steep = slope_cell[key] > steep_keep
+        kept = {"steep_keep_m_per_m": steep_keep, "steep_points": int(steep.sum()),
+                "kept_steep_high": int((high & steep).sum()), "kept_steep_low": int((low & steep).sum())}
+        high &= ~steep
+        low &= ~steep
     new = cls.copy()
     new[g[high]] = 1
     new[g[low]] = 7
     arr["Classification"] = new
     return {"applied": True, "algorithm": "envelope", "cell_m": cell, "threshold_m": threshold,
-            "pit_threshold_m": pit_threshold,
+            "pit_threshold_m": pit_threshold, **kept,
             "ground_before": int(g.size), "ground_after": int(g.size - high.sum() - low.sum()),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(low.sum()),
             "pit_seeds": int(pit_seed.sum()), "seeds": int(good.size)}
