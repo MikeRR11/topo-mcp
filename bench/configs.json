@@ -25,14 +25,54 @@
     "noise": {},
     "ground": {
       "profile": "montana",
-      "refine_algorithm": "axelsson"
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
     },
-    "dtm": {}
+    "dtm": {},
+    "axelsson": {
+      "slope_k": 0.0
+    }
   },
   "actual_urbano": {
     "noise": {},
     "ground": {
       "profile": "urbano"
+    },
+    "dtm": {}
+  },
+  "axelsson_t015_k025": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
+    },
+    "axelsson": {
+      "slope_k": 0.25
+    },
+    "dtm": {}
+  },
+  "axelsson_t025_k0": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.25
+    },
+    "axelsson": {
+      "slope_k": 0.0
+    },
+    "dtm": {}
+  },
+  "axelsson_t015_k05": {
+    "noise": {},
+    "ground": {
+      "profile": "montana",
+      "refine_algorithm": "axelsson",
+      "refine_threshold": 0.15
+    },
+    "axelsson": {
+      "slope_k": 0.5
     },
     "dtm": {}
   }

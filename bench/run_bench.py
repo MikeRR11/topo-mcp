@@ -221,7 +221,15 @@ def run_tile(tile: dict, cfg: dict, cache: Path) -> dict:
         Path(n["output"]).replace(noise_path)
         timings["noise_s"] = round(time.time() - t, 1)
     t = time.time()
-    g = s.classify_ground(str(noise_path), **cfg.get("ground", {}))
+    # "axelsson": valores de AXELSSON_DEFAULTS solo para esta corrida (experimentos del arnés; la
+    # herramienta no los expone). Se restauran después.
+    from topo_mcp import ground as _ground
+    saved = dict(_ground.AXELSSON_DEFAULTS)
+    _ground.AXELSSON_DEFAULTS.update(cfg.get("axelsson", {}))
+    try:
+        g = s.classify_ground(str(noise_path), **cfg.get("ground", {}))
+    finally:
+        _ground.AXELSSON_DEFAULTS.clear(); _ground.AXELSSON_DEFAULTS.update(saved)
     timings["classify_ground_s"] = round(time.time() - t, 1)
     t = time.time()
     d = s.create_surface(g["output"], kind="dtm", resolution=1.0, **cfg.get("dtm", {}))
