@@ -208,7 +208,7 @@ def analyze(cloud: Path, transform, width: int, height: int,
     np.minimum.at(last_min, row[ok] * width + col[ok], pts["Z"][last][ok])
     last_min = np.where(np.isfinite(last_min), last_min, np.nan).reshape(height, width)
     return {"stats": stats, "gaps": gaps, "labels": labels, "cause": cause, "action": action,
-            "last_return_min": last_min,
+            "last_return_min": last_min, "building_count": building,
             "dist": dist, "footprint": footprint, "measured": measured, "ground_count": ground}
 
 
@@ -270,11 +270,14 @@ def write_gaps_vector(path: Path, labels: np.ndarray, gaps: list[dict], transfor
 
 # --------------------------------------------------------------------------- refinamiento
 
-STEEP_REVIEW = {"slope_min": 1.0, "density_ratio": 0.5, "window_m": 5.0, "min_area_m2": 25.0}
+STEEP_REVIEW = {"slope_min": 1.0, "density_ratio": 0.5, "window_m": 5.0, "min_area_m2": 25.0,
+                "min_relief_m": 3.0, "building_buffer_m": 2.0}
 
 
 def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, footprint: np.ndarray,
-                 transform, last_return_min: np.ndarray | None = None, slope_min: float = STEEP_REVIEW["slope_min"],
+                 transform, last_return_min: np.ndarray | None = None, buildings: np.ndarray | None = None,
+                 min_relief_m: float = STEEP_REVIEW["min_relief_m"],
+                 building_buffer_m: float = STEEP_REVIEW["building_buffer_m"], slope_min: float = STEEP_REVIEW["slope_min"],
                  density_ratio: float = STEEP_REVIEW["density_ratio"], window_m: float = STEEP_REVIEW["window_m"],
                  min_area_m2: float = STEEP_REVIEW["min_area_m2"]) -> dict[str, Any]:
     """Zonas de escarpe que hay que revisar a mano (H15, limitación conocida). En pendientes > 100 %
@@ -286,7 +289,18 @@ def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, foo
       100 %); la superficie de mínimos sigue la pared aunque el suelo esté mal clasificado;
     - densidad de suelo propia (puntos de suelo por m², media en ventana de window_m) por debajo
       de density_ratio × la mediana de la tesela (mediana sobre las celdas con suelo de la huella);
-    - componente conexa de al menos min_area_m2."""
+    - componente conexa de al menos min_area_m2;
+    - desnivel del MDT final >= min_relief_m dentro de la zona (dilatada 2 celdas). Bajo un edificio
+      sin clasificar, el MDT es suelo interpolado y casi plano, pero el borde del tejado en la
+      superficie de mínimos parece un paredón. En un paredón real el MDT sube, aunque sea en cuerda;
+    - fuera de la huella de edificios (celdas con clase 6, dilatadas building_buffer_m), si la nube
+      los trae clasificados.
+    La anchura de la zona no sirve para separar muros de paredones: el umbral de pendiente marca solo
+    la cara, que en ambos casos es una banda de 1-2 m.
+    Los umbrales (en particular min_relief_m = 3 m) se eligieron mirando 4512, 4515 y la tesela de
+    Zaragoza: es un indicador de revisión, no una métrica de exactitud. En PNOA, las zonas cubren el
+    48 % (4512) y el 71 % (4515) de las celdas con error > 2 m; el resto de los errores grandes son
+    vegetación tomada como suelo o huecos interpolados, que declara *_confianza.tif."""
     res = abs(transform.a)
 
     def _filled(grid, ok):   # celdas vacías con el valor de la celda con dato más cercana
@@ -307,20 +321,30 @@ def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, foo
     med_cells = footprint & (ground_count > 0)
     median = float(np.median(ground_count[med_cells]) / (res * res)) if med_cells.any() else 0.0
     cand = footprint & valid & (slope > slope_min) & (dens < density_ratio * median)
+    excluded_bld = 0
+    if buildings is not None and buildings.any():
+        bmask = ndimage.binary_dilation(buildings > 0, iterations=max(1, int(np.ceil(building_buffer_m / res))))
+        excluded_bld = int((cand & bmask).sum())
+        cand &= ~bmask
     lab, n = ndimage.label(cand, structure=np.ones((3, 3)))
     zones: list[dict[str, Any]] = []
     keep = np.zeros(n + 1, dtype=bool)
     if n:
         idx = np.arange(1, n + 1)
         area = np.bincount(lab.ravel(), minlength=n + 1)[1:] * res * res
-        keep[1:] = area >= min_area_m2
+        zv = np.where(valid, z, np.nan)
+        dil = ndimage.grey_dilation(lab, size=(5, 5))
+        zmax = np.asarray(ndimage.maximum(np.where(valid, zv, -np.inf), dil, idx))
+        zmin = np.asarray(ndimage.minimum(np.where(valid, zv, np.inf), dil, idx))
+        relief = zmax - zmin
+        keep[1:] = (area >= min_area_m2) & (relief >= min_relief_m)
         mean_s = ndimage.mean(slope, lab, idx)
         mean_d = ndimage.mean(dens, lab, idx)
         centers = ndimage.center_of_mass(np.ones_like(lab), lab, idx)
         for k in np.flatnonzero(keep[1:]):
             r, c = centers[k]
             zones.append({"id": int(idx[k]), "area_m2": round(float(area[k]), 1),
-                          "pendiente_media": round(float(mean_s[k]), 2),
+                          "pendiente_media": round(float(mean_s[k]), 2), "desnivel_mdt_m": round(float(relief[k]), 1),
                           "densidad_relativa": round(float(mean_d[k] / median), 2) if median else None,
                           "center": [round(transform.c + (c + 0.5) * transform.a, 2),
                                      round(transform.f + (r + 0.5) * transform.e, 2)]})
@@ -329,7 +353,12 @@ def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, foo
     return {"labels": np.where(mask, lab, 0), "zones": zones,
             "stats": {"poligonos": len(zones), "area_m2": round(float(mask.sum() * res * res), 1),
                       "pct_huella": round(100 * float(mask.sum()) / inside, 3) if inside else 0.0,
-                      "densidad_suelo_mediana_pts_m2": round(median, 2), **STEEP_REVIEW}}
+                      "densidad_suelo_mediana_pts_m2": round(median, 2),
+                      "celdas_excluidas_por_edificios": excluded_bld, **STEEP_REVIEW,
+                      "alcance": ("indicador de revisión, no métrica de exactitud (umbrales elegidos con PNOA 4512, "
+                                  "4515 y Zaragoza). En PNOA cubre el 48 % (4512) y el 71 % (4515) de las celdas con "
+                                  "error > 2 m; el resto (vegetación tomada como suelo, huecos interpolados) lo "
+                                  "declara *_confianza.tif")}}
 
 
 def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transform, crs_wkt: str | None) -> Path:

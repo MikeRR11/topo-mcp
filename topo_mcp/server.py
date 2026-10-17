@@ -753,7 +753,8 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
     dist = np.where(an["footprint"], an["dist"], -9999.0)
     quality.write_raster(conf, dist, transform, crs)
     # Escarpes con poco suelo (H15, limitación conocida): no se corrigen, se declaran para revisión.
-    sr = quality.steep_review(z, z != nod, an["ground_count"], an["footprint"], transform, an["last_return_min"])
+    sr = quality.steep_review(z, z != nod, an["ground_count"], an["footprint"], transform, an["last_return_min"],
+                               an["building_count"])
     gaps_path = sibling_output(dtm, "huecos", ".gpkg") if (an["gaps"] or sr["zones"]) else None
     if gaps_path and an["gaps"]:
         quality.write_gaps_vector(gaps_path, an["labels"], an["gaps"], transform,

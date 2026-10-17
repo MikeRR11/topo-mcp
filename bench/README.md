@@ -159,6 +159,27 @@ Resultados en `results/20261016_e0.json`, frente a la base 211331 (4512 / 4515):
 
 Recupera suelo en los paredones, pero conserva la vegetación que SMRF aceptó allí: en 4515 con 1,0, el tipo II con h > 1 m es de 11 863 puntos de clase 4 y 4121 de clase 5, frente a 2018 y 433 en la base. **En los paredones, la geometría sola no separa el suelo de la vegetación.**
 
+## Indicador escarpe_revision (H15, limitación conocida)
+
+`create_surface` marca en la capa `escarpe_revision` del GPKG de huecos las zonas que cumplen todo esto:
+- pendiente > 1, tomando la mayor entre la del MDT y la de la superficie de mínimos de los últimos retornos con mediana 3×3;
+- densidad de suelo propia por debajo de 0,5 veces la mediana;
+- 25 m² o más;
+- **desnivel del MDT ≥ 3 m** dentro de la zona;
+- fuera de la huella de la clase 6 más 2 m, si la nube trae edificios clasificados.
+
+El desnivel separa los paredones de los bordes de tejado. La anchura no sirve: con pendiente > 1 solo se marca la cara, una banda de 1–2 m en los dos casos.
+
+**El umbral de 3 m se eligió mirando las tres teselas, 4512, 4515 y Zaragoza:** es un indicador de revisión, no una métrica de exactitud. Con las salidas de la línea base:
+
+| Tesela | Zonas | Área | Celdas con error > 1 m cubiertas | Celdas con error > 2 m cubiertas |
+|---|---|---|---|---|
+| 4512 | 101 | 0,54 % | 15 % | 48 % |
+| 4515 | 277 | 3,0 % | 52 % | 71 % |
+| Zaragoza (sin clase 6 en el arnés) | 37 | 0,55 % | 9 % | 17 % |
+
+Sin el filtro de desnivel, Zaragoza daba 357 zonas, casi todas bordes de tejado. El indicador **no marca todos los errores grandes**: el resto son vegetación tomada como suelo o huecos interpolados, que declara `*_confianza.tif`.
+
 ## Prueba independiente (holdout): Zaragoza, PNOA Aragón 2023, tesela 671-4614
 
 Llano periurbano, 6 M puntos, 8,5 % de edificios, una sola pasada. Variantes declaradas antes de procesar (`bench/datasets_holdout.json`, fuera de git). Se ejecutó **una sola vez** (commit `bc2b30b`, árbol limpio) y no se reajusta nada a partir del resultado. V2 y V4 **no aplican**: ninguna variante pasó los criterios (Axelsson y E0 vetados; H15 cerrado).

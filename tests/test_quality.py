@@ -379,3 +379,38 @@ def test_steep_review_flags_chord_wall_h15(tmp_path):
     lad = _wall_cloud(tmp_path / "ladera.las", wall_slope=0.6, lost=0.0, slope_band=(0, 100), lost_band=(0, 0), shrubs=0.15)
     r2 = s.create_surface(str(lad), kind="dtm", resolution=1.0)
     assert r2["gap_control"]["escarpe_revision"]["poligonos"] == 0, r2["gap_control"]["escarpe_revision"]
+
+
+def _building_cloud(path, cls6: bool, seed=6):
+    """Terreno llano con un edificio de 20 x 20 m y 10 m de alto: sin suelo bajo el tejado, cuyos
+    puntos van como 1 (sin clasificar) o como 6."""
+    import json as _json
+    import pdal
+    from make_sample import X0, Y0
+    rng = np.random.default_rng(seed)
+    n = 100 * 100 * 4
+    x, y = rng.uniform(0, 100, n), rng.uniform(0, 100, n)
+    z = 100 + 0.01 * x
+    roof = (x > 40) & (x < 60) & (y > 40) & (y < 60)
+    z[roof] += 10.0
+    cls = np.where(roof, 6 if cls6 else 1, 2).astype(np.uint8)
+    a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1"),
+                           ("ReturnNumber", "u1"), ("NumberOfReturns", "u1")])
+    a["X"], a["Y"], a["Z"], a["Classification"] = x + X0, y + Y0, z, cls
+    a["ReturnNumber"] = a["NumberOfReturns"] = 1
+    pdal.Pipeline(_json.dumps([{"type": "writers.las", "filename": str(path), "a_srs": "EPSG:9377", "minor_version": 4,
+                                "scale_x": 0.001, "scale_y": 0.001, "scale_z": 0.001,
+                                "offset_x": "auto", "offset_y": "auto"}]), arrays=[a]).execute()
+    return path
+
+
+@pytest.mark.parametrize("cls6", [False, True])
+def test_steep_review_ignores_buildings(tmp_path, cls6):
+    """El borde de un tejado, en la superficie de mínimos, parece un paredón con poco suelo. No se marca:
+    sin clase 6, porque el MDT bajo el edificio es plano (desnivel < 3 m); con clase 6, por la huella."""
+    b = _building_cloud(tmp_path / f"edificio_{cls6}.las", cls6)
+    r = s.create_surface(str(b), kind="dtm", resolution=1.0, void_policy="interpolate_all")
+    er = r["gap_control"]["escarpe_revision"]
+    assert er["poligonos"] == 0, er
+    if cls6:
+        assert er["celdas_excluidas_por_edificios"] > 0, er
