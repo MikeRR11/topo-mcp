@@ -159,6 +159,31 @@ Resultados en `results/20261016_e0.json`, frente a la base 211331 (4512 / 4515):
 
 Recupera suelo en los paredones, pero conserva la vegetación que SMRF aceptó allí: en 4515 con 1,0, el tipo II con h > 1 m es de 11 863 puntos de clase 4 y 4121 de clase 5, frente a 2018 y 433 en la base. **En los paredones, la geometría sola no separa el suelo de la vegetación.**
 
+## Prueba independiente (holdout): Zaragoza, PNOA Aragón 2023, tesela 671-4614
+
+Llano periurbano, 6 M puntos, 8,5 % de edificios, una sola pasada. Variantes declaradas antes de procesar (`bench/datasets_holdout.json`, fuera de git). Se ejecutó **una sola vez** (commit `bc2b30b`, árbol limpio) y no se reajusta nada a partir del resultado. V2 y V4 **no aplican**: ninguna variante pasó los criterios (Axelsson y E0 vetados; H15 cerrado).
+
+| | V1: perfil automático («llano») | V3: perfil urbano elegido a mano |
+|---|---|---|
+| Kappa / tipo I / tipo II | 0,787 / 10,6 % / 1,0 % | 0,830 / 6,9 % / 4,7 % |
+| Tipo I por pendiente (0–15 / 15–50 / 50–100 %) | 8,3 / 34,5 / 38,8 % | 4,9 / 26,6 / 32,3 % |
+| Tipo II con h > 1 m | 136 | 298 |
+| MDT interior: p95 / > 1 m / máx. | 0,151 m / 0,21 % / 4,7 m | 0,122 m / 0,33 % / 6,9 m |
+| Celdas medidas / interpoladas: p95 | 0,044 / 0,638 m | 0,053 / 0,665 m |
+| Cobertura interior | 93,9 % | 94,1 % |
+| Edificios (clase 6 + 2 m): tipo I / tipo II dentro | 12,7 / 1,1 % (fuera: 10,5 / 1,0 %) | 7,6 / 2,0 % (fuera: 6,8 / 4,9 %) |
+| Clase 6 tomada como suelo | 1,2 % | 2,0 % |
+| MDT sin dato bajo edificios (propio / referencia) | 73 / 0 % | 70 / 0 % |
+| Error horizontal p95 (pendiente > 100 %) | 1,09 m | 1,06 m |
+| Refinado: suelo de SMRF quitado | 590 k de 4,33 M (13,6 %) | 362 k de 4,36 M (8,3 %) |
+
+Lectura:
+- **Las celdas medidas son muy buenas** (p95 de 4–5 cm). El tipo I se concentra en los taludes y terraplenes del periurbano (pendiente del 15–100 %). En el perfil `llano`, SMRF usa slope 0,10, y el refinado, un umbral de 0,10 m, que recortan esos taludes.
+- **El perfil `urbano`, elegido a mano, concuerda más** (kappa 0,83 frente a 0,79) y pierde menos suelo, a cambio de más tipo II. El 96 % de ese tipo II está a ≤ 0,3 m.
+- **Los edificios no se toman como suelo** en ninguno de los dos perfiles (1–2 % de la clase 6). El MDT deja sin dato el 70–73 % de la huella de los edificios, porque el arnés no ejecuta `classify_above_ground`: sin clases 3–6, esas oclusiones son `ocluido_sin_clasificar` y se enmascaran con `mask_large`. El CNIG interpola bajo los edificios.
+- **H13 queda confirmado:** con la nube en bruto, la elección automática da `llano`, no `urbano`.
+- **H7 queda confirmado:** `inspect_cloud` informa `crs.vertical = null`, pero no avisa de que el tipo de altura no está declarado.
+
 ## Verificaciones de equivalencia
 
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.
