@@ -42,6 +42,10 @@ from topo_mcp import server as s  # noqa: E402
 BENCH = Path(__file__).resolve().parent
 REF_GROUND, REF_NONGROUND = (2,), (3, 4, 5)       # 1, 7 y 12 (solape sin depurar) no se usan
 BORDER_M = 25
+# H11: el MDT propio y el de referencia deben compartir rejilla (misma transformación y tamaño).
+# Solo --allow-grid-mismatch lo relaja, para re-puntuar resultados anteriores al anclaje.
+ALLOW_GRID_MISMATCH = False
+REF_DTM = "{}_ref_dtm_1m_anclado.tif"
 
 
 def _sorted_classes(path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -111,6 +115,9 @@ def dz_stats(e: np.ndarray) -> dict:
 
 def dtm_metrics(ours_tif: Path, ref_tif: Path, ref_cls: np.ndarray, ref_xy: np.ndarray) -> dict:
     with rasterio.open(ours_tif) as a, rasterio.open(ref_tif) as r:
+        if (a.transform != r.transform or a.shape != r.shape) and not ALLOW_GRID_MISMATCH:
+            raise RuntimeError(f"Rejilla distinta de la referencia (H11): propia {a.shape} {tuple(a.transform)[:6]}, "
+                               f"referencia {r.shape} {tuple(r.transform)[:6]}")
         za = a.read(1, masked=True)
         zr = r.read(1, window=from_bounds(*a.bounds, transform=r.transform), masked=True, boundless=True)
         T, res = a.transform, abs(a.res[0])
@@ -156,7 +163,7 @@ def run_tile(tile: dict, cfg: dict, cache: Path) -> dict:
     t0 = time.time()
     timings = {}
     # Referencia: MDT del suelo de la referencia (se cachea)
-    ref_dtm = cache / f"{tile['name']}_ref_dtm_1m.tif"
+    ref_dtm = cache / REF_DTM.format(tile["name"])
     if not ref_dtm.exists():
         r = s.create_surface(str(src), kind="dtm", resolution=1.0, gap_control=False)
         Path(r["output"]).replace(ref_dtm)
@@ -268,7 +275,7 @@ def rescore(result_json: Path) -> None:
     datasets = {t["name"]: t for t in json.loads((BENCH / "datasets.json").read_text(encoding="utf-8"))["tiles"]}
     cache = Path(json.loads((BENCH / "datasets.json").read_text(encoding="utf-8")).get("cache_dir", BENCH / "cache"))
     for t in res["tiles"]:
-        ref_dtm = Path(t["outputs"].get("ref_dtm") or cache / f"{t['tile']}_ref_dtm_1m.tif")
+        ref_dtm = Path(t["outputs"].get("ref_dtm") or cache / REF_DTM.format(t["tile"]))
         t.update(score(Path(datasets[t["tile"]]["reference_cloud"]), ref_dtm,
                        Path(t["outputs"]["cloud"]), Path(t["outputs"]["dtm"])))
         t["outputs"]["ref_dtm"] = str(ref_dtm)
@@ -322,7 +329,11 @@ def main() -> None:
     ap.add_argument("--config", default="actual", help="configuración de bench/configs.json")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--rescore", type=Path, help="recalcula las métricas de un JSON de resultados existente")
+    ap.add_argument("--allow-grid-mismatch", action="store_true",
+                    help="permite rejillas distintas de la referencia (solo para resultados anteriores a H11)")
     args = ap.parse_args()
+    global ALLOW_GRID_MISMATCH
+    ALLOW_GRID_MISMATCH = args.allow_grid_mismatch
     if args.rescore:
         rescore(args.rescore); return
     datasets = json.loads((BENCH / "datasets.json").read_text(encoding="utf-8"))

@@ -140,3 +140,29 @@ def test_above_ground_preserves_other_classes(clouds, tmp_path):
     assert res["classes"].get("9 Agua") == int(water.sum()), res["classes"]
     assert res["classes"].get("2 Suelo") == int((cls == 2).sum())
     assert "below_ground_points" in res
+
+
+def test_grid_anchored_convention():
+    """H11: esquina en múltiplos de la resolución; una tesela de 1 km a 1 m tiene 1000 columnas."""
+    from topo_mcp import quality
+    T, w, h = quality.grid_from_bounds(260000.0, 4511000.0, 261000.0, 4512000.0, 1.0)
+    assert (w, h) == (1000, 1000) and T.c == 260000.0 and T.f == 4512000.0
+    T, w, h = quality.grid_from_bounds(260000.3, 4511000.2, 260999.6, 4511999.9, 1.0)
+    assert (w, h) == (1000, 1000) and T.c == 260000.0 and T.f == 4512000.0
+    T, w, h = quality.grid_from_bounds(260000.3, 4511000.2, 260999.6, 4511999.9, 2.0)
+    assert (w, h) == (500, 500) and T.c == 260000.0
+    g = quality.pdal_grid(260000.3, 4511000.2, 260999.6, 4511999.9, 1.0)
+    assert g == {"origin_x": 260000.0, "origin_y": 4511000.0, "width": 1000, "height": 1000}
+
+
+def test_surfaces_share_anchored_grid(ground):
+    """MDT (TIN), MDS (writers.gdal) y confianza comparten la misma rejilla anclada."""
+    dtm = s.create_surface(ground, kind="dtm", resolution=1.0)
+    dsm = s.create_surface(ground, kind="dsm", resolution=1.0)
+    grids = []
+    for f in (dtm["output"], dsm["output"], dtm["gap_control"]["confidence_raster"]):
+        with rasterio.open(f) as ds:
+            grids.append((tuple(ds.transform), ds.shape))
+    assert grids[0] == grids[1] == grids[2], grids
+    T = grids[0][0]
+    assert T[2] % 1.0 == 0 and T[5] % 1.0 == 0 and T[2] == X0, T

@@ -623,7 +623,11 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     eng.require_metric_crs(p, allow_unknown_crs)
     qi = eng.quickinfo(p)
     b = qi.get("bounds", {})
-    cells = ((b["maxx"] - b["minx"]) / resolution) * ((b["maxy"] - b["miny"]) / resolution) if b else 0
+    if not b:
+        raise ToolError("No se pudo leer la extensión de la nube.")
+    # Rejilla anclada a múltiplos de la resolución, la misma para todos los productos (H11).
+    grid = quality.pdal_grid(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
+    cells = grid["width"] * grid["height"]
     if cells > 400e6:
         raise ToolError(f"Saldrían ~{cells / 1e6:.0f} millones de celdas; aumenta la resolución.")
 
@@ -640,7 +644,7 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     out = new_output(p, f"{kind}_{resolution:g}m", ".tif")
     gdal_opts = "COMPRESS=DEFLATE,TILED=YES,PREDICTOR=3,NUM_THREADS=ALL_CPUS"
     if kind == "dtm" and method == "tin":
-        face = {"type": "filters.faceraster", "resolution": resolution}
+        face = {"type": "filters.faceraster", "resolution": resolution, **grid}
         if tin_max_edge_m:
             _check_positive(tin_max_edge_m=tin_max_edge_m)
             face["max_triangle_edge_length"] = tin_max_edge_m
@@ -658,7 +662,7 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         stages.append({"type": "writers.gdal", "filename": str(out), "resolution": resolution,
                        "dimension": dim, "output_type": out_type, "gdaldriver": "GTiff",
                        "gdalopts": gdal_opts, "data_type": "float32", "nodata": -9999,
-                       "window_size": 3})
+                       "window_size": 3, **grid})
     result = _execute("create_surface", params, [p], stages, out, started, log=False)
     outputs = [out]
     if fill_gaps:

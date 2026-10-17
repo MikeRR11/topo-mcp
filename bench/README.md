@@ -45,6 +45,21 @@ Criterios de la fase 2 en 4515, interior:
 - kappa ≥ 0,90
 - en pendientes de más del 100 %, error horizontal p95 ≤ 1,0 m
 
+### Rejilla anclada (H11)
+
+Desde H11, todos los rásteres de una nube usan una rejilla anclada a múltiplos de la resolución: con 1 m, la esquina queda en 260000,0 y los centros de celda en 260000,5. Antes la rejilla salía de la extensión de los puntos: tenía 1001 × 1001 celdas, esquina en 259999,5 y medio píxel de diferencia entre el TIN y `writers.gdal`.
+
+El arnés falla si el MDT propio y el de referencia no tienen la misma transformación y el mismo tamaño. El MDT de referencia se cachea como `<tesela>_ref_dtm_1m_anclado.tif`. Para re-puntuar resultados anteriores a H11 hay que pasar `--allow-grid-mismatch`.
+
+Efecto, con la misma configuración `actual` (`results/20261016_193324_actual.json` frente a la línea base):
+
+| Tesela | Clasificación | Interior: p95 | RMSE | > 1 m | Máx. | Tipo II h > 1 m | Pozos h < −1 m |
+|---|---|---|---|---|---|---|---|
+| 4512 | idéntica | 0,322 → 0,312 | 0,193 → 0,186 | 0,51 → 0,45 % | 8,4 → 10,0 | 1 064 → 810 | 1 187 → 1 218 |
+| 4515 | idéntica | 0,368 → 0,365 | 0,782 → 0,779 | 1,73 → 1,73 % | 30,1 → 30,7 | 3 812 → 2 910 | 2 397 → 2 497 |
+
+Las métricas que miden la altura de cada punto sobre el MDT de referencia, como el tipo II con h > 1 m y los pozos, toman la celda más cercana. Por eso cambian hasta un 24 % solo por desplazar la rejilla medio píxel: en un escarpe del 200 %, 0,5 m en planta equivalen a 1 m en altura. **Toda comparación con estas métricas debe hacerse con la misma rejilla**, y conviene pasar a interpolación bilineal.
+
 ## Decisiones respaldadas por mediciones
 
 - **La clase 12 del PNOA (solape) se conserva como candidata a suelo**, una vez limpia de ruido (decisión H6). Se midió el desfase vertical entre las pasadas 341 y 342 sobre suelo llano (pendiente < 10 %, celdas de 1 m con ≥ 3 puntos por pasada): mediana −0,8 cm en 4512 y −1,0 cm en 4515; NMAD 1,8 y 1,6 cm; RMSDz 2,5 y 2,2 cm; p95 5,0 y 4,4 cm (7 881 y 15 550 celdas). Queda por debajo del límite de 5 cm. El CNIG manda la segunda pasada a la clase 12, sin depurar.

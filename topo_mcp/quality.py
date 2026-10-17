@@ -56,10 +56,24 @@ def grid_of_raster(path: Path):
 
 
 def grid_from_bounds(minx: float, miny: float, maxx: float, maxy: float, res: float):
-    width = int(np.floor((maxx - minx) / res)) + 1
-    height = int(np.floor((maxy - miny) / res)) + 1
-    transform = rasterio.transform.from_origin(minx, miny + height * res, res, res)
+    """Rejilla anclada a múltiplos de la resolución (H11): la esquina inferior izquierda es
+    floor(min/res)·res y la rejilla cubre hasta max. Una tesela de 260000-261000 a 1 m da
+    1000 columnas con la esquina en 260000,0 y centros de celda en 260000,5, 260001,5...
+    Todos los rásteres de una misma nube (MDT, MDS, CHM, confianza, huecos) comparten rejilla,
+    y nubes distintas con la misma extensión coinciden celda a celda."""
+    ox, oy = np.floor(minx / res) * res, np.floor(miny / res) * res
+    width = max(1, int(np.ceil((maxx - ox) / res - 1e-9)))
+    height = max(1, int(np.ceil((maxy - oy) / res - 1e-9)))
+    transform = rasterio.transform.from_origin(ox, oy + height * res, res, res)
     return transform, width, height
+
+
+def pdal_grid(minx: float, miny: float, maxx: float, maxy: float, res: float) -> dict:
+    """Opciones de filters.faceraster / writers.gdal para la rejilla de grid_from_bounds.
+    En PDAL, origin_x/origin_y son la esquina inferior izquierda (comprobado con PDAL 2.10)."""
+    transform, width, height = grid_from_bounds(minx, miny, maxx, maxy, res)
+    return {"origin_x": float(transform.c), "origin_y": float(transform.f - height * res),
+            "width": width, "height": height}
 
 
 def _bin(a: np.ndarray, transform, width: int, height: int, mask: np.ndarray | None = None) -> np.ndarray:
