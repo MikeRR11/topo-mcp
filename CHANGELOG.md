@@ -1,0 +1,112 @@
+# Registro de cambios
+
+Todos los cambios relevantes del proyecto se documentan en este archivo.
+
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
+
+## [Sin publicar]
+
+### Añadido
+
+- **Perfiles de terreno** (`profiles.py`, `suggest_profile`, `profile="auto"` en `classify_ground` y `process_terrain`):
+  - mide la pendiente, el suelo visible, el dosel y los retornos, y elige `llano`, `ondulado`, `montana`, `alta_montana`, `selva_densa`, `urbano` o `fotogrametria`;
+  - recomienda la resolución del MDT y el intervalo de curvas;
+  - cualquier parámetro explícito manda sobre el perfil;
+  - `urbano` solo se elige si la nube ya trae edificios clasificados.
+- **Refinado del suelo** contra la envolvente inferior (`refine_ground=True` por defecto): quita matorral y hierba densa tomados como suelo y marca los pozos como ruido. En PNOA bajó el sesgo del MDT de +11 cm a ~0.
+- `refine_algorithm="axelsson"` (**EXPERIMENTAL**): densificación progresiva del TIN. Ninguna configuración pasó el veto de picos del arnés; ver `bench/README.md`.
+- `process_batch`: procesa varias teselas en paralelo, con un proceso por tesela y el número de procesos limitado por la RAM libre.
+- `classify_ground(neighbors=..., buffer_m=...)` (**EXPERIMENTAL**): usa teselas vecinas como contexto en los bordes.
+- Categoría de huecos «muestreo» (huecos pequeños por densidad, interpolados).
+- **Arnés de validación** `bench/`:
+  - concordancia punto a punto y del MDT con PNOA-LiDAR, por pendiente y por cobertura;
+  - error horizontal equivalente, ruido tomado como suelo y altura del tipo II;
+  - línea base oficial y verificaciones de equivalencia (`compare_runs.py`, `check_noise_equivalence.py`, `check_io_equivalence.py`).
+
+### Cambiado
+
+- `clean_noise` separa el ruido en **bajo (7)** y **alto (18)** según ASPRS; antes todo iba a 7. Los filtros siguientes ignoran las dos clases.
+
+### Rendimiento
+
+- Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
+- Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
+- GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
+- Ruido + suelo + MDT de una tesela PNOA de 1 km²: 486 → 172 s y 559 → 145 s, con resultados idénticos punto a punto.
+
+### Documentación
+
+- Guía [Refinar después: suavizar curvas como en Global Mapper](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper): suavizado cartográfico con `make_contours` frente a refinamiento del MDT con `refine_dtm`, tabla de síntomas, ejemplos de petición, por qué se suaviza la superficie y no las líneas, y limitaciones actuales (sin suavizado de curvas existentes ni simplificación de vértices, ambos en la hoja de ruta).
+
+## [0.2.0] - 2026-10-16
+
+### Añadido
+
+- **Control de huecos del MDT** en `create_surface` (activo por defecto con `gap_control=True`):
+  - clasificación de cada hueco por causa: `ocluido_edificacion`, `ocluido_vegetacion`, `ocluido_sin_clasificar` (hay puntos, pero ninguno de clases 3–6; se trata como vegetación y no se interpola automáticamente) o `sin_datos`;
+  - políticas `void_policy`: `mask_large` (por defecto), `interpolate_all` y `mask_all`, con los umbrales `fill_max_area_m2` (100 m²) y `max_interp_dist_m` (5 m);
+  - productos adicionales `*_confianza.tif` (distancia de cada celda al suelo medido) y `*_huecos.gpkg` (polígonos con área, causa, distancia máxima y acción);
+  - `tin_max_edge_m`, para no triangular a través de huecos mayores que esa longitud de arista;
+  - las zonas fuera de la huella de datos siempre quedan sin dato;
+  - los huecos con acción "interpolado" que siguen sin dato (TIN limitado, método distinto de `tin` o hueco mayor que `max_fill_px`) se rellenan con `gdal.FillNodata` con la distancia que exige cada hueco; el resultado informa `filled_interpolated_cells` e `interpolated_cells_left_empty`.
+- Herramienta **`analyze_gaps`**: diagnóstico de huecos antes de generar el MDT, con mapa PNG por causa y estadísticas (% medido, % interpolado, % enmascarado y huecos más grandes). Admite `allow_unknown_crs`, como `create_surface`.
+- Herramienta **`refine_dtm`**: despike por mediana local (`despike_threshold`, `despike_window`) y suavizado `gaussian` o `median` con tope de cambio vertical por celda (`max_change`, 0,10 m por defecto). Genera un MDT nuevo, un ráster y un mapa de cambios.
+- **Generalización de curvas de nivel** en `make_contours`: suavizado gaussiano previo en memoria (`smooth_sigma_px`, 1 celda por defecto; el MDT en disco no cambia) y eliminación de bucles cerrados pequeños (`min_closed_length`, por defecto 10 × tamaño de celda). El resultado informa `dropped_small_loops`. `process_terrain` expone los mismos controles como `contour_smooth_px` y `min_closed_length`.
+- **Paquete instalable**: `pyproject.toml` declara los comandos `topo-mcp` (servidor) y `topo-mcp-setup`, el README como descripción larga y `testpaths` para pytest.
+- Comando **`topo-mcp-setup`** con los subcomandos `check` (dependencias, CLI de PDAL y arranque real del servidor por stdio), `code` (registro en Claude Code con `--scope user|local|project`), `desktop` (registro en Claude Desktop con copia de seguridad y opciones `--wait` y `--relaunch`) y `all`. Todos los registros admiten `--dry-run`.
+- `environment.yml` instala el propio paquete en modo editable (`-e .`).
+- Referencia de herramientas generada desde el código con `python scripts/gen_tool_docs.py` ([docs/herramientas.md](docs/herramientas.md)).
+- Documentación en `docs/`: instalación, flujo de trabajo, guía de parámetros, arquitectura y referencia de herramientas.
+- Pruebas de huecos y refinamiento (`tests/test_quality.py`) y opción `--gaps` de `tests/make_sample.py` (lago, bosque denso y techo sin suelo).
+- `.gitignore` para cachés de Python, metadatos de empaquetado, `topo_out/`, registros y `.mcp.json`.
+- `workspace.sibling_output` para los productos derivados (`*_confianza.tif`, `*_huecos.gpkg`, `*_cambios.tif/.png` de `refine_dtm`, PNG de `extract_profile` y `compare_surfaces`), con la misma regla de no sobrescritura (`_2`, `_3`…).
+- `classify_above_ground` informa `below_ground_points`: puntos más de 0,3 m por debajo del suelo, que quedan como no clasificados (1) para revisarlos.
+- Pruebas nuevas: oclusiones sin clasificar, registro completo de `create_surface`, relleno de huecos interpolados, no sobrescritura de derivados, conservación de clases en `classify_above_ground` y validación de `run_pipeline`.
+
+### Cambiado
+
+- `classify_above_ground` solo reclasifica los puntos de clases 0, 1 y 3–6; conserva el suelo, el ruido, el agua (9), los puentes (17) y cualquier otra clase asignada antes.
+- **Registro de trabajos completo**: cada herramienta guarda en `jobs.jsonl` todos sus parámetros (antes faltaban, entre otros, `output_format`, `reset_classes` y `allow_unknown_crs`). `create_surface` registra una sola entrada al final, con `void_policy`, los umbrales de huecos, `tin_max_edge_m`, `max_fill_px`, `gap_control`, los productos `*_confianza.tif` y `*_huecos.gpkg` y las estadísticas de huecos. `view` y `process_terrain` también quedan registrados, y `run_pipeline` guarda las etapas recibidas.
+- `run_pipeline`: las rutas relativas de los escritores se resuelven dentro de `topo_out` de la primera entrada, no en el directorio del proceso.
+- Se bloquean más etapas en `run_pipeline`: `readers.numpy` (lo instala `pdal-plugins`, junto con `filters.python`), `filters.shell`, `filters.streamcallback`, `readers.memoryview`, `readers.tindex` y `readers.stac`. Los orígenes de datos de `filters.colorization`, `filters.hag_dem`, `filters.dem` y `filters.overlay` deben ser archivos locales existentes.
+- La descripción de `classify_ground` aclara que PMF usa los mismos argumentos que SMRF y que los valores por defecto de PDAL para PMF (`slope` 1.0, ventana 33, distancia 2,5) son mucho más permisivos.
+- **Detección de edificaciones** en `classify_above_ground`: los puntos elevados se agrupan en objetos (`filters.cluster`) y se marca como edificación cada objeto con al menos `building_min_planar` de puntos planos y horizontales y un área envolvente de al menos `building_min_area` m². Sustituye a la marca de puntos coplanares uno por uno. El resultado incluye la lista `buildings` (puntos, área, fracción plana, centro y altura).
+
+### Corregido
+
+- Curvas maestras: el índice de cada curva se calcula redondeando `(cota − base) / interval`, para que los errores de coma flotante no hagan perder maestras.
+- `reproject` con `target_crs`: la escala y el desplazamiento se recalculan para el sistema de destino (0,001 en proyectadas, 1e-7 en geográficas; desplazamiento automático) en lugar de heredar los del original.
+- `classify_ground` rechaza valores de `slope` no positivos en SMRF y PMF.
+- Huella de datos del análisis de huecos: el cierre morfológico ya no recorta el perímetro del levantamiento.
+- Causa de los huecos ocluidos: en una nube sin clases 3–6 se etiquetaban como `ocluido_edificacion` (0 ≥ 0) y, con `mask_large`, un bosque denso se interpolaba siempre. Ahora la edificación exige puntos de clase 6 y el resto sale como `ocluido_sin_clasificar`.
+- Versión del servidor: `MCPServer` anunciaba 0.1.0; ahora lee `topo_mcp.__version__` (0.2.0), igual que `pyproject.toml`.
+- El mensaje de CRS ausente indicaba `reproject(assign_epsg=...)`; el parámetro es `assign_crs`.
+- `run_pipeline` con un lector sin `filename` lanzaba `KeyError`; ahora devuelve un `ToolError` claro.
+- Ejemplo de [flujo de trabajo](docs/flujo-de-trabajo.md): la resolución propuesta se calcula con la densidad de suelo y no con la total (MDT a 1 m, no a 0,5 m).
+
+### Eliminado
+
+- `.mcp.json`, `register_desktop.py` y `run_server.bat`: los sustituye `topo-mcp-setup`.
+
+## [0.1.0]
+
+Versión inicial.
+
+### Añadido
+
+- Servidor MCP por stdio con **21 herramientas**:
+  - inspección: `inspect_cloud`, `inspect_raster`;
+  - preparación: `reproject`, `clean_noise`, `thin`, `clip`, `merge_clouds`, `convert_format`;
+  - clasificación: `classify_ground` (SMRF, CSF, PMF) y `classify_above_ground`;
+  - superficies y productos: `create_surface` (MDT, MDS, CHM, intensidad), `make_contours`, `extract_profile`;
+  - cálculos: `compute_volume`, `compare_surfaces`;
+  - visualización: `view`, `open_in_viewer`;
+  - flujo completo: `process_terrain`;
+  - avanzado: `run_pipeline`, `list_pdal_stages`, `job_history`.
+- Motor PDAL con validación de pipelines: etapas bloqueadas, escritores en lista blanca, entradas existentes y salidas nuevas dentro de `topo_out`.
+- Comprobación del CRS: las operaciones métricas exigen un sistema proyectado.
+- Curvas de nivel 3D con maestras e intermedias (GPKG, DXF, SHP, GeoJSON), volúmenes de corte y relleno, y diferencias entre superficies.
+- Vistas PNG de nubes y rásters para verificar los resultados.
+- `run_pipeline` para pipelines PDAL personalizados, con la misma validación.
+- Salidas en `topo_out/` sin sobrescritura y registro de cada operación en `topo_out/jobs.jsonl`.
+- Registro en Claude Code con `.mcp.json` y en Claude Desktop con `register_desktop.py`.

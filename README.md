@@ -1,92 +1,132 @@
 # topo-mcp
 
-Servidor MCP para procesar nubes de puntos topográficas con lenguaje natural desde Claude.
-El motor es **PDAL + GDAL**. La visualización se hace con vistas PNG que el propio modelo revisa, y con **QGIS / CloudCompare**.
+**Procesamiento topográfico de nubes de puntos con lenguaje natural.**
 
-> "Limpia el ruido de `levantamiento.laz`, clasifica el suelo, genera un MDT a 0,5 m y curvas cada metro en DXF."
+`topo-mcp` es un servidor [MCP (Model Context Protocol)](https://modelcontextprotocol.io) que permite a Claude limpiar, clasificar y medir nubes LiDAR o fotogramétricas, y generar con ellas MDT y curvas de nivel. Trabaja sobre motores open source probados: **PDAL**, **GDAL**, rasterio y SciPy.
 
-## Herramientas (23)
+En lugar de recorrer menús, se describe la tarea:
 
-| Etapa | Herramientas |
+> "Limpia el ruido de `levantamiento.laz`, clasifica el suelo, revisa los huecos y genera un MDT a 0,5 m con curvas cada metro en DXF."
+
+Claude elige las herramientas, ajusta los parámetros al terreno, revisa los resultados con imágenes y métricas, e itera hasta que el producto es aceptable. Todo queda registrado y es reproducible.
+
+<p align="center">
+  <img src="docs/img/mdt_curvas.png" width="48%" alt="MDT con curvas de nivel generalizadas">
+  <img src="docs/img/mapa_huecos.png" width="48%" alt="Mapa de huecos por causa">
+</p>
+<p align="center"><em>Izquierda: MDT con curvas generalizadas. Derecha: diagnóstico de huecos (lago, bosque denso, edificación).</em></p>
+
+---
+
+## Qué hace
+
+| Etapa | Capacidades |
 |---|---|
-| Inspección | `inspect_cloud` (CRS, densidad, clases), `inspect_raster` |
-| Preparación | `reproject` (asignar/transformar CRS, incluso compuestos con geoide), `clean_noise`, `thin`, `clip`, `merge_clouds`, `convert_format` (LAZ/LAS/COPC/CSV/PLY) |
-| Clasificación | `classify_ground` (SMRF / CSF / PMF), `classify_above_ground` (vegetación 3-4-5 y edificaciones 6) |
-| Superficies | `create_surface` (MDT TIN/IDW, MDS, CHM, intensidad), `make_contours` (GPKG/DXF/SHP con maestras, generalizadas), `extract_profile` |
-| Calidad del MDT | `analyze_gaps` (mapa de huecos por causa: edificación, vegetación, sin datos), control de huecos en `create_surface` (máscara + `*_confianza.tif` + `*_huecos.gpkg`), `refine_dtm` (despike y suavizado con tope de cambio vertical) |
-| Cálculo | `compute_volume` (corte/relleno contra cota o superficie, dentro de un polígono), `compare_surfaces` (DoD) |
-| Visualización | `view` (planta/frontal/lateral por elevación, clase, intensidad o RGB; ráster con sombreado y curvas), `open_in_viewer` |
-| Flujo completo | `process_terrain`: ruido → suelo → MDT → curvas → imagen de control |
-| Avanzado | `run_pipeline` (pipeline PDAL validado), `list_pdal_stages`, `job_history` |
+| **Exploración** | Metadatos, CRS, densidad y espaciado, conteo por clase ASPRS, vistas en planta, frontal y lateral |
+| **Preparación** | Asignar o transformar el CRS (incluso compuestos con geoide), limpiar ruido (estadístico, radio, ELM), submuestrear, recortar por rectángulo, polígono o cota, unir, convertir a LAZ/LAS/COPC/CSV/PLY |
+| **Clasificación** | Suelo con SMRF, CSF o PMF; vegetación baja, media y alta por altura sobre el terreno; edificaciones por planaridad y agrupamiento de objetos |
+| **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad |
+| **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical |
+| **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP), perfiles longitudinales, volúmenes de corte y relleno, diferencias entre superficies |
+| **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-## Principios de diseño
+Hay 23 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
-- **Los originales no se tocan.** Todo se escribe en `<carpeta del insumo>/topo_out/` y nunca se sobrescribe; si un nombre existe, se agrega `_2`, `_3`, etc.
-- **Trazabilidad.** Cada operación queda en `topo_out/jobs.jsonl` con sus parámetros, el pipeline PDAL, los insumos, los productos y el tiempo.
-- **CRS obligatorio.** Las operaciones métricas fallan si no hay CRS o si está en geográficas. No se supone nada.
-- **Validación previa.** Se rechazan parámetros fuera de rango, rásters demasiado grandes y etapas PDAL con código arbitrario (`filters.python`, etc.).
-- **Verificación visual.** Las herramientas devuelven imágenes para que Claude compruebe el resultado antes de darlo por bueno.
+## Principios
 
-## Instalación (Windows)
+- **Los originales no se tocan.** Los productos se escriben en `<carpeta del insumo>/topo_out/` y nunca se sobrescriben.
+- **El CRS no se supone.** Si falta o está en coordenadas geográficas, las operaciones métricas se detienen y se pregunta.
+- **Nada se inventa en silencio.** Los vacíos grandes del MDT se enmascaran o se declaran; cada celda tiene su distancia al dato real.
+- **Se verifica antes de entregar.** Las herramientas devuelven imágenes y métricas para que Claude y el usuario validen cada paso.
+- **Es reproducible.** `topo_out/jobs.jsonl` guarda exactamente qué se hizo y con qué parámetros.
 
-```bash
-winget install CondaForge.Miniforge3
-conda env create -f environment.yml
-```
+## Inicio rápido
 
-Probar:
+Requisitos: [Miniforge](https://github.com/conda-forge/miniforge) (en Windows: `winget install CondaForge.Miniforge3`) y Claude Code o Claude Desktop.
 
 ```bash
-%LOCALAPPDATA%\miniforge3\envs\nubes\python.exe -m pytest tests -q
+git clone https://github.com/MikeRR11/topo-mcp.git
+cd topo-mcp
+conda env create -f environment.yml      # PDAL, GDAL, etc. e instala topo-mcp
+conda activate nubes
+topo-mcp-setup check                     # verifica dependencias y que el servidor arranca
+topo-mcp-setup code                      # registra en Claude Code
+topo-mcp-setup desktop --wait --relaunch # registra en Claude Desktop (ciérralo desde la bandeja)
 ```
 
-## Conectarlo a Claude
+Después abre un chat nuevo y pide, por ejemplo:
 
-**Claude Code** (desde esta carpeta):
+> "Inspecciona `sample_data/terreno.laz` y ejecuta el flujo completo con MDT a 1 m y curvas cada 2 m."
 
-```bash
-claude mcp add topo -- "%LOCALAPPDATA%\miniforge3\envs\nubes\python.exe" -m topo_mcp.server
+Otros sistemas operativos y la solución de problemas están en [docs/instalacion.md](docs/instalacion.md).
+
+## Ejemplos de uso
+
+```text
+Inspecciona sample_data/terreno.laz y dime si sirve para un MDT a 0,5 m.
+Clasifica el suelo; es terreno montañoso con vegetación densa.
+Analiza los huecos de suelo antes de generar el MDT.
+Genera el MDT a 1 m, enmascara los vacíos grandes y saca curvas cada 2 m en DXF.
+Quita los picos del MDT sin mover ninguna celda más de 5 cm.
+Calcula el volumen del acopio dentro de este polígono respecto a la cota 1502.
+Compara el MDT de enero con el de marzo e ignora cambios menores a 10 cm.
 ```
 
-**Claude Desktop**: en `%APPDATA%\Claude\claude_desktop_config.json`:
+El flujo guiado recomendado, con los puntos en que el usuario decide, está en [docs/flujo-de-trabajo.md](docs/flujo-de-trabajo.md).
 
-```json
-{
-  "mcpServers": {
-    "topo": {
-      "command": "C:\\Users\\<usuario>\\AppData\\Local\\miniforge3\\envs\\nubes\\python.exe",
-      "args": ["-m", "topo_mcp.server"],
-      "env": {
-        "PYTHONPATH": "D:\\MICHAEL ROJAS\\Dream\\topo-mcp",
-        "PYTHONIOENCODING": "utf-8"
-      }
-    }
-  }
-}
+## Documentación
+
+| Documento | Contenido |
+|---|---|
+| [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
+| [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
+| [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
+| [Referencia de herramientas](docs/herramientas.md) | Las 23 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
+| [Cambios](CHANGELOG.md) | Historial de versiones |
+
+## Estructura
+
+```text
+topo-mcp/
+├── topo_mcp/
+│   ├── server.py        # Herramientas MCP (punto de entrada)
+│   ├── pdal_engine.py   # Validación y ejecución de pipelines PDAL, CRS, metadatos
+│   ├── terrain.py       # Curvas, perfiles, volúmenes, diferencias
+│   ├── quality.py       # Huecos, confianza, despike y suavizado
+│   ├── render.py        # Vistas PNG de nubes, rásters, huecos y perfiles
+│   ├── viewers.py       # Apertura en QGIS / CloudCompare
+│   ├── workspace.py     # Rutas de salida, no sobrescritura, registro de trabajos
+│   ├── setup_claude.py  # Comando topo-mcp-setup: comprobación y registro en Claude
+│   └── env.py           # Variables GDAL/PROJ/PDAL sin activar conda
+├── tests/               # Pruebas de extremo a extremo y generador de datos sintéticos
+├── scripts/             # Utilidades (generación de la referencia de herramientas)
+├── sample_data/         # Nubes sintéticas de ejemplo (EPSG:9377)
+├── docs/                # Documentación
+├── environment.yml      # Entorno conda completo
+└── pyproject.toml       # Paquete y comandos (topo-mcp, topo-mcp-setup)
 ```
 
-Variables opcionales:
-- `TOPO_MCP_WORKDIR`: base para rutas relativas y carpeta de salida común.
-- `TOPO_MCP_QGIS` y `TOPO_MCP_CLOUDCOMPARE`: ruta de los ejecutables si no están en la ubicación estándar.
+## Limitaciones conocidas
 
-## Datos de prueba
-
-```bash
-python tests\make_sample.py sample_data\terreno.laz
-```
-
-Genera 200 × 200 m en EPSG:9377 (MAGNA-SIRGAS Origen Nacional) con terreno ondulado, 60 árboles, arbustos, una edificación de 6 m y ruido alto y bajo.
-
-## Limitaciones actuales
-
-- Las vistas PNG muestrean hasta 1,5 M puntos. Para nubes muy grandes, usa `open_in_viewer` o convierte a COPC.
-- `classify_above_ground` es geométrica y orientativa. Para producción, revisa en CloudCompare o QGIS.
-- Las nubes se cargan en memoria en las etapas no transmisibles (clasificación, TIN). Para archivos de varios GB conviene teselar primero.
+- **Memoria:** la clasificación y el TIN cargan la nube completa. Para archivos de varios GB, recorta o tesela primero (el teselado automático está en la hoja de ruta).
+- **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
+- **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
+- **Vistas PNG:** muestrean hasta 1,5 M puntos. Para inspección detallada usa `open_in_viewer`.
+- **Pruebas:** la validación automática usa datos sintéticos. Falta validación con levantamientos reales y puntos de control.
 
 ## Hoja de ruta
 
-1. Teselado automático y procesamiento por bloques para archivos grandes.
-2. Informe PDF/HTML del trabajo a partir de `jobs.jsonl`.
-3. Extracción de bordes de vía, taludes, líneas de quiebre y secciones transversales sobre un eje.
-4. Visor web Potree/COPC.
-5. Clasificación con modelos de deep learning (p. ej. Open3D-ML) como alternativa a la geométrica.
+- [ ] `auto_ground`: prueba automática de configuraciones de suelo en una muestra, con puntuación y elección de la mejor
+- [ ] Validación contra puntos de control GNSS (RMSE y percentil 95, según la norma ASPRS)
+- [ ] Teselado y procesamiento por bloques para nubes grandes
+- [ ] Informe HTML/PDF del trabajo a partir de `jobs.jsonl`
+- [ ] Simplificación de vértices de las curvas (`simplify` en `make_contours`, Douglas-Peucker con conservación de topología) para reducir el tamaño del DXF y el GPKG
+- [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT
+- [ ] Etiquetas de cota y capas listas para Civil 3D en el DXF
+- [ ] Secciones transversales sobre un eje, líneas de quiebre y bordes de vía
+- [ ] Visor web COPC/Potree
+
+## Licencia
+
+Aún no definida. Hasta que se agregue un archivo `LICENSE`, el código no tiene licencia de uso abierta.

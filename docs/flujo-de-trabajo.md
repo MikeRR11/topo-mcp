@@ -1,0 +1,178 @@
+# Flujo de trabajo
+
+No hace falta conocer las herramientas: se describe lo que se necesita y Claude las encadena. Este documento explica cómo funciona el proceso y en qué momentos decide el usuario.
+
+## Modos de trabajo
+
+| Modo | Qué hace el usuario | Cuándo conviene |
+|---|---|---|
+| **Rápido** | Pide el producto: *"saca el MDT y curvas cada metro"*. Claude usa los valores por defecto. | Vistas previas, terreno sencillo |
+| **Guiado** (recomendado) | Aprueba en los puntos de decisión. Claude elige los parámetros, valida e itera. | Entregables |
+| **Manual** | Fija parámetros: *"usa CSF con rigidez 1 y umbral 0,3"*. | Cuando ya se conocen los datos |
+
+Los valores por defecto están pensados para terreno ondulado con densidad media. En montaña, ciudad o bosque denso conviene el modo guiado. Ver la [guía de parámetros](parametros.md).
+
+## Flujo guiado de principio a fin
+
+```mermaid
+flowchart TD
+    A[1. Explorar<br/>inspect_cloud · view] --> B{¿CRS correcto?}
+    B -- no --> B2[reproject<br/>el usuario indica el sistema] --> C
+    B -- sí --> C[2. Limpiar<br/>clean_noise]
+    C --> D[3. Clasificar suelo<br/>classify_ground]
+    D --> E[Validar: % suelo, vistas<br/>frontales, perfiles]
+    E -- mal --> D
+    E -- bien --> F[4. Diagnóstico de huecos<br/>analyze_gaps]
+    F --> G{¿Vacíos grandes?}
+    G -- decide el usuario --> H[5. MDT<br/>create_surface con control de huecos]
+    H --> I[6. Refinar<br/>refine_dtm: despike / suavizado]
+    I --> J[7. Productos<br/>curvas · perfiles · volúmenes]
+    J --> K[8. Revisión<br/>view · QGIS · CloudCompare]
+    K -- corrección manual --> D
+```
+
+### 1. Explorar
+`inspect_cloud` informa el número de puntos, la extensión, el CRS, la densidad, el espaciado y las clases. Con esa información Claude evalúa qué resolución de MDT es realista: como regla, la celda debe ser al menos 2 o 3 veces el espaciado medio de los puntos de suelo.
+
+### 2. Limpiar
+`clean_noise` marca los puntos aislados como clase 7: reflejos, aves y multitrayectoria. Por defecto **marca, no borra**, para que se pueda revisar.
+
+### 3. Clasificar el suelo e iterar
+`classify_ground` (SMRF, CSF o PMF). Después Claude comprueba:
+- El **porcentaje de suelo**. Si es demasiado bajo, se perdió terreno, como crestas o taludes; si es demasiado alto, quedaron objetos como suelo.
+- Las **vistas frontales y laterales** con `view(color_by="classification")`, donde se ven a simple vista los errores en bordes y pendientes.
+- Los **perfiles** sobre el MDT preliminar.
+
+Si algo falla, ajusta los parámetros con un criterio explícito: más pendiente para taludes, ventana más grande para edificios grandes. Repite y explica qué cambió.
+
+### 4. Diagnóstico de huecos (punto de decisión)
+`analyze_gaps` muestra qué parte del área tiene suelo medido y dónde habrá que interpolar, y clasifica cada hueco por su causa:
+
+| Causa | Ejemplo | Acción por defecto |
+|---|---|---|
+| `ocluido_edificacion` | bajo un techo | **Interpolar** (convención de MDT de suelo desnudo) |
+| `ocluido_vegetacion` | bosque denso sin retornos al suelo | Interpolar si es pequeño; **enmascarar** si es grande |
+| `ocluido_sin_clasificar` | hay puntos, pero la nube no tiene clases 3–6 (falta `classify_above_ground`) | Igual que vegetación: interpolar si es pequeño; **enmascarar** si es grande |
+| `sin_datos` | agua, sombras de escaneo | Interpolar si es pequeño; **enmascarar** si es grande |
+
+Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpolan declarándolo.
+
+![Mapa de huecos](img/mapa_huecos.png)
+
+### 5. MDT con control de huecos
+`create_surface(kind="dtm")` genera el MDT y, además:
+- `*_confianza.tif`: la distancia de cada celda al punto de suelo más cercano, que mide cuánto se interpoló.
+- `*_huecos.gpkg`: los polígonos de huecos con su área, causa, distancia máxima y acción tomada.
+
+![MDT con vacíos enmascarados](img/mdt_enmascarado.png)
+
+### 6. Refinar (punto de decisión)
+`refine_dtm` elimina picos y pozos aislados, como un arbusto clasificado como suelo, y opcionalmente suaviza. El suavizado siempre lleva un **tope de cambio vertical** (`max_change`). Claude pregunta la tolerancia vertical del levantamiento antes de suavizar.
+
+### 7. Productos
+- `make_contours`: curvas 3D con maestras, generalizadas para quitar los bucles de rugosidad (comparación abajo).
+- `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
+- `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas.
+
+| Sin generalizar (59 curvas) | Generalizadas (12 curvas) |
+|---|---|
+| ![](img/curvas_sin_generalizar.png) | ![](img/mdt_curvas.png) |
+
+## Refinar después: suavizar curvas como en Global Mapper
+
+En Global Mapper el suavizado de curvas es una opción del momento de generarlas. Aquí funciona igual: no se editan las líneas ya trazadas, se **vuelven a generar** con otros valores. Eso tarda segundos y nunca daña el MDT ni las curvas anteriores, porque cada salida recibe un nombre nuevo (`_2`, `_3`…). Se pide en lenguaje natural; no hace falta recordar los nombres de los parámetros.
+
+Hay dos niveles, según dónde esté el problema.
+
+### Nivel 1: suavizado cartográfico de las curvas
+
+Es el equivalente directo a Global Mapper. `make_contours` suaviza una **copia del MDT en memoria** justo antes de trazar; el MDT en disco no cambia. Se usa cuando el MDT está bien y solo se quiere una presentación más limpia.
+
+| Control | Qué hace | Valores de referencia |
+|---|---|---|
+| `smooth_sigma_px` | Intensidad del suavizado, **en celdas** (el suavizado real es `sigma × resolución`). | `0` sin suavizar · `1` por defecto · `2–3` muy redondeado, para planos a escala pequeña |
+| `min_closed_length` | Elimina los bucles cerrados pequeños (los "huevitos" por microrrelieve o ruido). Las curvas abiertas nunca se eliminan. | Por defecto 10 × celda (10 m con MDT a 1 m) · `0` los conserva todos |
+
+Ejemplos de petición:
+
+> "Regenera las curvas de 5 m de este MDT, más suaves, sigma 2, y quita los bucles de menos de 30 m."
+
+> "Curvas de 1 m para replanteo, sin suavizar y sin quitar ningún bucle."
+
+### Nivel 2: refinar el propio MDT
+
+Si las curvas salen temblorosas o con bucles por **picos y pozos reales en la superficie**, el arreglo de fondo es corregir el MDT con `refine_dtm` y trazar las curvas sobre el resultado. Genera un MDT nuevo (`*_refinado.tif`) y deja intacto el original. Tiene dos etapas:
+
+- **Despike:** sustituye por la mediana local las celdas que se apartan más de `despike_threshold` (0,3 m por defecto) de su entorno: arbustos clasificados como suelo, pozos por multitrayectoria.
+- **Suavizado** `gaussian` o `median`, siempre con **tope de cambio vertical por celda** (`max_change`, 0,10 m por defecto), para no salirse de la tolerancia del levantamiento. Claude pregunta esa tolerancia antes de suavizar.
+
+Además entrega un **mapa de cambios** (`*_refinado_cambios.tif` y `.png`) con lo que se movió cada celda, útil como soporte técnico del producto.
+
+> "Refina el MDT con suavizado gaussiano sigma 1,5 y tope de 10 cm, y genera curvas de 1 m sobre el refinado."
+
+### Cuál usar
+
+| Síntoma | Nivel | Acción |
+|---|---|---|
+| Curvas correctas pero angulosas, para un plano | 1 | Subir `smooth_sigma_px` a 1–2 |
+| Muchos bucles pequeños sin significado | 1 | `min_closed_length` por defecto o mayor |
+| Bucles que sí son relieve real (montículos, acopios, hoyos) | 1 | `min_closed_length=0` |
+| Picos o pozos aislados en el MDT | 2 | `refine_dtm` con despike |
+| Rugosidad general de la superficie | 2 | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |
+| Curvas dentadas en terreno llano con intervalo pequeño | — | Subir el intervalo o afinar la resolución; más suavizado solo lo disimula |
+
+Los valores y criterios detallados están en la [guía de parámetros](parametros.md#5-generalización-de-curvas-de-nivel).
+
+### Por qué se suaviza la superficie y no las líneas
+
+Si se suaviza cada curva por separado, las curvas vecinas pueden **cruzarse o tocarse** en pendientes fuertes, algo inaceptable en un producto oficial. Al suavizar la superficie antes de trazar, todas las curvas salen del mismo terreno y por construcción nunca se cruzan. Por la misma razón, el suavizado de curvas no reemplaza a una buena clasificación del suelo: si el MDT tiene errores, el suavizado los esconde pero no los corrige.
+
+### Lo que todavía no se puede hacer
+
+- **Suavizar un archivo de curvas ya existente**, por ejemplo uno que venga de otro programa. Hay que partir de un MDT.
+- **Simplificar vértices con Douglas-Peucker** para reducir el tamaño del DXF o del GPKG. El panel web ya lo usa, pero solo para la vista previa; las curvas que se escriben conservan todos sus vértices.
+
+Las dos están en la [hoja de ruta](../README.md#hoja-de-ruta).
+
+### 8. Revisión
+`view` produce las imágenes de control. `open_in_viewer` abre los productos en QGIS o CloudCompare.
+
+## Combinación con CloudCompare
+
+El flujo más eficiente combina las dos herramientas:
+
+1. **topo-mcp**: proceso automático (limpieza, suelo, MDT, huecos) y **señalización de las zonas problemáticas** con `*_huecos.gpkg` y las vistas.
+2. **CloudCompare**: corrección manual **solo en esas zonas**, segmentando y reclasificando.
+3. **topo-mcp**: regeneración del MDT y las curvas con la nube corregida y los mismos parámetros, en segundos.
+
+Así el trabajo manual se limita a donde aporta criterio humano, y el resto es reproducible.
+
+## Trazabilidad
+
+Cada operación añade una línea a `topo_out/jobs.jsonl` con la fecha, la herramienta, los parámetros, los insumos, los productos, el pipeline PDAL y el tiempo. Para consultarla:
+
+> "Muéstrame el historial de trabajos de sample_data."
+
+## Conversación de ejemplo
+
+```text
+Usuario: Procesa D:\obra\levantamiento.laz para un MDT de entrega.
+
+Claude:  [inspect_cloud] 12,4 M puntos, EPSG:9377, 8,2 pts/m² en total (espaciado 0,35 m).
+         Hay 0,3 % de ruido probable.
+         [clean_noise] [classify_ground smrf] → 61 % suelo: unos 5 pts/m² de suelo
+         (espaciado de suelo ≈ 0,45 m). Con la regla de 2–3 veces ese espaciado,
+         propongo un MDT a 1 m.
+         [view frontal] En los taludes del costado norte se pierde la cresta;
+         subo la pendiente de 0,15 a 0,35 y repito.
+         [classify_ground slope=0.35] → 64 % suelo; las crestas ya se ven bien.
+         [analyze_gaps] 96,8 % medido. Hay un vacío de 1.240 m² sin datos
+         (parece la laguna) y bosque denso al oriente (2.100 m²).
+         ¿Enmascaro ambos o los interpolo?
+
+Usuario: Enmascara la laguna e interpola el bosque.
+
+Claude:  [create_surface ...] [refine_dtm despike] 41 picos eliminados.
+         ¿Cuál es la tolerancia vertical del levantamiento antes de suavizar?
+         ...
+```

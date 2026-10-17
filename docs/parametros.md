@@ -1,0 +1,269 @@
+# Guía de parámetros
+
+Esta guía explica cómo elegir los parámetros según el terreno, la densidad de la nube y el producto que se busca. Los nombres, tipos y valores por defecto de cada herramienta están en la [referencia de herramientas](herramientas.md). El orden de los pasos y los momentos en que decide el usuario están en el [flujo de trabajo](flujo-de-trabajo.md).
+
+> **Alcance de los valores.** Los valores por defecto del servidor son los indicados en esta guía y en la referencia. Las pruebas automáticas (`tests/`) se hacen solo con nubes **sintéticas**: terreno ondulado de 200 × 200 m, unos 4 pts/m² de suelo, árboles, arbustos y una edificación de techo plano. Fuera de ese caso, las recomendaciones por tipo de terreno son **orientativas**: sirven como punto de partida y no están validadas con levantamientos reales ni con puntos de control. Revisa siempre el resultado con `view`, perfiles y `analyze_gaps` antes de entregarlo.
+
+Unidades: todas las distancias, resoluciones, áreas e intervalos están en las unidades del CRS, normalmente metros. Las operaciones métricas exigen un CRS proyectado (ver [Arquitectura](arquitectura.md#diseño-de-seguridad)).
+
+## 1. Resolución del MDT según la densidad
+
+### Regla básica
+
+> **Tamaño de celda ≥ 2–3 veces el espaciado medio de los puntos de suelo.**
+
+Con una celda de *k* veces el espaciado caen, en promedio, unos *k²* puntos de suelo por celda: unos 4 con *k* = 2 y unos 9 con *k* = 3. Con celdas más pequeñas, muchas quedan sin punto propio y el MDT pasa a ser una interpolación del TIN con apariencia de detalle que no existe.
+
+### Cómo estimar el espaciado de suelo
+
+1. `inspect_cloud` devuelve `approx_density_pts_per_unit2` y `approx_spacing` para **todos** los puntos, calculados sobre el **rectángulo envolvente**. Si la huella real es irregular (un corredor o un polígono en L), la densidad sale subestimada y el espaciado sobrestimado.
+2. Después de `classify_ground`, usa el porcentaje de suelo para corregir:
+
+   espaciado de suelo ≈ espaciado total / √(fracción de suelo)
+
+   Ejemplo: 8 pts/m² en total (espaciado 0,35 m) con 50 % de suelo → 4 pts/m² de suelo → espaciado ≈ 0,5 m → **celda de 1,0 a 1,5 m**.
+3. Comprueba con `analyze_gaps` a la resolución candidata. El campo `mean_ground_pts_per_cell` indica cuántos puntos de suelo tiene en promedio cada celda medida, y `measured_pct` qué parte de la huella tiene al menos uno.
+
+| Densidad de suelo | Espaciado de suelo | Celda de MDT orientativa |
+|---|---|---|
+| ≥ 16 pts/m² | ≤ 0,25 m | 0,5 m |
+| 4–16 pts/m² | 0,25–0,5 m | 0,5–1,0 m |
+| 1–4 pts/m² | 0,5–1,0 m | 1,0–2,0 m |
+| < 1 pt/m² | > 1 m | ≥ 2–3 m |
+
+### Valores por defecto y límites
+
+| Herramienta | Parámetro | Por defecto |
+|---|---|---|
+| `create_surface` | `resolution` | `0.5` |
+| `process_terrain` | `resolution` | `0.5` |
+| `analyze_gaps` | `resolution` | `1.0` |
+
+- `0.5` m supone una nube densa, del orden de 16 pts/m² de suelo o más. Con densidades menores, sube la resolución.
+- Usa **la misma resolución** en `analyze_gaps` y en `create_surface`. Así el diagnóstico coincide con el MDT que se genera.
+- `create_surface` rechaza la petición si saldrían más de 400 millones de celdas.
+
+## 2. Clasificación del suelo
+
+`classify_ground` ofrece tres algoritmos de PDAL. Por defecto, antes de clasificar reinicia a clase 1 todo lo que no es ruido (`reset_classes=True`) y nunca toca los puntos de clase 7 y 18. Por eso conviene ejecutar `clean_noise` antes.
+
+| Método | Cuándo usarlo | Parámetros que usa |
+|---|---|---|
+| `smrf` (por defecto) | Uso general; terreno mixto, urbano y rural | `cell`, `slope`, `window`, `threshold`, `scalar` |
+| `csf` | Terreno con poca estructura urbana; ajuste sencillo por tipo de relieve | `csf_resolution`, `csf_rigidness`, `threshold` |
+| `pmf` | Comparación o casos puntuales | `cell`, `slope`, `window`, `threshold` |
+
+Los parámetros que un método no usa se ignoran. Por ejemplo, `slope` y `window` no afectan a CSF.
+
+### SMRF
+
+Valores por defecto en `server.py`, que coinciden con los de `filters.smrf` de PDAL:
+
+| Parámetro | Por defecto | Qué controla | Si se sube | Si se baja |
+|---|---|---|---|---|
+| `cell` | `1.0` m | Celda de la superficie mínima inicial | Menos detalle, más robusto en nubes poco densas | Más detalle; necesita más densidad |
+| `slope` | `0.15` (m/m) | Pendiente máxima que se acepta como terreno | Conserva taludes y crestas; puede aceptar bordes de objetos bajos | Corta las pendientes fuertes |
+| `window` | `18.0` m | Radio máximo de la ventana morfológica | Elimina objetos más grandes, como techos amplios; puede recortar cimas y lomas pequeñas | Conserva relieve fino; los edificios grandes pueden quedar como suelo |
+| `threshold` | `0.5` m | Distancia vertical máxima a la superficie provisional | Acepta más puntos como suelo, incluida vegetación baja | Más estricto; en terreno rugoso se pierde suelo |
+| `scalar` | `1.25` | Aumenta el umbral en función de la pendiente local | Más tolerancia en laderas | Menos tolerancia en laderas |
+
+`cell`, `slope`, `window` y `threshold` deben ser mayores que 0. Si no lo son, la herramienta devuelve un error.
+
+### CSF (Cloth Simulation)
+
+| Parámetro | Por defecto | Qué controla |
+|---|---|---|
+| `csf_resolution` | `1.0` m | Tamaño de la malla de la "tela". Más pequeño da más detalle y necesita más densidad. |
+| `csf_rigidness` | `3` | Rigidez de la tela: `1` = montañoso, `2` = ondulado, `3` = llano. |
+| `threshold` | `0.5` m | Distancia máxima a la tela para considerar un punto como suelo. |
+
+Los demás parámetros de `filters.csf` (iteraciones, paso, suavizado de pendientes) quedan con los valores por defecto de PDAL y no se exponen.
+
+### PMF
+
+`classify_ground(method="pmf")` pasa `cell` como `cell_size`, `slope` como `slope`, `window` como `max_window_size` y `threshold` como `max_distance`. Ten en cuenta que, con los valores por defecto de la herramienta (`slope=0.15`, `window=18`, `threshold=0.5`), PMF trabaja bastante más estricto que con los valores por defecto propios de PDAL. Si usas PMF, ajusta los parámetros explícitamente y compara con SMRF.
+
+### Punto de partida por tipo de terreno
+
+Valores **orientativos** para la primera pasada. Ajusta después con la tabla de síntomas.
+
+| Terreno | SMRF | CSF | Comentario |
+|---|---|---|---|
+| **Llano** (agrícola, sabana) | `slope=0.10–0.15`, `window=18`, `threshold=0.3–0.5` | `csf_rigidness=3`, `threshold=0.3–0.5` | Bajar `threshold` ayuda contra cultivos y pasto alto clasificados como suelo. |
+| **Ondulado** | Valores por defecto (`0.15`, `18`, `0.5`, `1.25`) | `csf_rigidness=2` | Es el caso para el que están pensados los valores por defecto. |
+| **Montañoso** | `slope=0.3–0.5`, `window=10–18`, `scalar=1.25–2.0` | `csf_rigidness=1` | Con ventanas grandes se pueden recortar crestas: valida con vistas frontales. |
+| **Urbano** | `slope=0.15–0.2`, `window=30–40`, `threshold=0.3–0.5` | Menos recomendado | `window` debe superar la mitad del ancho del edificio más grande. |
+| **Bosque denso** | `slope` según el relieve, `threshold=0.3–0.5`, `cell=1.0–2.0` | `csf_rigidness` según el relieve, `csf_resolution=1.0–2.0` | El problema suele ser la falta de retornos de suelo, no los parámetros: revisa `analyze_gaps`. |
+
+Las sugerencias para montaña (`slope` 0,3–0,5) y urbano (`window` 30–40) son las mismas que da la descripción de la herramienta.
+
+### Síntomas y corrección
+
+Revisa siempre la clasificación con `view(color_by="classification", orientation="front")` y `orientation="side"`, y con un perfil sobre un MDT preliminar.
+
+| Síntoma | Causa probable | Corrección |
+|---|---|---|
+| Crestas de taludes, bordes de terraplén o cimas cortados (quedan como no suelo) | `slope` demasiado bajo para el relieve | SMRF: subir `slope` (0,3–0,5) y, si hace falta, `scalar`. CSF: bajar `csf_rigidness` a 1 o 2. |
+| Lomas o cimas pequeñas aplanadas | `window` grande en relieve abrupto | Bajar `window` (10–15) y validar que los edificios sigan saliendo. |
+| Techos o naves clasificados como suelo | `window` menor que el tamaño del edificio | SMRF/PMF: subir `window` por encima de la mitad del ancho del edificio (30–40 en zonas urbanas). |
+| Vegetación baja o arbustos como suelo | `threshold` demasiado permisivo | Bajar `threshold` (0,2–0,3). Lo que quede como picos aislados se corrige con `refine_dtm` (despike). |
+| Muy poco suelo en terreno llano | `threshold` demasiado estricto, o mucho ruido sin marcar | Subir `threshold` (0,5–0,7) y comprobar que se ejecutó `clean_noise`. |
+| Pozos puntuales en el MDT | Puntos bajos por multitrayectoria no marcados | `clean_noise` con `low_points=True` (por defecto) y, después, `refine_dtm`. |
+| Bordes de vía, bordillos o muros bajos suavizados | `slope` bajo o `threshold` alto | Subir ligeramente `slope`; no suavizar el MDT después. |
+| Suelo con "escalones" o huecos regulares en nubes poco densas | `cell` o `csf_resolution` menores que el espaciado | Subir `cell` o `csf_resolution` a 1,5–2 veces el espaciado de suelo. |
+
+Cambia un parámetro cada vez y compara el porcentaje de suelo (`classes` en el resultado) y las vistas. Cada intento queda registrado en `jobs.jsonl` con un archivo de salida distinto, así que se pueden comparar.
+
+## 3. Limpieza de ruido
+
+`clean_noise` marca el ruido como clase 7. Por defecto **no lo borra** (`remove=False`).
+
+| Parámetro | Por defecto | Uso |
+|---|---|---|
+| `method` | `statistical` | `statistical`: distancia media a `mean_k` vecinos mayor que media + `multiplier`·σ. `radius`: menos de `min_k` vecinos dentro de `radius`. |
+| `mean_k` | `8` | Vecinos para el método estadístico. Subirlo (12–16) estabiliza el resultado en nubes densas. |
+| `multiplier` | `2.5` | Más bajo es más agresivo. El valor por defecto es algo más conservador que el de PDAL (2,0). |
+| `radius` | `1.0` | Método `radius`: unas 2–3 veces el espaciado de la nube. |
+| `min_k` | `2` | Método `radius`: vecinos mínimos para no ser ruido. |
+| `low_points` | `True` | Aplica además `filters.elm` (Extended Local Minimum) con sus valores por defecto de PDAL, para los puntos aislados por debajo del terreno. |
+
+Recomendaciones:
+
+- Empieza con los valores por defecto y revisa la vista con `color_by="classification"`. El ruido aparece en magenta.
+- Si la nube tiene **cables o torres**, el método estadístico puede marcarlos como ruido. Revisa esas zonas antes de usar `remove=True`.
+- Con densidad muy irregular (bordes de pasada, solapes), un `multiplier` bajo marca como ruido los puntos legítimos de los bordes. Mantén 2,5 o súbelo a 3,0.
+- `remove=True` produce `*_limpia.*`. Úsalo solo cuando la limpieza esté validada.
+
+## 4. Control de huecos del MDT
+
+`create_surface(kind="dtm")` aplica por defecto el control de huecos (`gap_control=True`). `analyze_gaps` hace el mismo cálculo **antes** de generar el MDT y devuelve un mapa, para decidir la política.
+
+### Cómo se decide cada hueco
+
+1. Un **hueco** es un grupo conectado de celdas sin puntos de suelo dentro de la huella de datos.
+2. Su **causa** se asigna así:
+   - si al menos la mitad de sus celdas tienen algún punto (no de suelo), es una oclusión: `ocluido_edificacion` si hay puntos de clase 6 y al menos tantos como de clases 3–5; `ocluido_vegetacion` si hay puntos de clases 3–5 (y menos de clase 6); `ocluido_sin_clasificar` si no hay ningún punto de clases 3–6 (la nube no pasó por `classify_above_ground`);
+   - si no, es `sin_datos` (agua, sombra de escaneo, pérdida de señal).
+3. Su **acción** depende de `void_policy` (tabla siguiente).
+4. Fuera de la huella de datos el MDT siempre queda sin dato.
+
+> **Importante: ejecuta `classify_above_ground` antes de `analyze_gaps` o `create_surface`.** La causa de una oclusión se decide con las clases 3–6. Si la nube solo tiene suelo y clase 1, todas las oclusiones (bosque denso, pero también techos) se etiquetan como `ocluido_sin_clasificar` y, con `mask_large`, se tratan como vegetación: se interpolan solo si son pequeñas o estrechas y, si no, **quedan sin dato**, también bajo los edificios grandes. `process_terrain` no ejecuta `classify_above_ground`.
+
+### Políticas (`void_policy`)
+
+| Política | Qué hace | Cuándo elegirla |
+|---|---|---|
+| `mask_large` (por defecto) | Interpola un hueco si su área es ≤ `fill_max_area_m2`, **o** si su celda más lejana está a ≤ `max_interp_dist_m` del suelo, **o** si está bajo una edificación (`ocluido_edificacion`). Los demás (`ocluido_vegetacion`, `ocluido_sin_clasificar`, `sin_datos`) quedan sin dato. | Entregables en general: MDT de suelo desnudo que no inventa cotas en lagunas ni en bosques sin retornos. |
+| `interpolate_all` | Interpola todos los huecos dentro de la huella. | Cuando se necesita una superficie continua (modelación hidrológica, software que no acepta sin-dato) y se declara la interpolación con `*_confianza.tif`. |
+| `mask_all` | Deja sin dato todo hueco, incluso bajo edificaciones. | Control de calidad estricto, o MDT que se van a comparar con `compare_surfaces`: evita que las zonas interpoladas aparezcan como cambios. |
+
+### Umbrales
+
+| Parámetro | Por defecto | Criterio |
+|---|---|---|
+| `fill_max_area_m2` | `100.0` | Área máxima de un hueco que se interpola sin más. 100 m² equivale a 100 celdas de 1 m o a 400 de 0,5 m. Bájalo (25–50) para entregables exigentes; súbelo en terreno llano y homogéneo. |
+| `max_interp_dist_m` | `5.0` | Distancia máxima al suelo medido que se acepta interpolar. Un hueco se interpola si **todas** sus celdas están a esta distancia o menos, aunque su área sea grande: una franja de hasta unos 10 m de ancho se interpola con cualquier longitud. Bájalo (2–3) en relieve abrupto, donde la cota cambia mucho en pocos metros. |
+| `tin_max_edge_m` | sin límite | Longitud máxima de arista del TIN (`filters.faceraster`). Evita triángulos largos sobre vacíos. Un valor orientativo es 3–5 veces el espaciado de suelo. |
+| `fill_gaps` / `max_fill_px` | `True` / `20` | Relleno previo de celdas sin dato con `gdal.FillNodata`, hasta 20 celdas de distancia. Se aplica **antes** del control de huecos, que después vuelve a enmascarar lo que corresponda. |
+
+Si limitas el TIN con `tin_max_edge_m`, usas `method` distinto de `tin` o el hueco supera `max_fill_px`, el relleno previo no alcanza a cubrir los huecos grandes. Por eso, con `gap_control`, después de enmascarar se rellena con `gdal.FillNodata` cada hueco marcado como "interpolado" que siga sin dato, con una distancia de búsqueda acorde a su celda más lejana al suelo. El resultado informa `filled_interpolated_cells` y `interpolated_cells_left_empty` (debería ser 0).
+
+### Productos de control
+
+- `*_confianza.tif`: distancia en metros de cada celda a la celda con suelo más cercana (0 en celdas medidas). Útil para decidir dónde no fiarse de la cota.
+- `*_huecos.gpkg`: polígonos con `area_m2`, `causa`, `dist_max_m` y `accion`. Son las zonas que conviene revisar en CloudCompare. Solo se crea si hay huecos.
+- Si ya existe un archivo con ese nombre (por ejemplo, de un MDT anterior que se borró), estos productos reciben el sufijo `_2`, `_3`…, igual que el resto de salidas: nunca se sobrescriben.
+- `analyze_gaps` admite `allow_unknown_crs=True`, como `create_surface`, para nubes sin CRS cuyas coordenadas ya están en metros.
+
+## 5. Generalización de curvas de nivel
+
+`make_contours` genera las curvas sobre una copia suavizada en memoria; **el MDT en disco no cambia**.
+
+Para una guía práctica de cuándo suavizar las curvas y cuándo refinar el MDT, con ejemplos de petición, ver [Refinar después](flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
+
+| Parámetro | Por defecto | Criterio |
+|---|---|---|
+| `interval` | `1.0` | Equidistancia. No debe ser menor que la incertidumbre vertical del MDT; como orientación, al menos el doble. |
+| `base` | `0.0` | Cota de referencia de la serie de curvas. |
+| `index_every` | `5` | Cada cuántas curvas hay una maestra: con `interval=1` hay maestras cada 5 m. Las maestras se identifican redondeando `(cota − base) / interval`. `0` desactiva las maestras. |
+| `smooth_sigma_px` | `1.0` | Sigma del suavizado gaussiano, **en celdas**. `0` = curvas sin suavizar. |
+| `min_closed_length` | 10 × celda | Descarta los bucles **cerrados** más cortos que esto (m). Las curvas abiertas, que tocan un borde o un vacío, nunca se descartan. `0` conserva todos. |
+
+Recomendaciones:
+
+- **Cartografía general:** `smooth_sigma_px=1–2` y `min_closed_length` por defecto. Con la nube sintética de las pruebas, la generalización deja menos de la mitad de las curvas que sin generalizar.
+- **Ingeniería o replanteo:** `smooth_sigma_px=0` o `0.5` y `min_closed_length=0`, para no desplazar las curvas respecto a los datos.
+- **Micro-relieve real** (montículos, hoyos, acopios pequeños): `min_closed_length=0`, porque estos bucles son información.
+- Como `smooth_sigma_px` se expresa en celdas, el suavizado real es `smooth_sigma_px × resolución`. Si cambias la resolución del MDT, revisa este valor.
+- Con un intervalo pequeño sobre una celda grande en terreno llano, las curvas salen dentadas. Sube el intervalo o la resolución, en lugar de compensar solo con más suavizado.
+- `process_terrain` expone los mismos controles como `contour_smooth_px` y `min_closed_length`.
+
+## 6. Refinamiento del MDT (`refine_dtm`)
+
+`refine_dtm` escribe un MDT nuevo (`*_refinado.tif`) y un mapa de cambios. Tiene dos etapas independientes.
+
+### Despike (picos y pozos)
+
+| Parámetro | Por defecto | Criterio |
+|---|---|---|
+| `despike_threshold` | `0.3` m | Una celda que se aparta más que esto de la mediana de su ventana se sustituye por esa mediana. `0` desactiva el despike. |
+| `despike_window` | `3` celdas | Ventana de la mediana; se redondea a impar y como mínimo es 3. `3` elimina picos de una celda; `5` elimina grupos de unas 2 × 2 celdas. |
+
+- El umbral debe ser **mayor que el micro-relieve real** a la escala de la celda: bordillos (≈ 0,15 m), cunetas, bordes de talud. Con un umbral demasiado bajo se borran líneas de quiebre. Orientación: 0,2–0,3 m en terreno llano urbano; 0,5–1,0 m en terreno rugoso.
+- Ventanas grandes eliminan también rasgos reales. No pases de 5 sin revisar el mapa de cambios.
+- **El despike no está limitado por `max_change`.** Una celda corregida puede moverse lo que haga falta para llegar a la mediana local. Revisa `max_raise_m` y `max_lower_m` en el resultado.
+
+### Suavizado
+
+| Parámetro | Por defecto | Criterio |
+|---|---|---|
+| `smooth` | `none` | `gaussian` (sigma en celdas) o `median` (ventana = `sigma`, redondeada a impar ≥ 3). |
+| `sigma` | `1.0` | Debe ser mayor que 0 aunque no se suavice. |
+| `max_change` | `0.10` m | Tope de cambio vertical por celda **del suavizado**. `None` = sin tope. |
+
+- Fija `max_change` a partir de la **tolerancia vertical del levantamiento** y nunca por encima de ella. Una práctica prudente es usar como mucho la mitad: con una tolerancia de ±10 cm, `max_change=0.05`.
+- Si no conoces la tolerancia, pregúntala antes de suavizar. Así lo indican las instrucciones del servidor.
+- `gaussian` reduce la rugosidad general; `median` respeta mejor los bordes.
+- Usa el resultado (`cells_changed_pct`, `rms_change_m`, `max_raise_m`, `max_lower_m`) y el mapa `*_refinado_cambios.png` para decidir si el cambio es aceptable.
+
+## 7. Clasificación sobre el suelo (`classify_above_ground`)
+
+Clasifica según la altura sobre el terreno (`filters.hag_nn`). Requiere puntos de suelo (clase 2). Solo reclasifica los puntos sin clasificar (clases 0 y 1) y los de clases 3–6 de una pasada anterior; conserva el suelo (2), el ruido (7, 18), el agua (9), los puentes (17) y cualquier otra clase asignada antes.
+
+Los puntos reclasificables que quedan más de 0,3 m **por debajo** del suelo no se marcan como vegetación: quedan como no clasificados (1) y el resultado los cuenta en `below_ground_points`. Suelen ser ruido bajo no detectado o suelo que `classify_ground` no reconoció; conviene revisarlos.
+
+| Parámetro | Por defecto | Efecto |
+|---|---|---|
+| `low_veg_max` | `0.5` m | Hasta esta altura → clase 3 (vegetación baja). Incluye los puntos a ras del terreno (hasta 0,3 m por debajo). |
+| `medium_veg_max` | `2.0` m | Hasta esta altura → clase 4; por encima → clase 5. |
+| `detect_buildings` | `True` | Activa la detección de edificaciones (clase 6). |
+| `building_min_height` | `2.5` m | Solo los puntos más altos que esto se consideran para edificaciones. |
+| `building_min_area` | `20.0` m² | Área mínima del **rectángulo envolvente** del objeto. |
+| `building_min_planar` | `0.5` | Fracción mínima de puntos planos y horizontales del objeto. |
+
+Cómo se detectan las edificaciones: los puntos altos se agrupan en objetos (puntos a menos de 1 m entre sí, mínimo 30 puntos). Un punto es "plano y horizontal" si su planaridad es > 0,7 y su normal tiene |Nz| > 0,8, es decir, una inclinación menor de unos 37°. Estos valores internos son fijos.
+
+Ajustes orientativos:
+
+- **Techos a dos aguas o inclinados:** bajar `building_min_planar` a 0,3–0,4. Los techos de más de unos 37° de inclinación no cuentan como planos.
+- **Bosque denso o árboles pegados a casas:** subir `building_min_planar` a 0,6–0,7. Cuando un árbol toca un techo, ambos forman un solo objeto y la fracción plana baja.
+- **Vehículos o contenedores detectados como edificios:** subir `building_min_area` a 40–50 m² y `building_min_height` a 3 m.
+- **Casetas o construcciones bajas no detectadas:** bajar `building_min_height` a 2,0 m y `building_min_area` a 10 m².
+- **Nubes poco densas** (espaciado ≥ 1 m entre puntos de techo): los techos se fragmentan en objetos pequeños o no llegan a 30 puntos, y se pierden. En ese caso la detección es poco fiable.
+- El área es la del rectángulo envolvente, así que un edificio en L o girado respecto a los ejes aparece más grande de lo que es.
+
+La clasificación es geométrica y orientativa. Para entregables, revisa el resultado con `view(color_by="classification")` y corrige en CloudCompare.
+
+## Resumen rápido
+
+| Situación | Ajuste principal |
+|---|---|
+| Nube poco densa | Subir `resolution` del MDT y `cell` / `csf_resolution` |
+| Terreno montañoso | `slope` 0,3–0,5 o `csf_rigidness=1`; `max_interp_dist_m` 2–3 |
+| Ciudad con edificios grandes | `window` 30–40; ejecutar `classify_above_ground` antes del MDT |
+| Bosque denso | Revisar `analyze_gaps`; mantener `mask_large` |
+| MDT para comparar fechas | `void_policy="mask_all"` y `threshold` en `compare_surfaces` |
+| Curvas para planos | `smooth_sigma_px` 1–2, `min_closed_length` por defecto |
+| Curvas para ingeniería | `smooth_sigma_px=0`, `min_closed_length=0` |
+| Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
+| Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

@@ -1,0 +1,11 @@
+{
+  "cache_dir": "D:/datos/topo-bench-cache",
+  "tiles": [
+    {"name": "4512", "role": "calibracion",
+     "reference_cloud": "D:/datos/pnoa_cat/PNOA_2021_CAT_260-4512_H31_NPC02.LAZ",
+     "source": "CNIG, PNOA-LiDAR 3.ª cobertura, Cataluña 2021 (CC BY 4.0, scne.es)"},
+    {"name": "4515", "role": "prueba",
+     "reference_cloud": "D:/datos/pnoa_cat/PNOA_2021_CAT_260-4515_H31_NPC02.LAZ",
+     "source": "CNIG, PNOA-LiDAR 3.ª cobertura, Cataluña 2021 (CC BY 4.0, scne.es)"}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "actual": {
+    "noise": {},
+    "ground": {"profile": "auto"},
+    "dtm": {}
+  },
+  "montana": {
+    "noise": {},
+    "ground": {"profile": "montana"},
+    "dtm": {}
+  },
+  "montana_sin_refinado": {
+    "noise": {},
+    "ground": {"profile": "montana", "refine_ground": false},
+    "dtm": {}
+  },
+  "montana_axelsson": {
+    "noise": {},
+    "ground": {"profile": "montana", "refine_algorithm": "axelsson"},
+    "dtm": {}
+  }
+}

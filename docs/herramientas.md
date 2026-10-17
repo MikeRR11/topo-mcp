@@ -1,0 +1,471 @@
+# Referencia de herramientas
+
+> Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
+
+El servidor expone **26 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+
+Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
+
+## Índice
+
+- **Inspección**: [`inspect_cloud`](#inspect_cloud), [`inspect_raster`](#inspect_raster)
+- **Preparación de la nube**: [`reproject`](#reproject), [`clean_noise`](#clean_noise), [`thin`](#thin), [`clip`](#clip), [`merge_clouds`](#merge_clouds), [`convert_format`](#convert_format)
+- **Clasificación**: [`classify_ground`](#classify_ground), [`classify_above_ground`](#classify_above_ground)
+- **Superficies y productos**: [`create_surface`](#create_surface), [`make_contours`](#make_contours), [`extract_profile`](#extract_profile)
+- **Calidad del MDT**: [`analyze_gaps`](#analyze_gaps), [`refine_dtm`](#refine_dtm)
+- **Cálculos**: [`compute_volume`](#compute_volume), [`compare_surfaces`](#compare_surfaces)
+- **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
+- **Flujo completo**: [`process_terrain`](#process_terrain)
+- **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
+- **Otras**: [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
+
+## Inspección
+
+### `inspect_cloud`
+
+Metadatos de una nube de puntos: número de puntos, extensión, CRS, densidad,
+dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `full_stats` | sí/no | `False` |
+
+### `inspect_raster`
+
+Estadísticas de un ráster (MDT/MDS): tamaño, resolución, CRS, rango de cotas y celdas sin dato.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+
+## Preparación de la nube
+
+### `reproject`
+
+Asigna y/o transforma el sistema de coordenadas.
+- assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
+- target_crs: transforma las coordenadas a otro CRS. Admite compuestos para alturas, p. ej. 'EPSG:9377+5773'.
+Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen Nacional), 'EPSG:32618' (WGS84 UTM 18N).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `target_crs` | texto (opcional) | — |
+| `assign_crs` | texto (opcional) | — |
+| `output_format` | `laz` \| `las` \| `copc` | `laz` |
+
+### `clean_noise`
+
+Detecta ruido y lo marca: clase 18 (ruido alto) y 7 (ruido bajo).
+- statistical: distancia media a mean_k vecinos > media + multiplier·σ (mismo criterio que
+  PDAL, calculado en paralelo con todos los núcleos). Los atípicos por encima de sus vecinos
+  van a 18 (aves, nubes, reflejos) y los de abajo a 7 (multitrayectoria).
+- radius: menos de min_k vecinos dentro de 'radius' (PDAL, todo a 7).
+- low_points: además aplica ELM para puntos aislados por debajo del terreno (7).
+- remove=True elimina el ruido en vez de solo marcarlo.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `method` | `statistical` \| `radius` | `statistical` |
+| `mean_k` | entero | `8` |
+| `multiplier` | número | `2.5` |
+| `radius` | número | `1.0` |
+| `min_k` | entero | `2` |
+| `low_points` | sí/no | `True` |
+| `remove` | sí/no | `False` |
+| `output_format` | `laz` \| `las` | `laz` |
+
+### `thin`
+
+Submuestrea la nube.
+- voxel_nearest: conserva el punto real más cercano al centro de cada vóxel de tamaño 'cell' (recomendado).
+- voxel_centroid: idem al centroide.
+- poisson: distancia mínima 'cell' entre puntos.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `cell` | número | **obligatorio** |
+| `method` | `voxel_nearest` \| `voxel_centroid` \| `poisson` | `voxel_nearest` |
+| `output_format` | `laz` \| `las` \| `copc` | `laz` |
+
+### `clip`
+
+Recorta la nube por rectángulo [minx, miny, maxx, maxy] o por polígono WKT (en el CRS de la nube),
+y opcionalmente por rango de cotas. outside=True conserva lo de fuera del polígono.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `bounds` | lista de número (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+| `z_min` | número (opcional) | — |
+| `z_max` | número (opcional) | — |
+| `outside` | sí/no | `False` |
+| `output_format` | `laz` \| `las` \| `copc` | `laz` |
+
+### `merge_clouds`
+
+Une varias nubes en un solo archivo. Todas deben estar en el mismo CRS.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `paths` | lista de texto | **obligatorio** |
+| `output_name` | texto | `union` |
+| `output_format` | `laz` \| `las` \| `copc` | `laz` |
+
+### `convert_format`
+
+Convierte entre formatos. COPC (LAZ optimizado en la nube) es ideal para QGIS y visores web.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `output_format` | `laz` \| `las` \| `copc` \| `csv` \| `ply` | **obligatorio** |
+
+## Clasificación
+
+### `classify_ground`
+
+Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 18).
+- profile: 'auto' (por defecto) mide la nube (pendiente, dosel, retornos) y elige el perfil de
+  terreno y sus parámetros; también se puede fijar un perfil o 'manual' (valores base).
+  Cualquier parámetro indicado explícitamente manda sobre el perfil; los demás (None) salen de él.
+  Usa suggest_profile para ver el análisis antes de procesar.
+- neighbors / buffer_m (EXPERIMENTAL, desactivado por defecto): los filtros de suelo fallan en
+  los bordes de una tesela (no ven el terreno del otro lado; en PNOA había errores de hasta
+  17 m en el borde). Con 'auto' se buscan en la misma carpeta teselas vecinas que toquen la
+  tesela ampliada buffer_m metros; sus puntos se usan para clasificar y luego se descartan.
+  También admite una lista explícita de archivos. Aún no está validado con teselas reales
+  adyacentes (en una prueba con cuadrantes recortados no mejoró el borde): revisa el borde
+  con view/compare_surfaces si lo usas.
+- refine_ground (por defecto): tras el filtro, compara cada punto de suelo con la envolvente
+  inferior (mínimos por celda de refine_cell m). Los que quedan más de refine_threshold m por
+  encima (matorral, hierba densa) pasan a clase 1; los pozos más de pit_threshold m por debajo
+  del entorno pasan a ruido (7). En la validación PNOA (montaña con bosque) bajó el sesgo del
+  MDT de +11 cm a ~0 y el p95 del error de 0,60 a 0,31 m. Usa refine_threshold mayor (0,25-0,3)
+  si el suelo real es muy rugoso (pedregales, cultivos en surco).
+- refine_algorithm (EXPERIMENTAL, no recomendado para entregables): None/'envelope' = el
+  refinamiento descrito arriba (por defecto). 'axelsson' = grupos de puntos bajos, prueba de
+  pozos con plano local (respeta vaguadas), densificación progresiva del TIN y salvaguarda de
+  pendiente. En PNOA (montaña con bosque) baja el p95 del MDT (0,32 -> 0,27 m y 0,37 -> 0,26 m)
+  pero triplica el suelo falso a más de 1 m sobre el terreno (vegetación), y es ~7 veces más
+  lento. Ver ground.py y bench/README.md.
+- last_returns_only (por defecto): solo el último retorno de cada pulso puede ser suelo.
+  Es una salvaguarda: en datos PNOA no cambió el resultado (los filtros ya elegían últimos
+  retornos), y no resuelve el matorral denso, que suele dar retornos únicos. No afecta a nubes
+  de un solo retorno (fotogrametría).
+- smrf (recomendado general): cell, slope (pendiente, m/m), window (m), threshold (m), scalar.
+  Terreno montañoso: slope 0.3-0.5; urbano con edificios grandes: window 30-40.
+- csf (Cloth Simulation): csf_resolution (m), csf_rigidness 1=montaña, 2=ondulado, 3=llano; threshold.
+- pmf: usa los mismos argumentos que SMRF: cell (cell_size), slope, window (max_window_size)
+  y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
+  PMF es mucho más estricto que con los propios de PDAL (slope 1.0, max_window_size 33,
+  max_distance 2.5): ajústalos explícitamente y compara con SMRF.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `profile` | `auto` \| `llano` \| `ondulado` \| `montana` \| `alta_montana` \| `selva_densa` \| `urbano` \| `fotogrametria` \| `manual` | `auto` |
+| `method` | `smrf` \| `csf` \| `pmf` (opcional) | — |
+| `cell` | número (opcional) | — |
+| `slope` | número (opcional) | — |
+| `window` | número (opcional) | — |
+| `threshold` | número (opcional) | — |
+| `scalar` | número (opcional) | — |
+| `csf_resolution` | número (opcional) | — |
+| `csf_rigidness` | entero (opcional) | — |
+| `reset_classes` | sí/no | `True` |
+| `last_returns_only` | sí/no | `True` |
+| `refine_ground` | sí/no | `True` |
+| `refine_cell` | número (opcional) | — |
+| `refine_threshold` | número (opcional) | — |
+| `pit_threshold` | número (opcional) | — |
+| `refine_algorithm` | `envelope` \| `axelsson` (opcional) | — |
+| `neighbors` | lista de texto o `auto` \| `none` | `none` |
+| `buffer_m` | número | `50.0` |
+| `allow_unknown_crs` | sí/no | `False` |
+| `output_format` | `laz` \| `las` | `laz` |
+
+### `classify_above_ground`
+
+Clasifica lo que no es suelo según la altura sobre el terreno (requiere suelo clase 2):
+vegetación baja (3), media (4), alta (5) y, opcionalmente, edificaciones (6).
+Solo reclasifica los puntos sin clasificar (0, 1) o de pasadas anteriores (3-6); conserva el
+suelo, el ruido y cualquier otra clase (agua 9, puentes 17...).
+Los puntos más de 0,3 m por debajo del suelo quedan como no clasificados (1) y se informan en
+below_ground_points para revisarlos (posible ruido bajo o suelo mal clasificado).
+Edificaciones: se agrupan los puntos elevados en objetos y se marcan los que tienen al menos
+building_min_planar de puntos planos y horizontales y una huella >= building_min_area m².
+Es una clasificación geométrica orientativa: revisa el resultado con view(color_by='classification').
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `low_veg_max` | número | `0.5` |
+| `medium_veg_max` | número | `2.0` |
+| `detect_buildings` | sí/no | `True` |
+| `building_min_height` | número | `2.5` |
+| `building_min_area` | número | `20.0` |
+| `building_min_planar` | número | `0.5` |
+| `output_format` | `laz` \| `las` | `laz` |
+
+## Superficies y productos
+
+### `create_surface`
+
+Genera un ráster GeoTIFF.
+- dtm (MDT): solo puntos de suelo (clase 2). method 'tin' (triangulación, recomendado) o 'idw'/'mean'/'min'.
+- dsm (MDS): todos los puntos salvo ruido, normalmente method='max'.
+- chm: altura de vegetación/objetos sobre el suelo (requiere clase 2).
+- intensity: imagen de intensidad.
+fill_gaps rellena huecos internos de hasta max_fill_px celdas.
+
+Control de huecos del MDT (gap_control=True):
+- Clasifica cada hueco sin suelo: ocluido_edificacion, ocluido_vegetacion, sin_datos u
+  ocluido_sin_clasificar (sin clases 3-6: ejecuta antes classify_above_ground).
+- void_policy 'mask_large' (por defecto): interpola huecos pequeños (<= fill_max_area_m2 o
+  con distancia al suelo <= max_interp_dist_m) y bajo edificaciones (convención de MDT de
+  suelo desnudo); deja sin dato los vacíos grandes sin datos, bajo vegetación densa o sin clasificar.
+  'interpolate_all' lo interpola todo; 'mask_all' deja sin dato cualquier hueco.
+- Fuera de la huella de datos siempre queda sin dato (el TIN no extrapola bordes cóncavos).
+- tin_max_edge_m: no triangula a través de huecos mayores que esto (m).
+- Todo hueco con acción 'interpolado' recibe cota aunque supere max_fill_px (se rellena con
+  la distancia necesaria); el resultado lo informa en gap_control.filled_interpolated_cells.
+Productos extra: *_confianza.tif (distancia en m al punto de suelo más cercano) y
+*_huecos.gpkg (polígonos con área, causa, distancia máxima y acción tomada).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `kind` | `dtm` \| `dsm` \| `chm` \| `intensity` | `dtm` |
+| `resolution` | número | `0.5` |
+| `method` | `tin` \| `idw` \| `mean` \| `min` \| `max` | `tin` |
+| `fill_gaps` | sí/no | `True` |
+| `max_fill_px` | entero | `20` |
+| `gap_control` | sí/no | `True` |
+| `void_policy` | `mask_large` \| `interpolate_all` \| `mask_all` | `mask_large` |
+| `fill_max_area_m2` | número | `100.0` |
+| `max_interp_dist_m` | número | `5.0` |
+| `tin_max_edge_m` | número (opcional) | — |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `make_contours`
+
+Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
+(en DXF van en las capas CURVA_MAESTRA / CURVA_INTERMEDIA).
+Generalización cartográfica (el MDT en disco no se modifica):
+- smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
+- min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
+  de celda; 0 conserva todos (útil si interesan micro-relieves reales como montículos).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `raster` | texto | **obligatorio** |
+| `interval` | número | `1.0` |
+| `base` | número | `0.0` |
+| `index_every` | entero | `5` |
+| `smooth_sigma_px` | número | `1.0` |
+| `min_closed_length` | número (opcional) | — |
+| `output_format` | `gpkg` \| `dxf` \| `shp` \| `geojson` | `gpkg` |
+
+### `extract_profile`
+
+Perfil longitudinal sobre un MDT. 'line' es una lista de vértices [[x1,y1],[x2,y2],...]
+o un LINESTRING en WKT. Devuelve CSV, gráfico PNG y resumen.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `raster` | texto | **obligatorio** |
+| `line` | lista de lista de número o texto | **obligatorio** |
+| `step` | número | `1.0` |
+
+## Calidad del MDT
+
+### `analyze_gaps`
+
+Diagnóstico de huecos ANTES de generar el MDT (requiere suelo clasificado).
+Muestra qué porcentaje del área tiene suelo medido, dónde habrá que interpolar y por qué
+(edificación, vegetación densa o ausencia de datos), y qué se enmascararía con la política dada.
+Sirve para decidir resolución, parámetros de suelo o zonas a revisar en CloudCompare.
+Ejecuta antes classify_above_ground: sin clases 3-6 las oclusiones salen como
+ocluido_sin_clasificar y, con mask_large, no se interpolan.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `resolution` | número | `1.0` |
+| `void_policy` | `mask_large` \| `interpolate_all` \| `mask_all` | `mask_large` |
+| `fill_max_area_m2` | número | `100.0` |
+| `max_interp_dist_m` | número | `5.0` |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `refine_dtm`
+
+Refina un MDT existente y genera uno nuevo (el original no cambia):
+- Despike: reemplaza por la mediana local las celdas que se apartan más de despike_threshold (m)
+  de su entorno (picos por vegetación baja mal clasificada, pozos por multitrayectoria).
+- Suavizado: gaussian (sigma en celdas) o median (ventana = sigma) para reducir rugosidad.
+- max_change (m): tope de cambio vertical por celda del suavizado, para no salirse de la
+  tolerancia del levantamiento. None = sin tope.
+Devuelve mapa de cambios y estadísticas (celdas modificadas, RMS y cambio máximo).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `despike_threshold` | número | `0.3` |
+| `despike_window` | entero | `3` |
+| `smooth` | `none` \| `gaussian` \| `median` | `none` |
+| `sigma` | número | `1.0` |
+| `max_change` | número (opcional) | `0.1` |
+
+## Cálculos
+
+### `compute_volume`
+
+Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
+o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
+Útil para acopios, explanaciones y movimientos de tierra.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `surface` | texto | **obligatorio** |
+| `base_elevation` | número (opcional) | — |
+| `base_surface` | texto (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+
+### `compare_surfaces`
+
+Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
+volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de detección).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `surface_new` | texto | **obligatorio** |
+| `surface_old` | texto | **obligatorio** |
+| `threshold` | número | `0.0` |
+
+## Visualización
+
+### `view`
+
+Genera una vista PNG de una nube (planta, frontal o lateral) o de un ráster con sombreado.
+Úsala para verificar los resultados. contours_overlay dibuja curvas sobre un ráster.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `color_by` | `elevation` \| `classification` \| `intensity` \| `rgb` | `elevation` |
+| `orientation` | `top` \| `front` \| `side` | `top` |
+| `contours_overlay` | texto (opcional) | — |
+| `max_points` | entero | `1500000` |
+
+### `open_in_viewer`
+
+Abre archivos en QGIS (rásters, curvas, COPC) o CloudCompare (nubes) en el equipo del usuario.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `paths` | lista de texto | **obligatorio** |
+| `app` | `qgis` \| `cloudcompare` | `qgis` |
+
+## Flujo completo
+
+### `process_terrain`
+
+Flujo topográfico completo en una llamada, sin necesidad de ajustar parámetros:
+análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curvas -> vista.
+- profile 'auto': detecta el tipo de terreno y elige los parámetros de suelo.
+- resolution / contour_interval: si no se indican, se usan los recomendados para la densidad
+  de suelo y el desnivel de la nube (y se informan).
+- ground 'auto': si la nube ya trae suelo clasificado (>= 5 % de clase 2, p. ej. datos
+  oficiales PNOA/IGAC) se usa tal cual; si no, se clasifica. 'reclassify' fuerza la
+  clasificación propia; 'existing' exige la existente.
+contour_smooth_px y min_closed_length controlan la generalización de curvas (ver make_contours).
+No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
+sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
+Devuelve la imagen del MDT con curvas y la lista de productos.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
+| `resolution` | número (opcional) | — |
+| `contour_interval` | número (opcional) | — |
+| `profile` | `auto` \| `llano` \| `ondulado` \| `montana` \| `alta_montana` \| `selva_densa` \| `urbano` \| `fotogrametria` \| `manual` | `auto` |
+| `ground` | `auto` \| `reclassify` \| `existing` | `auto` |
+| `remove_noise` | sí/no | `True` |
+| `ground_method` | `smrf` \| `csf` (opcional) | — |
+| `slope` | número (opcional) | — |
+| `window` | número (opcional) | — |
+| `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
+| `contour_smooth_px` | número | `1.0` |
+| `min_closed_length` | número (opcional) | — |
+| `allow_unknown_crs` | sí/no | `False` |
+
+## Avanzado y trazabilidad
+
+### `run_pipeline`
+
+Ejecuta un pipeline PDAL personalizado (lista de etapas JSON) para casos fuera del catálogo.
+Se valida antes de ejecutar: etapas existentes, sin código arbitrario, entradas existentes y
+salidas nuevas dentro de topo_out de la primera entrada. Las rutas relativas de los escritores
+se resuelven dentro de esa carpeta topo_out.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `stages` | lista de objeto | **obligatorio** |
+
+### `list_pdal_stages`
+
+Lista las etapas PDAL disponibles (filtra por texto, p. ej. 'filters.' o 'hag').
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `contains` | texto | `` |
+
+### `job_history`
+
+Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `folder` | texto | **obligatorio** |
+| `last` | entero | `20` |
+
+## Otras
+
+### `open_dashboard`
+
+Abre el panel de seguimiento en el navegador (estados de procesamiento, historial,
+productos y mapa). Se abre solo al iniciar un procesamiento; esta herramienta lo fuerza.
+
+### `process_batch`
+
+Ejecuta process_terrain sobre varias nubes EN PARALELO (un proceso por archivo).
+'paths' es una lista de archivos o una carpeta (se toman sus .las/.laz). El número de procesos
+se ajusta a los núcleos y a la RAM libre (workers lo limita); los hilos de las etapas ya
+paralelas se reparten entre procesos. Un archivo con error no detiene el lote.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `paths` | lista de texto o texto | **obligatorio** |
+| `workers` | entero (opcional) | — |
+| `resolution` | número (opcional) | — |
+| `contour_interval` | número (opcional) | — |
+| `profile` | `auto` \| `llano` \| `ondulado` \| `montana` \| `alta_montana` \| `selva_densa` \| `urbano` \| `fotogrametria` \| `manual` | `auto` |
+| `ground` | `auto` \| `reclassify` \| `existing` | `auto` |
+| `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `suggest_profile`
+
+Analiza la nube (muestra rápida) y recomienda perfil de terreno, parámetros de suelo,
+resolución del MDT e intervalo de curvas, con las razones. Úsalo para explicar al usuario
+qué se va a hacer antes de procesar. Perfiles: llano, ondulado, montana, alta_montana,
+selva_densa, urbano, fotogrametria.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `path` | texto | **obligatorio** |
