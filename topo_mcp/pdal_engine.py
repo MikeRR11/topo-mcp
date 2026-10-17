@@ -219,7 +219,19 @@ def require_metric_crs(path: Path, allow_unknown: bool = False) -> CRS | None:
         raise ToolError(
             f"{path.name} está en coordenadas geográficas ({crs.name}). "
             "Reproyecta a un sistema proyectado (p. ej. UTM / Magna-SIRGAS origen nacional) antes de medir.")
+    require_metre_units(crs, path.name)
     return crs
+
+
+def require_metre_units(crs: Any, name: str) -> None:
+    """Las unidades lineales (horizontales y, si las hay, verticales) deben ser metros (H19)."""
+    crs = CRS.from_user_input(crs)
+    for axis in crs.axis_info:
+        if axis.unit_name and abs(axis.unit_conversion_factor - 1.0) > 1e-9:
+            raise ToolError(
+                f"{name} usa '{axis.unit_name}' ({axis.unit_conversion_factor:g} m) en el eje {axis.name}: las "
+                "medidas saldrían en esas unidades con etiqueta de metros. Reproyecta a un CRS en metros "
+                "(p. ej. EPSG:9377) antes de medir.")
 
 
 def summarize_output(path: Path) -> dict[str, Any]:

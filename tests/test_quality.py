@@ -204,3 +204,34 @@ def test_volume_coverage_h18(tmp_path):
     # Polígono en otro CRS (no se solapa)
     with pytest.raises(ToolError, match="no cae dentro"):
         s.compute_volume(str(full), base_elevation=100.0, polygon_wkt="POLYGON((-73 4, -72.9 4, -72.9 4.1, -73 4.1, -73 4))")
+
+
+def test_units_and_crs_checks_h19(tmp_path):
+    """H19: en pies, el volumen saldría en ft³ como si fueran m³; un perfil en grados mediría 0,004."""
+    from topo_mcp.workspace import ToolError
+    z = np.full((100, 100), 100.0); z[30:70, 30:70] = 102.0
+    feet = _box_raster(tmp_path / "caja_ft.tif", z, crs="EPSG:2236")          # NAD83 Florida East (ftUS)
+    for call in (lambda: s.compute_volume(str(feet), base_elevation=100.0),
+                 lambda: s.make_contours(str(feet), interval=1.0),
+                 lambda: s.refine_dtm(str(feet)),
+                 lambda: s.extract_profile(str(feet), [[1005, 1995], [1045, 1955]])):
+        with pytest.raises(ToolError, match="foot|pie"):
+            call()
+    geo = _box_raster(tmp_path / "caja_geo.tif", z, res=1e-5, crs="EPSG:4326", x0=-74.1, y0=4.6)
+    with pytest.raises(ToolError, match="geográficas"):
+        s.extract_profile(str(geo), [[-74.0999, 4.5999], [-74.0996, 4.5996]])
+    m1 = _box_raster(tmp_path / "a.tif", z)
+    m2 = _box_raster(tmp_path / "b.tif", z, crs="EPSG:32618", x0=500000.0, y0=500000.0)
+    with pytest.raises(ToolError, match="mismo CRS"):
+        s.compare_surfaces(str(m1), str(m2))
+    with pytest.raises(ToolError, match="mismo CRS"):
+        s.compute_volume(str(m1), base_surface=str(m2))
+
+
+def test_metre_units_horizontal_and_vertical_h19():
+    from topo_mcp import pdal_engine as eng
+    from topo_mcp.workspace import ToolError
+    eng.require_metre_units("EPSG:9377+11513", "ok")                 # metros en los tres ejes
+    for crs in ("EPSG:2236", "EPSG:9377+6360"):                      # pies horizontales / NAVD88 en pies
+        with pytest.raises(ToolError, match="foot"):
+            eng.require_metre_units(crs, "x")

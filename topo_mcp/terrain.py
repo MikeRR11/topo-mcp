@@ -22,6 +22,10 @@ ogr.UseExceptions()
 
 
 def require_projected_raster(path: Path, allow_unknown: bool = False) -> None:
+    """Las medidas (volúmenes, perfiles, curvas, diferencias) exigen un CRS proyectado en metros,
+    también en la componente vertical si la declara (H19): en pies, un volumen saldría en ft³
+    etiquetado como m³."""
+    from .pdal_engine import require_metre_units
     with rasterio.open(path) as ds:
         if ds.crs is None:
             if not allow_unknown:
@@ -29,6 +33,19 @@ def require_projected_raster(path: Path, allow_unknown: bool = False) -> None:
             return
         if not ds.crs.is_projected:
             raise ToolError(f"{path.name} está en coordenadas geográficas; reproyecta antes de medir.")
+        require_metre_units(ds.crs.to_wkt(), path.name)
+
+
+def require_same_crs(a: Path, b: Path, allow_unknown: bool = False) -> None:
+    """Dos superficies que se restan deben estar en el mismo CRS: el remuestreo no transforma alturas."""
+    require_projected_raster(a, allow_unknown)
+    require_projected_raster(b, allow_unknown)
+    with rasterio.open(a) as da, rasterio.open(b) as db:
+        if da.crs is None and db.crs is None:
+            return
+        if da.crs is None or db.crs is None or da.crs != db.crs:
+            raise ToolError(f"{a.name} y {b.name} no están en el mismo CRS ({da.crs} frente a {db.crs}). "
+                            "Genera las dos superficies en el mismo sistema antes de compararlas.")
 
 
 def fill_nodata(path: Path, max_distance_px: int = 20) -> int:

@@ -276,6 +276,7 @@ Generalización cartográfica (el MDT en disco no se modifica):
 | `smooth_sigma_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
 | `output_format` | `gpkg` \| `dxf` \| `shp` \| `geojson` | `gpkg` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ### `extract_profile`
 
@@ -287,6 +288,7 @@ o un LINESTRING en WKT. Devuelve CSV, gráfico PNG y resumen.
 | `raster` | texto | **obligatorio** |
 | `line` | lista de lista de número o texto | **obligatorio** |
 | `step` | número | `1.0` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ## Calidad del MDT
 
@@ -326,6 +328,7 @@ Devuelve mapa de cambios y estadísticas (celdas modificadas, RMS y cambio máxi
 | `smooth` | `none` \| `gaussian` \| `median` | `none` |
 | `sigma` | número | `1.0` |
 | `max_change` | número (opcional) | `0.1` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ## Cálculos
 
@@ -348,6 +351,7 @@ o, sin él, todo el ráster), falla en vez de subestimar el volumen: usa un pol�
 | `polygon_wkt` | texto (opcional) | — |
 | `allow_partial` | sí/no | `False` |
 | `fill_nodata` | sí/no | `False` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ### `compare_surfaces`
 
@@ -359,6 +363,7 @@ volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de
 | `surface_new` | texto | **obligatorio** |
 | `surface_old` | texto | **obligatorio** |
 | `threshold` | número | `0.0` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ## Visualización
 

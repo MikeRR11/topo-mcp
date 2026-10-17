@@ -787,7 +787,7 @@ def analyze_gaps(path: str, resolution: float = 1.0,
 @tool(structured_output=False)
 def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3,
                smooth: Literal["none", "gaussian", "median"] = "none", sigma: float = 1.0,
-               max_change: float | None = 0.10) -> list[Any]:
+               max_change: float | None = 0.10, allow_unknown_crs: bool = False) -> list[Any]:
     """Refina un MDT existente y genera uno nuevo (el original no cambia):
     - Despike: reemplaza por la mediana local las celdas que se apartan más de despike_threshold (m)
       de su entorno (picos por vegetación baja mal clasificada, pozos por multitrayectoria).
@@ -800,6 +800,7 @@ def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3
         raise ToolError("despike_threshold >= 0 y sigma > 0.")
     started = time.time()
     d = resolve_input(dtm)
+    terrain.require_projected_raster(d, allow_unknown_crs)
     out = new_output(d, "refinado", ".tif")
     res = quality.refine(d, out, despike_threshold, despike_window, smooth, sigma, max_change)
     diff_tif = sibling_output(out, "cambios", ".tif")
@@ -817,7 +818,8 @@ def refine_dtm(dtm: str, despike_threshold: float = 0.3, despike_window: int = 3
 @tool()
 def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_every: int = 5,
                   smooth_sigma_px: float = 1.0, min_closed_length: float | None = None,
-                  output_format: Literal["gpkg", "dxf", "shp", "geojson"] = "gpkg") -> dict[str, Any]:
+                  output_format: Literal["gpkg", "dxf", "shp", "geojson"] = "gpkg",
+                  allow_unknown_crs: bool = False) -> dict[str, Any]:
     """Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
     (en DXF van en las capas CURVA_MAESTRA / CURVA_INTERMEDIA).
     Generalización cartográfica (el MDT en disco no se modifica):
@@ -827,6 +829,7 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     params = dict(locals())
     started = time.time()
     r = resolve_input(raster)
+    terrain.require_projected_raster(r, allow_unknown_crs)
     if min_closed_length is None:
         with rasterio.open(r) as ds:
             min_closed_length = 10 * abs(ds.res[0])
@@ -839,12 +842,14 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
 
 
 @tool(structured_output=False)
-def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.0) -> list[Any]:
+def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.0,
+                    allow_unknown_crs: bool = False) -> list[Any]:
     """Perfil longitudinal sobre un MDT. 'line' es una lista de vértices [[x1,y1],[x2,y2],...]
     o un LINESTRING en WKT. Devuelve CSV, gráfico PNG y resumen."""
     params = dict(locals())
     started = time.time()
     r = resolve_input(raster)
+    terrain.require_projected_raster(r, allow_unknown_crs)
     csv_out = new_output(r, "perfil", ".csv")
     res = terrain.profile(r, line, step, csv_out)
     png = render.render_profile(res.pop("rows"), sibling_output(csv_out, "", ".png"),
@@ -857,7 +862,7 @@ def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.
 @tool()
 def compute_volume(surface: str, base_elevation: float | None = None, base_surface: str | None = None,
                    polygon_wkt: str | None = None, allow_partial: bool = False,
-                   fill_nodata: bool = False) -> dict[str, Any]:
+                   fill_nodata: bool = False, allow_unknown_crs: bool = False) -> dict[str, Any]:
     """Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
     o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
     Útil para acopios, explanaciones y movimientos de tierra.
@@ -869,20 +874,24 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     params = dict(locals())
     started = time.time()
     s = resolve_input(surface)
-    terrain.require_projected_raster(s)
+    terrain.require_projected_raster(s, allow_unknown_crs)
     b = resolve_input(base_surface) if base_surface else None
+    if b:
+        terrain.require_same_crs(s, b, allow_unknown_crs)
     result = terrain.volume(s, base_elevation, b, polygon_wkt, allow_partial, fill_nodata)
     log_job("compute_volume", params, [s] + ([b] if b else []), [], result=result, started=started)
     return result
 
 
 @tool(structured_output=False)
-def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0) -> list[Any]:
+def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0,
+                     allow_unknown_crs: bool = False) -> list[Any]:
     """Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
     volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de detección)."""
     params = dict(locals())
     started = time.time()
     a, b = resolve_input(surface_new), resolve_input(surface_old)
+    terrain.require_same_crs(a, b, allow_unknown_crs)
     out = new_output(a, "diferencia", ".tif")
     res = terrain.difference(a, b, out, threshold)
     png = render.render_raster(out, sibling_output(out, "", ".png"), hillshade=False, diverging=True)
