@@ -6,6 +6,21 @@ El servidor expone **26 herramientas**. No hace falta llamarlas directamente: se
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
+## Formatos de nube
+
+| Formato | Extensión | Lector |
+|---|---|---|
+| LAS / LAZ | `.las`, `.laz` | `readers.las` (lazrs en paralelo cuando se puede) |
+| COPC | `.copc.laz` | `readers.copc` |
+| E57 (escaneo terrestre) | `.e57` | `readers.e57` |
+| Leica PTS | `.pts` | `readers.pts` (1.ª línea con el conteo; x y z intensidad r g b) |
+| Leica PTX | `.ptx` | `readers.ptx` |
+| BPF | `.bpf` | `readers.bpf` |
+| PLY, PCD | `.ply`, `.pcd` | `readers.ply`, `readers.pcd` |
+| Texto con cabecera de nombres | `.xyz`, `.txt`, `.csv` | `readers.text` |
+
+**RCP/RCS (Autodesk ReCap) no se puede leer.** RCP/RCS es un formato propietario de Autodesk ReCap. Exporta desde ReCap Pro a E57 (escaneo terrestre: conserva estaciones e intensidad) o a LAS/LAZ, y abre ese archivo.
+
 ## Índice
 
 - **Inspección**: [`inspect_cloud`](#inspect_cloud), [`inspect_raster`](#inspect_raster)

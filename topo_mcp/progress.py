@@ -173,7 +173,7 @@ def project_of(path: str | os.PathLike[str]) -> str:
 
 # --------------------------------------------------------------------------- tipos de producto
 
-CLOUD_EXTS = (".copc.laz", ".laz", ".las", ".e57", ".ply", ".pcd", ".xyz", ".bpf", ".pts")
+CLOUD_EXTS = (".copc.laz", ".laz", ".las", ".e57", ".ply", ".pcd", ".xyz", ".bpf", ".pts", ".ptx")
 RASTER_EXTS = (".tif", ".tiff", ".vrt", ".img", ".asc")
 VECTOR_EXTS = (".gpkg", ".shp", ".geojson", ".json", ".dxf", ".kml")
 

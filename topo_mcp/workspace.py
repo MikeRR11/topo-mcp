@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-POINT_EXTS = {".las", ".laz", ".copc.laz", ".e57", ".ply", ".pcd", ".xyz", ".txt", ".csv", ".bpf", ".pts"}
+POINT_EXTS = {".las", ".laz", ".copc.laz", ".e57", ".ply", ".pcd", ".xyz", ".txt", ".csv", ".bpf", ".pts", ".ptx"}
 RASTER_EXTS = {".tif", ".tiff", ".vrt", ".img", ".asc"}
 
 

@@ -58,11 +58,17 @@ def reader_for(path: Path) -> dict[str, Any]:
         return {"type": "readers.ply", "filename": str(path)}
     if ext == ".pcd":
         return {"type": "readers.pcd", "filename": str(path)}
-    if ext in (".xyz", ".txt", ".csv", ".pts"):
+    if ext == ".pts":   # Leica PTS: 1.ª línea con el conteo, luego x y z intensidad r g b (H12)
+        return {"type": "readers.pts", "filename": str(path)}
+    if ext == ".ptx":   # Leica PTX: escaneo por estaciones con su transformación
+        return {"type": "readers.ptx", "filename": str(path)}
+    if ext == ".bpf":
+        return {"type": "readers.bpf", "filename": str(path)}
+    if ext in (".xyz", ".txt", ".csv"):
         return {"type": "readers.text", "filename": str(path)}
-    if ext not in POINT_EXTS:
-        raise ToolError(f"Formato de nube no soportado: {path.suffix}")
-    return {"type": "readers.las", "filename": str(path)}
+    if ext in (".rcp", ".rcs"):
+        raise ToolError("RCP/RCS es un formato propietario de Autodesk ReCap. Exporta desde ReCap Pro a E57 (escaneo terrestre: conserva estaciones e intensidad) o a LAS/LAZ, y abre ese archivo.")
+    raise ToolError(f"Formato de nube no soportado: {path.suffix}")
 
 
 def writer_for(path: Path, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -174,7 +180,15 @@ def run(stages: list[dict[str, Any]], allowed_out: Path | None = None,
 def quickinfo(path: Path) -> dict[str, Any]:
     reader = reader_for(path)
     pipe = pdal.Pipeline(json.dumps([reader]))
-    info = pipe.quickinfo
+    try:
+        info = pipe.quickinfo
+    except RuntimeError:
+        # Algunos lectores (readers.pts, readers.text...) no ofrecen resumen sin leer: se lee entero.
+        pipe = pdal.Pipeline(json.dumps([reader]))
+        pipe.execute()
+        a = pipe.arrays[0]
+        b = {f"{k}{m}": float(getattr(a[k.upper()], m)()) for k in ("x", "y", "z") for m in ("min", "max")} if len(a) else {}
+        return {"num_points": int(len(a)), "bounds": b, "srs": {}, "dimensions": ", ".join(a.dtype.names)}
     return info.get(reader["type"], next(iter(info.values()), {}))
 
 
