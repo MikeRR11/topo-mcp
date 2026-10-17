@@ -137,6 +137,28 @@ La mejora del p95 total viene sobre todo de interpolar menos celdas (44 000 meno
 
 Los valores de `AXELSSON_DEFAULTS` se ajustaron con estas mismas dos teselas; `results/20261016_190545_axelsson_barrido.json` detalla cada cambio frente a la especificación.
 
+## E0: salvaguarda de escarpes en la envolvente — EXPERIMENTAL, vetado
+
+`ground.ENVELOPE_DEFAULTS["steep_keep"]` (o `refine(envelope_steep_keep=s)`): donde la pendiente local de las semillas supera *s*, el refinado por defecto no degrada el suelo que aceptó SMRF. La pendiente local es la media 3×3 del |gradiente| de la rejilla de semillas, no la faceta del TIN: en un talweg, la faceta que cruza la V sale casi horizontal. Queda **desactivada**.
+
+Criterios, declarados antes de correr:
+- tipo I con pendiente > 100 %: al menos −15 pp en las dos teselas;
+- veto: tipo II con h > 1 m a no más de +5 % sobre la base;
+- error horizontal p95 (pendiente > 100 %), % de celdas > 1 m y celdas medidas: que no empeoren;
+- tiempo: como mucho +15 s.
+
+Resultados en `results/20261016_e0.json`, frente a la base 211331 (4512 / 4515):
+
+| | Base | *s* = 1,0 | *s* = 1,5 |
+|---|---|---|---|
+| Tipo I, pendiente 100–150 % | 44,6 / 42,0 % | 36,7 / 25,6 % | 43,6 / 35,0 % |
+| Tipo I, pendiente > 150 % | 65,7 / 73,6 % | 47,2 / 44,6 % | 60,5 / 52,7 % |
+| Tipo II con h > 1 m | 734 / 2601 | 2952 / 17 126 (+302 / +558 %) | 856 / 10 758 (+17 / +314 %) |
+| Celdas medidas con > 1 m | 0,22 / 0,70 % | 0,32 / 1,17 % | 0,23 / 0,97 % |
+| Error horizontal p95 (pendiente > 100 %) | 1,14 / 1,83 m | 1,32 / 1,82 m | 1,16 / 1,76 m |
+
+Recupera suelo en los paredones, pero conserva la vegetación que SMRF aceptó allí: en 4515 con 1,0, el tipo II con h > 1 m es de 11 863 puntos de clase 4 y 4121 de clase 5, frente a 2018 y 433 en la base. **En los paredones, la geometría sola no separa el suelo de la vegetación.**
+
 ## Verificaciones de equivalencia
 
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.
