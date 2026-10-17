@@ -55,9 +55,31 @@ Con una celda de *k* veces el espaciado caen, en promedio, unos *k²* puntos de 
 
 Los parámetros que un método no usa se ignoran. Por ejemplo, `slope` y `window` no afectan a CSF.
 
+### Perfiles (`profile`) y refinado
+
+Con `profile="auto"` (por defecto), `classify_ground` y `process_terrain` miden la nube con una muestra: pendiente, suelo visible, dosel y retornos. Con esa medida eligen un perfil, y sus valores sustituyen a los de las tablas de abajo. **Las tablas de SMRF, CSF y PMF de esta sección describen `profile="manual"`.** Cualquier parámetro que indiques explícitamente manda sobre el perfil. `suggest_profile` muestra el análisis y la elección antes de procesar.
+
+| Perfil | Filtro | Refinado (celda / umbral / pozo) | Estado |
+|---|---|---|---|
+| `llano` | SMRF slope 0.1, window 25.0, threshold 0.3, cell 1.0 | 2.0 m / 0.1 m / 0.8 m | **no validado** |
+| `ondulado` | SMRF slope 0.2, window 18.0, threshold 0.3, cell 1.0 | 2.0 m / 0.15 m / 1.0 m | **no validado** |
+| `montana` | SMRF slope 0.35, window 16.0, threshold 0.25, cell 1.0 | 2.0 m / 0.15 m / 1.0 m | calibrado (PNOA, 2 teselas) |
+| `alta_montana` | CSF resolución 0.5, rigidez 1, threshold 0.3 | 2.0 m / 0.2 m / 1.5 m | **no validado** |
+| `selva_densa` | CSF resolución 1.0, rigidez 2, threshold 0.35 | 3.0 m / 0.25 m / 1.5 m | **no validado** |
+| `urbano` | SMRF slope 0.15, window 35.0, threshold 0.3, cell 1.0 | 2.0 m / 0.15 m / 1.0 m | **no validado** |
+| `fotogrametria` | SMRF slope 0.25, window 15.0, threshold 0.35, cell 0.5 | 1.0 m / 0.25 m / 0.8 m | **no validado** |
+
+- **Orden de elección:**
+  1. nube no LiDAR → `fotogrametria`;
+  2. más de un 3 % de clase 6 ya clasificada → `urbano` (sobre una nube en bruto nunca se elige; H13);
+  3. poco suelo visible bajo dosel → `selva_densa`;
+  4. según la pendiente mediana: > 60 % `alta_montana`, > 25 % `montana`, > 8 % `ondulado`; si no, `llano`.
+- **Refinado** (`refine_ground=True` por defecto): compara cada punto de suelo con la envolvente inferior. Los que quedan más de `refine_threshold` por encima pasan a 1, y los pozos más de `pit_threshold` por debajo, a 7. En PNOA 4515 quita vegetación baja: el tipo II baja del 8,7 % al 2,3 %. Pero rechaza suelo en laderas: el tipo I sube del 2,8 % al 9,5 %, y el 70 % de ese suelo perdido tiene pendiente > 150 %. Revisa siempre los escarpes.
+- `refine_algorithm="axelsson"` es **EXPERIMENTAL**, sin perfil asignado: falló el veto de picos del arnés (`bench/README.md`).
+
 ### SMRF
 
-Valores por defecto en `server.py`, que coinciden con los de `filters.smrf` de PDAL:
+Valores de `profile="manual"`, que coinciden con los de `filters.smrf` de PDAL (con `profile="auto"` mandan los del perfil):
 
 | Parámetro | Por defecto | Qué controla | Si se sube | Si se baja |
 |---|---|---|---|---|
@@ -85,7 +107,7 @@ Los demás parámetros de `filters.csf` (iteraciones, paso, suavizado de pendien
 
 ### Punto de partida por tipo de terreno
 
-Valores **orientativos** para la primera pasada. Ajusta después con la tabla de síntomas.
+Valores **orientativos** para una primera pasada con `profile="manual"`. Con `profile="auto"`, los valores salen del perfil elegido (tabla de perfiles, arriba). Ajusta después con la tabla de síntomas.
 
 | Terreno | SMRF | CSF | Comentario |
 |---|---|---|---|

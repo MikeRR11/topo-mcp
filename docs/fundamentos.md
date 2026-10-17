@@ -4,7 +4,7 @@ Este documento resume los modelos, la analítica y la IA aplicada que usan los p
 
 > **Nivel de evidencia.** Las fuentes se citan entre corchetes, por ejemplo [T1], y están listadas en la sección 10. Los parámetros de las tablas son puntos de partida justificados por la documentación de los fabricantes y por la literatura. **No están validados** en terreno colombiano. Las cifras de "impacto esperado" de la hoja de ruta son **estimaciones**: hay que medirlas con la validación PNOA.
 
-**Punto de partida (validación PNOA, Pirineo, bosque, tesela de 1 km):** kappa 0,86, error tipo I 12 % (suelo rechazado), tipo II 3 % (no-suelo aceptado), RMSE interior 0,15 m, errores grandes en los bordes de la tesela (sin búfer) y pozos o bloques residuales.
+**Punto de partida (línea base oficial anclada, `bench/results/20261016_201040_actual.json`; PNOA, Pirineo, montaña con bosque, teselas de 1 km):** en la tesela de prueba 4515, kappa 0,867, tipo I 13,5 % (suelo rechazado), tipo II 2,0 % (no-suelo aceptado); MDT interior con p95 de 0,37 m, RMSE de 0,78 m y máximo de 30,7 m. En 4512, kappa 0,833 y p95 de 0,31 m. Los errores grandes están en los **escarpes** (pendiente > 100 %), no en los bordes de la tesela: con un búfer de 50 m el borde iguala al procesamiento completo (H2). Es concordancia con el CNIG, no exactitud con puntos de control.
 
 ---
 
@@ -34,7 +34,7 @@ El *Ground* de TerraScan implementa la densificación progresiva de TIN (PTD) de
 
 `lidR::ptd` [A2] expresa lo mismo con otros nombres: `res` (semillas, 10 m en bosque y 50 m en ciudad), `angle` (20° llano, 40° montaña), `distance` 2 m y `spacing` (arista mínima, 0,25 m).
 
-**Lectura para topo-mcp.** Nuestro refinamiento (semilla = punto más bajo por celda de 2 m y TIN de semillas) **es el paso 1 de Axelsson sin los pasos 3 y 4**. Aplica un único criterio de distancia (0,15 m) y no densifica. En una ladera plana no importa: el TIN de semillas en su posición real reproduce el plano. Pero en una cresta o un espolón con pendiente *s*, las semillas de celda *c* quedan en los flancos. La cuerda del TIN pasa entonces ≈ *s*·*c*/2 por debajo de la cima: 1,0 m con *s* = 1 y *c* = 2 m. Todo el suelo de la cresta queda "por encima de la envolvente" y se rechaza. **Esta es la explicación más probable del 12 % de error tipo I**, y también de que las crestas, los bordes de terraplén y los bloques salgan aplanados.
+**Lectura para topo-mcp.** Nuestro refinamiento (semilla = punto más bajo por celda de 2 m y TIN de semillas) **es el paso 1 de Axelsson sin los pasos 3 y 4**. Aplica un único criterio de distancia (0,15 m) y no densifica. En una ladera plana no importa: el TIN de semillas en su posición real reproduce el plano. Pero en una cresta o un espolón con pendiente *s*, las semillas de celda *c* quedan en los flancos. La cuerda del TIN pasa entonces ≈ *s*·*c*/2 por debajo de la cima: 1,0 m con *s* = 1 y *c* = 2 m. Todo el suelo de la cresta queda "por encima de la envolvente" y se rechaza. **Esta es la explicación más probable de buena parte del error tipo I en pendiente** (H9: el refinado pasa el tipo I de 2,8 % a 9,5 % en 4515, el 70 % con pendiente > 150 %), y también de que las crestas, los bordes de terraplén y los bloques salgan aplanados.
 
 ### 1.2 LAStools: lasground / lasground_new
 
@@ -333,10 +333,10 @@ MBS = *Max building size*, TA = *Terrain angle*, IA = *Iteration angle*, ID = *I
 
 | Capacidad | Comercial | topo-mcp hoy |
 |---|---|---|
-| Filtro de suelo | PTD iterativo (TerraScan, LAStools, Metashape), morfológico, ML | SMRF, CSF o PMF + envolvente inferior en un solo paso, **sin densificar** |
+| Filtro de suelo | PTD iterativo (TerraScan, LAStools, Metashape), morfológico, ML | SMRF, CSF o PMF + envolvente inferior en un solo paso, **sin densificar**. Densificación tipo Axelsson: **EXPERIMENTAL**, vetada en el arnés (R3) |
 | Recuperar crestas | *Aggressive* / *Recover ridges* (ArcGIS), `bulge`, ángulos | No: el refinamiento recorta las convexidades |
 | Puntos bajos | *Low points* por grupos y en varias pasadas, *Below surface* | ELM con sus valores por defecto + mediana 5×5 en las semillas |
-| Teselas y búfer | `lastile -buffer`, *neighbours* | No hay: errores de borde |
+| Teselas y búfer | `lastile -buffer`, *neighbours* | `neighbors`/`buffer_m` **EXPERIMENTAL**: en cuadrantes PNOA, con 50 m el borde iguala al procesamiento completo; sin probar con teselas reales adyacentes |
 | Rasgos y ML | Ecos, normales, NDVI, DL en GPU | Planaridad y normales fijas, solo para edificios |
 | Agua y puentes | Hidroaplanado, clases 9, 17 y 20 | No hay |
 | Control de calidad | RMSE/NVA/VVA contra puntos de control, pasadas, kappa | Huecos, confianza y validación externa PNOA |
@@ -374,6 +374,7 @@ Las dependencias marcadas con † no están en el entorno actual (`scikit-learn`
   - reutilizar `scipy.spatial.Delaunay` (`find_simplex`).
 - **Por qué:** es el mecanismo que usan TerraScan, LAStools y Metashape [T1, L1, M2, A1]; recupera las crestas sin abrir el umbral.
 - **Impacto esperado:** tipo I a ≈ 5–7 %; kappa de 0,86 a ≈ 0,89–0,91; RMSE interior de 0,15 a ≈ 0,12–0,13 m.
+- **Medido (2026-10-16):** implementado como `refine_algorithm="axelsson"` (EXPERIMENTAL). Kappa 0,841 / 0,891 en 4512 / 4515, p95 interior 0,270 / 0,255 m, tipo I 11,4 / 7,7 %, pero el suelo falso a más de 1 m se multiplica por 3,8 / 3,5 (veto del arnés). **Sin ganador**: ninguna de las 12 configuraciones del barrido pasa el veto (`bench/README.md`).
 - **Esfuerzo:** M.
 - **Dependencias:** scipy.
 - **Riesgos:** coste: Delaunay de 1–5 M puntos por iteración, unos segundos cada vez. Se puede re-triangular por celdas o en lotes.

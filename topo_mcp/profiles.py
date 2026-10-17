@@ -1,11 +1,13 @@
 """Perfiles de terreno: análisis rápido de la nube y parámetros recomendados por tipo de terreno.
 
 El objetivo es que el usuario no tenga que conocer SMRF/CSF ni sus umbrales: la herramienta mide
-la nube y elige. Los valores de cada perfil parten de la validación con PNOA (montaña con bosque:
-SMRF slope 0,35 + refinamiento 2 m / 0,15 m dio kappa 0,83 y p95 interior 0,32 m) y de los
-criterios habituales del software comercial (más pendiente y ventana menor en montaña, ventana
-grande en ciudad, refinamiento más tolerante en fotogrametría por su ruido). Son puntos de partida
-razonables, no valores validados en cada geografía: revisa siempre el resultado.
+la nube y elige. Solo `montana` está calibrado: con PNOA 4512 (Pirineo, montaña con bosque) y
+comprobado en la tesela de prueba 4515, con concordancia frente al CNIG de kappa 0,87, p95 interior
+0,37 m y máximo 30 m en escarpes (bench/README.md). Es concordancia con otra clasificación, no
+exactitud con puntos de control. Los demás perfiles NO están validados: parten de la literatura y
+de los criterios habituales del software comercial (más pendiente y ventana menor en montaña,
+ventana grande en ciudad, refinamiento más tolerante en fotogrametría por su ruido). Son puntos de
+partida, no valores probados en cada geografía: revisa siempre el resultado.
 """
 
 from __future__ import annotations
@@ -24,31 +26,31 @@ from .pdal_engine import reader_for
 # Parámetros de suelo por perfil. method + parámetros del filtro + refinamiento.
 PROFILES: dict[str, dict[str, Any]] = {
     "llano": {
-        "descripcion": "Llanura o terreno casi plano (sabana, Llanos, valles amplios, cultivos).",
+        "descripcion": "Llanura o terreno casi plano; pensado para sabana, valles amplios y cultivos (NO VALIDADO: valores de partida).",
         "method": "smrf", "cell": 1.0, "slope": 0.10, "window": 25.0, "threshold": 0.30, "scalar": 1.25,
         "refine_cell": 2.0, "refine_threshold": 0.10, "pit_threshold": 0.8},
     "ondulado": {
-        "descripcion": "Colinas suaves y lomeríos.",
+        "descripcion": "Colinas suaves y lomeríos (NO VALIDADO: valores de partida).",
         "method": "smrf", "cell": 1.0, "slope": 0.20, "window": 18.0, "threshold": 0.30, "scalar": 1.25,
         "refine_cell": 2.0, "refine_threshold": 0.15, "pit_threshold": 1.0},
     "montana": {
-        "descripcion": "Montaña con laderas fuertes (validado en Pirineo, PNOA).",
+        "descripcion": "Montaña con laderas fuertes. Calibrado en 2 teselas PNOA 2021 del Pirineo (concordancia con el CNIG); no validado con puntos de control.",
         "method": "smrf", "cell": 1.0, "slope": 0.35, "window": 16.0, "threshold": 0.25, "scalar": 1.25,
         "refine_cell": 2.0, "refine_threshold": 0.15, "pit_threshold": 1.0},
     "alta_montana": {
-        "descripcion": "Alta montaña y cañones con pendientes > 60 % (Andes, escarpes).",
+        "descripcion": "Alta montaña y cañones con pendientes > 60 %; pensado para cordillera y escarpes (NO VALIDADO: valores de la literatura).",
         "method": "csf", "csf_resolution": 0.5, "csf_rigidness": 1, "threshold": 0.30,
         "refine_cell": 2.0, "refine_threshold": 0.20, "pit_threshold": 1.5},
     "selva_densa": {
-        "descripcion": "Bosque húmedo o selva con dosel cerrado y poco suelo visible (Amazonía, Pacífico).",
+        "descripcion": "Bosque húmedo o selva con dosel cerrado y poco suelo visible; pensado para selva tropical (NO VALIDADO: valores de la literatura).",
         "method": "csf", "csf_resolution": 1.0, "csf_rigidness": 2, "threshold": 0.35,
         "refine_cell": 3.0, "refine_threshold": 0.25, "pit_threshold": 1.5},
     "urbano": {
-        "descripcion": "Zona urbana con edificaciones grandes.",
+        "descripcion": "Zona urbana con edificaciones grandes (NO VALIDADO: valores de la literatura). Se elige automáticamente solo si la nube ya trae > 3 % de clase 6 (H13).",
         "method": "smrf", "cell": 1.0, "slope": 0.15, "window": 35.0, "threshold": 0.30, "scalar": 1.25,
         "refine_cell": 2.0, "refine_threshold": 0.15, "pit_threshold": 1.0},
     "fotogrametria": {
-        "descripcion": "Nube fotogramétrica (dron/SfM): un solo retorno, más ruido, sin suelo bajo vegetación.",
+        "descripcion": "Nube fotogramétrica (dron/SfM): un solo retorno, más ruido, sin suelo bajo vegetación (NO VALIDADO: valores de la literatura).",
         "method": "smrf", "cell": 0.5, "slope": 0.25, "window": 15.0, "threshold": 0.35, "scalar": 1.25,
         "refine_cell": 1.0, "refine_threshold": 0.25, "pit_threshold": 0.8},
 }

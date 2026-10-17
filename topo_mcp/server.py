@@ -384,19 +384,19 @@ def classify_ground(path: str,
       terreno y sus parámetros; también se puede fijar un perfil o 'manual' (valores base).
       Cualquier parámetro indicado explícitamente manda sobre el perfil; los demás (None) salen de él.
       Usa suggest_profile para ver el análisis antes de procesar.
-    - neighbors / buffer_m (EXPERIMENTAL, desactivado por defecto): los filtros de suelo fallan en
-      los bordes de una tesela (no ven el terreno del otro lado; en PNOA había errores de hasta
-      17 m en el borde). Con 'auto' se buscan en la misma carpeta teselas vecinas que toquen la
-      tesela ampliada buffer_m metros; sus puntos se usan para clasificar y luego se descartan.
-      También admite una lista explícita de archivos. Aún no está validado con teselas reales
-      adyacentes (en una prueba con cuadrantes recortados no mejoró el borde): revisa el borde
-      con view/compare_surfaces si lo usas.
+    - neighbors / buffer_m (EXPERIMENTAL, desactivado por defecto): con 'auto' se buscan en la
+      misma carpeta teselas vecinas que toquen la tesela ampliada buffer_m metros; sus puntos se
+      usan como contexto para clasificar el borde y luego se descartan. También admite una lista
+      explícita de archivos. En cuadrantes recortados de PNOA, con 50 m de buffer el borde iguala
+      al procesamiento completo (0,8 % de discrepancia); falta probarlo con teselas reales
+      adyacentes.
     - refine_ground (por defecto): tras el filtro, compara cada punto de suelo con la envolvente
       inferior (mínimos por celda de refine_cell m). Los que quedan más de refine_threshold m por
       encima (matorral, hierba densa) pasan a clase 1; los pozos más de pit_threshold m por debajo
-      del entorno pasan a ruido (7). En la validación PNOA (montaña con bosque) bajó el sesgo del
-      MDT de +11 cm a ~0 y el p95 del error de 0,60 a 0,31 m. Usa refine_threshold mayor (0,25-0,3)
-      si el suelo real es muy rugoso (pedregales, cultivos en surco).
+      del entorno pasan a ruido (7). En PNOA 4515 (montaña con bosque) quita vegetación baja (tipo
+      II de 8,7 % a 2,3 %) pero rechaza suelo en laderas (tipo I de 2,8 % a 9,5 %; el 70 % con
+      pendiente > 150 %): revisa los escarpes (diagnostico_H1_4515.md). Usa refine_threshold mayor
+      (0,25-0,3) si el suelo real es muy rugoso (pedregales, cultivos en surco).
     - refine_algorithm (EXPERIMENTAL, no recomendado para entregables): None/'envelope' = el
       refinamiento descrito arriba (por defecto). 'axelsson' = grupos de puntos bajos, prueba de
       pozos con plano local (respeta vaguadas), densificación progresiva del TIN y salvaguarda de
@@ -982,7 +982,9 @@ def suggest_profile(path: str) -> dict[str, Any]:
     """Analiza la nube (muestra rápida) y recomienda perfil de terreno, parámetros de suelo,
     resolución del MDT e intervalo de curvas, con las razones. Úsalo para explicar al usuario
     qué se va a hacer antes de procesar. Perfiles: llano, ondulado, montana, alta_montana,
-    selva_densa, urbano, fotogrametria."""
+    selva_densa, urbano, fotogrametria. Solo montana está calibrado (PNOA); los demás son valores
+    de partida no validados. "urbano" solo se elige si la nube ya trae más de un 3 % de clase 6
+    (H13): sobre una nube en bruto no se detecta."""
     return profiles.suggest(resolve_input(path))
 
 
@@ -996,7 +998,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
                     allow_unknown_crs: bool = False) -> list[Any]:
-    """Flujo topográfico completo en una llamada, sin necesidad de ajustar parámetros:
+    """Flujo topográfico completo en una llamada, con parámetros automáticos por perfil (puntos de
+    partida, no validados salvo montana: revisa el resultado):
     análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curvas -> vista.
     - profile 'auto': detecta el tipo de terreno y elige los parámetros de suelo.
     - resolution / contour_interval: si no se indican, se usan los recomendados para la densidad

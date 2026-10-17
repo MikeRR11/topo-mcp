@@ -23,14 +23,14 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | Etapa | Capacidades |
 |---|---|
 | **Exploración** | Metadatos, CRS, densidad y espaciado, conteo por clase ASPRS, vistas en planta, frontal y lateral |
-| **Preparación** | Asignar o transformar el CRS (incluso compuestos con geoide), limpiar ruido (estadístico, radio, ELM), submuestrear, recortar por rectángulo, polígono o cota, unir, convertir a LAZ/LAS/COPC/CSV/PLY |
+| **Preparación** | Asignar o transformar el CRS (incluso compuestos con geoide: requiere la rejilla de PROJ y, si falta, se detiene; el tipo de altura de la nube no se detecta, hay que declararlo), limpiar ruido (estadístico, radio, ELM), submuestrear, recortar por rectángulo, polígono o cota, unir, convertir a LAZ/LAS/COPC/CSV/PLY |
 | **Clasificación** | Suelo con SMRF, CSF o PMF; vegetación baja, media y alta por altura sobre el terreno; edificaciones por planaridad y agrupamiento de objetos |
 | **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad |
 | **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical |
 | **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP), perfiles longitudinales, volúmenes de corte y relleno, diferencias entre superficies |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-Hay 23 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
+Hay 26 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
 ## Principios
 
@@ -81,7 +81,7 @@ El flujo guiado recomendado, con los puntos en que el usuario decide, está en [
 | [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
 | [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
 | [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
-| [Referencia de herramientas](docs/herramientas.md) | Las 23 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Referencia de herramientas](docs/herramientas.md) | Las 26 herramientas con sus parámetros y valores por defecto (generada desde el código) |
 | [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
 | [Cambios](CHANGELOG.md) | Historial de versiones |
 
@@ -113,7 +113,12 @@ topo-mcp/
 - **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
 - **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
 - **Vistas PNG:** muestrean hasta 1,5 M puntos. Para inspección detallada usa `open_in_viewer`.
-- **Pruebas:** la validación automática usa datos sintéticos. Falta validación con levantamientos reales y puntos de control.
+- **Concordancia, no exactitud.** Las cifras del arnés (`bench/`) miden la concordancia con la clasificación del CNIG en 2 teselas PNOA de montaña con bosque; no son exactitud según ASPRS, que exige al menos 30 puntos de control GNSS independientes. Que el levantamiento sea RTK/PPK no valida el MDT.
+- **Escarpes:** con pendiente > 100 %, el MDT puede errar hasta 30 m en paredones (SMRF y el refinado pierden suelo; H14/H15). Revísalos siempre.
+- **Perfiles:** solo `montana` está calibrado (PNOA). Los demás (`llano`, `ondulado`, `alta_montana`, `selva_densa`, `urbano`, `fotogrametria`) son valores de partida no validados. `urbano` solo se elige automáticamente si la nube ya trae edificios clasificados (> 3 % de clase 6).
+- **Tipo de altura:** no se detecta si las alturas son elipsoidales (habitual en DJI/GNSS) u ortométricas/normales; hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
+- **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
+- **Pruebas:** la validación automática usa datos sintéticos y 2 teselas PNOA. Falta validación con levantamientos reales y puntos de control.
 
 ## Hoja de ruta
 

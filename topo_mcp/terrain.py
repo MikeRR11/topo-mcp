@@ -262,7 +262,8 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
            min_coverage_pct: float = 99.0) -> dict[str, Any]:
     """Corte = material por encima de la referencia; relleno = vacío por debajo.
     El área de cálculo es el polígono o, sin polígono, la huella de datos de la superficie (celdas
-    válidas con sus huecos interiores; el exterior sin dato no cuenta). Las celdas sin dato de la
+    válidas con sus huecos interiores; el exterior sin dato no cuenta).
+    Un hueco abierto al borde de la huella no se detecta: en ese caso usa un polígono. Las celdas sin dato de la
     superficie o de la base, y la parte del polígono fuera del ráster, no tienen volumen: si cubren
     más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
     fill_nodata (se interpolan antes los huecos de las superficies, y se informa)."""

@@ -6,7 +6,7 @@ Este documento describe cómo está organizado el código, qué ocurre en una ll
 
 | Módulo | Responsabilidad |
 |---|---|
-| [`topo_mcp/server.py`](../topo_mcp/server.py) | Punto de entrada. Crea el `MCPServer` con las instrucciones para el modelo (`INSTRUCTIONS`) y define las 23 herramientas. Cada herramienta valida los parámetros, arma el pipeline PDAL o llama a `terrain`/`quality`, y registra el trabajo. |
+| [`topo_mcp/server.py`](../topo_mcp/server.py) | Punto de entrada. Crea el `MCPServer` con las instrucciones para el modelo (`INSTRUCTIONS`) y define las 26 herramientas. Cada herramienta valida los parámetros, arma el pipeline PDAL o llama a `terrain`/`quality`, y registra el trabajo. |
 | [`topo_mcp/pdal_engine.py`](../topo_mcp/pdal_engine.py) | Motor PDAL: lectores y escritores por extensión (`reader_for`, `writer_for`), validación de pipelines (`validate_pipeline`, `BLOCKED_STAGES`, `ALLOWED_WRITERS`), ejecución (`run`, en streaming cuando el pipeline lo permite), metadatos (`quickinfo`, `class_counts`), CRS (`describe_crs`, `require_metric_crs`) y lectura/escritura de arrays NumPy (`read_arrays`, `write_array`). |
 | [`topo_mcp/terrain.py`](../topo_mcp/terrain.py) | Operaciones sobre rásters con GDAL y rasterio: relleno de huecos (`fill_nodata`), estadísticas, curvas de nivel con generalización (`contours`), perfiles, volúmenes de corte y relleno, y diferencia de superficies. |
 | [`topo_mcp/quality.py`](../topo_mcp/quality.py) | Calidad del MDT: análisis de huecos por causa y acción (`analyze`), ráster de confianza, polígonos de huecos (`write_gaps_vector`), despike y suavizado con tope (`refine`). |
@@ -96,7 +96,7 @@ terreno_huecos.laz
 
 | Herramienta | Sufijo | Extensión |
 |---|---|---|
-| `reproject` | `crs_<CRS>`, sin `:` y con `+` como `_` (p. ej. `crs_EPSG9377_5773`) | `.laz` / `.las` / `.copc.laz` |
+| `reproject` | `crs_<CRS>`, sin `:` y con `+` como `_` (p. ej. `crs_EPSG9377_11513`) | `.laz` / `.las` / `.copc.laz` |
 | `clean_noise` | `ruido` (marca) o `limpia` (con `remove=True`) | ídem |
 | `thin` | `thin_<cell>` | ídem |
 | `clip` | `recorte` | ídem |

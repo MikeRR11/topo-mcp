@@ -18,10 +18,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `process_batch`: procesa varias teselas en paralelo, con un proceso por tesela y el número de procesos limitado por la RAM libre.
 - `classify_ground(neighbors=..., buffer_m=...)` (**EXPERIMENTAL**): usa teselas vecinas como contexto en los bordes.
 - Categoría de huecos «muestreo» (huecos pequeños por densidad, interpolados).
+- Rejilla del geoide QGeoidCOL2023 (COLGVD2023, `EPSG:11513`) documentada en `docs/instalacion.md`.
 - **Arnés de validación** `bench/`:
   - concordancia punto a punto y del MDT con PNOA-LiDAR, por pendiente y por cobertura;
-  - error horizontal equivalente, ruido tomado como suelo y altura del tipo II;
+  - error horizontal equivalente, ruido tomado como suelo y altura del tipo II (interpolación bilineal, H16);
+  - teselas de retención (`--holdout`) y métrica de edificios de la referencia;
   - línea base oficial y verificaciones de equivalencia (`compare_runs.py`, `check_noise_equivalence.py`, `check_io_equivalence.py`).
+
+### Corregido
+
+- **Alturas (H17):** `reproject` ya no deja Z sin cambiar al pasar a un CRS con otro tipo de altura. Sin la rejilla del geoide, PROJ aplicaba en silencio una operación aproximada: de `EPSG:4979` a `EPSG:9377+11513`, h = 2600 seguía siendo 2600 en Bogotá, cuando la ondulación es de 23,4 m. Ahora:
+  - falla e indica qué rejilla falta;
+  - exige declarar el tipo de altura de la nube si no lo trae;
+  - comprueba después que Z cambió.
+- **Volúmenes (H18):** `compute_volume` informa la cobertura (`coverage`) y falla si menos del 99 % del área de cálculo (el polígono o la huella de datos) tiene datos, salvo `allow_partial` o `fill_nodata`. Antes, un hueco convertía 800 m³ en 600 m³ sin aviso.
+- **Unidades y CRS (H19):** las herramientas de medida exigen metros en todos los ejes, también en el vertical. `compute_volume` con base y `compare_surfaces` exigen el mismo CRS. `extract_profile`, `make_contours` y `refine_dtm` ahora también comprueban el CRS.
+- **Rejilla anclada (H11):** todos los rásteres usan una rejilla con la esquina en múltiplos de la resolución. Con 1 km a 1 m salen 1000 × 1000 celdas (antes, 1001 × 1001). Antes, el MDT TIN y `writers.gdal` diferían en medio píxel. En la línea base, el máximo del MDT interior de 4512 pasó de 8,4 a 10,0 m y el p95, de 0,322 a 0,312 m, solo por evaluar en otros centros de celda.
+- **Informe del refinado con búfer (H2a):** los conteos de `refine` describen la tesela entregada; los que incluyen el búfer quedan en `refine.including_buffer`.
 
 ### Cambiado
 
@@ -32,7 +45,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
-- Ruido + suelo + MDT de una tesela PNOA de 1 km²: 486 → 172 s y 559 → 145 s, con resultados idénticos punto a punto.
+- Ruido + suelo + MDT de una tesela PNOA de 1 km²: 486 → 172 s y 559 → 145 s, con resultados idénticos punto a punto. La línea base anterior se midió con carga concurrente. La medición limpia de referencia (`bench/perf.py`, 3 repeticiones, sin otra carga) da 129–131 s por tesela, con 2,1–2,3 núcleos de 16 en promedio y 4,0–4,6 GB de RAM pico.
 
 ### Documentación
 
