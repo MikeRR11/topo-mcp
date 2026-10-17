@@ -241,32 +241,70 @@ def _polygon_mask(ds, polygon_wkt: str | None) -> np.ndarray | None:
 
 
 def volume(surface: Path, base_elevation: float | None = None, base_surface: Path | None = None,
-           polygon_wkt: str | None = None) -> dict[str, Any]:
-    """Corte = material por encima de la referencia; relleno = vacío por debajo."""
+           polygon_wkt: str | None = None, allow_partial: bool = False, fill_nodata: bool = False,
+           min_coverage_pct: float = 99.0) -> dict[str, Any]:
+    """Corte = material por encima de la referencia; relleno = vacío por debajo.
+    El área de cálculo es el polígono (o, sin polígono, todo el ráster). Las celdas sin dato de la
+    superficie o de la base, y la parte del polígono fuera del ráster, no tienen volumen: si cubren
+    más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
+    fill_nodata (se interpolan antes los huecos de las superficies, y se informa)."""
     if (base_elevation is None) == (base_surface is None):
         raise ToolError("Indica una sola referencia: base_elevation (cota) o base_surface (ráster).")
     with rasterio.open(surface) as ds:
         top = ds.read(1, masked=True).astype("float64")
         cell = abs(ds.res[0] * ds.res[1])
         outside = _polygon_mask(ds, polygon_wkt)
+        nodata = ds.nodata if ds.nodata is not None else -9999.0
+    aoi = np.ones(top.shape, dtype=bool) if outside is None else ~outside
+    if not aoi.any():
+        raise ToolError("El polígono no cae dentro del ráster (¿mismo CRS?).")
+    aoi_area = float(shapely_wkt.loads(polygon_wkt).area) if polygon_wkt else float(top.size * cell)
     if base_surface is not None:
         ref = _read_aligned(surface, base_surface)
         ref_label = str(base_surface)
     else:
         ref = np.ma.masked_array(np.full(top.shape, float(base_elevation)))
         ref_label = f"cota {base_elevation}"
-    diff = top - ref
-    if outside is not None:
-        diff = np.ma.masked_where(outside, diff)
+    gaps = {"surface_nodata_m2": round(float((np.ma.getmaskarray(top) & aoi).sum() * cell), 3),
+            "base_nodata_m2": round(float((np.ma.getmaskarray(ref) & ~np.ma.getmaskarray(top) & aoi).sum() * cell), 3)}
+    filled = 0
+    if fill_nodata:
+        def _fill(a):
+            nonlocal filled
+            holes = np.ma.getmaskarray(a) & aoi
+            if not holes.any():
+                return a
+            f = np.ma.masked_equal(fill_array(a.filled(nodata), nodata, int(max(a.shape))).astype("float64"), nodata)
+            filled += int((holes & ~np.ma.getmaskarray(f)).sum())
+            return f
+        top, ref = _fill(top), _fill(ref)
+    diff = np.ma.masked_where(~aoi, top - ref)
     valid = diff.count()
     if valid == 0:
         raise ToolError("No hay celdas válidas en el área de cálculo.")
+    valid_area = valid * cell
+    coverage = 100.0 * valid_area / aoi_area if aoi_area > 0 else 0.0
+    report = {"polygon_area_m2" if polygon_wkt else "raster_area_m2": round(aoi_area, 3),
+              "nodata_area_m2": round(max(aoi_area - valid_area, 0.0), 3), "cobertura_pct": round(coverage, 2),
+              **gaps, "filled_cells": filled}
+    if coverage < min_coverage_pct and not allow_partial:
+        raise ToolError(
+            f"El volumen solo cubriría el {coverage:.1f} % del área de cálculo ({report['nodata_area_m2']} m² sin dato: "
+            f"superficie {gaps['surface_nodata_m2']} m², base {gaps['base_nodata_m2']} m², o polígono fuera del ráster). "
+            "Las celdas sin dato no tienen volumen y lo subestimarían. Usa un polígono dentro del área con datos, "
+            "fill_nodata=True (interpola los huecos, se declara) o allow_partial=True (volumen parcial, se declara).")
     cut = float(np.ma.sum(np.ma.clip(diff, 0, None)) * cell)
     fill = float(-np.ma.sum(np.ma.clip(diff, None, 0)) * cell)
+    warnings = []
+    if coverage < min_coverage_pct:
+        warnings.append(f"Volumen PARCIAL: solo el {coverage:.1f} % del área tiene datos (allow_partial).")
+    if filled:
+        warnings.append(f"{filled} celdas sin dato se interpolaron antes de calcular (fill_nodata).")
     return {
         "surface": str(surface), "reference": ref_label,
         "cut_m3": round(cut, 3), "fill_m3": round(fill, 3), "net_m3": round(cut - fill, 3),
-        "area_m2": round(valid * cell, 3), "cell_m2": round(cell, 4),
+        "area_m2": round(valid_area, 3), "cell_m2": round(cell, 4), "coverage": report,
+        **({"warnings": warnings} if warnings else {}),
         "note": "Corte: superficie por encima de la referencia. Relleno: por debajo.",
     }
 

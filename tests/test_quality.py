@@ -166,3 +166,41 @@ def test_surfaces_share_anchored_grid(ground):
     assert grids[0] == grids[1] == grids[2], grids
     T = grids[0][0]
     assert T[2] % 1.0 == 0 and T[5] % 1.0 == 0 and T[2] == X0, T
+
+
+def _box_raster(path, z, res=0.5, crs="EPSG:9377", x0=1000.0, y0=2000.0):
+    from rasterio.transform import from_origin
+    with rasterio.open(path, "w", driver="GTiff", height=z.shape[0], width=z.shape[1], count=1, dtype="float32",
+                       crs=crs, transform=from_origin(x0, y0, res, res), nodata=-9999.0) as d:
+        d.write(z.astype("float32"), 1)
+    return path
+
+
+def test_volume_coverage_h18(tmp_path):
+    """H18: una caja de 20 x 20 x 2 m = 800 m³; un hueco no puede convertirla en 600 m³ en silencio."""
+    from topo_mcp.workspace import ToolError
+    z = np.full((100, 100), 100.0); z[30:70, 30:70] = 102.0           # 50 x 50 m a 0,5 m
+    full = _box_raster(tmp_path / "caja.tif", z)
+    assert s.compute_volume(str(full), base_elevation=100.0)["cut_m3"] == pytest.approx(800.0)
+    zh = z.copy(); zh[40:60, 40:60] = -9999.0                          # hueco de 10 x 10 m en el acopio
+    hole = _box_raster(tmp_path / "caja_hueco.tif", zh)
+    poly = "POLYGON((1010 1960, 1040 1960, 1040 1990, 1010 1990, 1010 1960))"   # 30 x 30 m
+    with pytest.raises(ToolError, match="cubriría"):
+        s.compute_volume(str(hole), base_elevation=100.0, polygon_wkt=poly)
+    part = s.compute_volume(str(hole), base_elevation=100.0, polygon_wkt=poly, allow_partial=True)
+    assert part["cut_m3"] == pytest.approx(600.0) and part["warnings"]
+    assert part["coverage"]["nodata_area_m2"] == pytest.approx(100.0)
+    assert part["coverage"]["cobertura_pct"] == pytest.approx(100 * 800 / 900, abs=0.01)
+    filled = s.compute_volume(str(hole), base_elevation=100.0, polygon_wkt=poly, fill_nodata=True)
+    assert filled["cut_m3"] == pytest.approx(800.0, rel=0.02) and filled["coverage"]["filled_cells"] == 400
+    # Base que cubre solo la mitad
+    half = _box_raster(tmp_path / "base_mitad.tif", np.full((100, 50), 100.0))
+    with pytest.raises(ToolError, match="base"):
+        s.compute_volume(str(full), base_surface=str(half))
+    # Polígono más grande que el ráster
+    big = "POLYGON((990 1940, 1060 1940, 1060 2010, 990 2010, 990 1940))"
+    with pytest.raises(ToolError, match="polígono fuera"):
+        s.compute_volume(str(full), base_elevation=100.0, polygon_wkt=big)
+    # Polígono en otro CRS (no se solapa)
+    with pytest.raises(ToolError, match="no cae dentro"):
+        s.compute_volume(str(full), base_elevation=100.0, polygon_wkt="POLYGON((-73 4, -72.9 4, -72.9 4.1, -73 4.1, -73 4))")

@@ -856,16 +856,22 @@ def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.
 
 @tool()
 def compute_volume(surface: str, base_elevation: float | None = None, base_surface: str | None = None,
-                   polygon_wkt: str | None = None) -> dict[str, Any]:
+                   polygon_wkt: str | None = None, allow_partial: bool = False,
+                   fill_nodata: bool = False) -> dict[str, Any]:
     """Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
     o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
-    Útil para acopios, explanaciones y movimientos de tierra."""
+    Útil para acopios, explanaciones y movimientos de tierra.
+    Cobertura: las celdas sin dato (huecos enmascarados del MDT, base que no cubre, polígono fuera
+    del ráster) no tienen volumen. Si dejan sin datos más del 1 % del área de cálculo (el polígono
+    o, sin él, todo el ráster), falla en vez de subestimar el volumen: usa un polígono dentro del
+    área con datos, fill_nodata=True (interpola antes los huecos y lo declara) o allow_partial=True
+    (volumen parcial, declarado). El resultado informa coverage (área, sin dato, cobertura_pct)."""
     params = dict(locals())
     started = time.time()
     s = resolve_input(surface)
     terrain.require_projected_raster(s)
     b = resolve_input(base_surface) if base_surface else None
-    result = terrain.volume(s, base_elevation, b, polygon_wkt)
+    result = terrain.volume(s, base_elevation, b, polygon_wkt, allow_partial, fill_nodata)
     log_job("compute_volume", params, [s] + ([b] if b else []), [], result=result, started=started)
     return result
 
