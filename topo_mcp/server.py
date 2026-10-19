@@ -523,7 +523,7 @@ def classify_ground(path: str,
         arr = arr[keep]
         meta = eng.reader_metadata(p)  # con varios lectores PDAL mezcla los metadatos
     j.step("Escribiendo la nube", 0.85)
-    n = eng.write_array(arr, out, meta)
+    n = eng.write_array(arr, out, meta, like=p)
     j.output(out)
     result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
               "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts(out),

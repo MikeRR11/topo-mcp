@@ -278,6 +278,9 @@ def buildings_footprint(ref: np.ndarray, ours: np.ndarray, xyz: np.ndarray, ref_
     if not b6.any():
         return None
     with rasterio.open(ref_dtm) as r, rasterio.open(our_dtm) as a:
+        if (a.transform != r.transform or a.shape != r.shape) and not ALLOW_GRID_MISMATCH:
+            raise RuntimeError(f"Rejilla distinta de la referencia (H11): propia {a.shape} {tuple(a.transform)[:6]}, "
+                               f"referencia {r.shape} {tuple(r.transform)[:6]}")
         T, shape = r.transform, r.shape
         ref_nod, our_nod = r.read_masks(1) == 0, a.read_masks(1) == 0
     res = abs(T.a)

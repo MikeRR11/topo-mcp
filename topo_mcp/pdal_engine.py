@@ -356,8 +356,11 @@ def write_array(arr, out: Path, reader_meta: dict[str, Any] | None = None, like:
     w = writer_for(out)
     w.pop("forward", None)
     w.pop("extra_dims", None)
-    w.update({"offset_x": "auto", "offset_y": "auto", "offset_z": "auto",
-              "scale_x": meta.get("scale_x", 0.001), "scale_y": meta.get("scale_y", 0.001),
+    # Offsets del origen (no "auto"): con otro offset PDAL recuantiza y desplaza las coordenadas
+    # medio paso de escala (-0,5 mm en X con escala 0,001), lo que saca de la rejilla anclada a los
+    # puntos que están justo en un borde (p. ej. x = 299000,000).
+    w.update({k: meta.get(k, "auto") for k in ("offset_x", "offset_y", "offset_z")})
+    w.update({"scale_x": meta.get("scale_x", 0.001), "scale_y": meta.get("scale_y", 0.001),
               "scale_z": meta.get("scale_z", 0.001)})
     if "dataformat_id" in meta and w["type"] == "writers.las":
         w["dataformat_id"] = meta["dataformat_id"]

@@ -99,3 +99,21 @@ def test_memory_guard_before_reading(tmp_path, monkeypatch):
     assert r["classes"]
     monkeypatch.setattr(batch, "free_ram_bytes", lambda: 64 * 1024 ** 3)
     assert batch.check_memory(1_000_000, 1e4, "x")["fits"]
+
+
+@pytest.mark.parametrize("use_lasio", [True, False])
+def test_classify_ground_keeps_coordinates_exact(tmp_path, monkeypatch, use_lasio):
+    """La nube clasificada conserva las coordenadas cuantizadas de la entrada. Antes, el escritor de
+    PDAL con offset "auto" desplazaba todas las X -0,5 mm, y un punto en x = 299000,000 salía de la
+    rejilla anclada (prueba de Lleida)."""
+    import laspy
+    cloud = make(tmp_path / "exacta.laz", seed=22)
+    if not use_lasio:
+        monkeypatch.setattr(lasio, "available", lambda: False)
+    out = s.classify_ground(str(cloud))["output"]
+    a, b = laspy.read(str(cloud)), laspy.read(out)
+    oa, ob = np.lexsort((a.Y, a.X)), np.lexsort((b.Y, b.X))
+    for d in ("X", "Y", "Z"):
+        xa = np.asarray(a[d], np.int64)[oa] * a.header.scales["XYZ".index(d)] + a.header.offsets["XYZ".index(d)]
+        xb = np.asarray(b[d], np.int64)[ob] * b.header.scales["XYZ".index(d)] + b.header.offsets["XYZ".index(d)]
+        assert np.allclose(xa, xb, atol=1e-6), (d, float(np.abs(xa - xb).max()))
