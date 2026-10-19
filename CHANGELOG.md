@@ -55,9 +55,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `BYTES_PER_POINT_PEAK` pasa de 260 a 330 B por punto (medido: 315 en PNOA y 318 en DJI L1); afecta a `process_batch`.
 - **Reproducibilidad ante el recorte (H33):**
   - las rejillas de SMRF, PMF, ELM, la envolvente y el ruido se anclan a una red fija. SMRF, PMF y ELM lo hacen mediante centinelas que nunca se escriben;
-  - el TIN de semillas pasa a coordenadas locales y lleva una perturbación determinista de 1 µm;
+  - el TIN de semillas pasa a coordenadas locales y lleva una perturbación determinista de 1 µm. Hallazgo: con coordenadas UTM, Qhull resolvía según el conjunto completo los cuadriláteros casi cocirculares de la rejilla de semillas (precisión numérica), y quitar 0,5 m del borde cambiaba unos 14 000 puntos en toda la tesela; ahora, 0 a más de 4,9 m;
   - quitar 0,5 m de un borde de PNOA 4512 cambiaba la clase de suelo del ~5 % de los puntos; ahora, del 0,03–0,05 % a más de 100 m. Ese residuo es propio de SMRF de PDAL;
   - CSF no se ancla.
+  - Limitación L-H33: «SMRF de PDAL depende del tamaño de la imagen: ≤ 0,23 % de puntos cambia a más de 100 m del borde con recortes de 0,25–1,3 m; F3d tiene un núcleo al 0,23 %».
   - **Nueva línea base oficial:** `bench/results/20261019_153724_actual.json`.
 
 ### Rendimiento

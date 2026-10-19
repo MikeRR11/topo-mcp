@@ -381,7 +381,7 @@ Criterios declarados:
   | 300-4610 | 355 (0,036 %) | **0** (máx. 0,098 m) | idénticos |
 
 - **Variante «mediana solo en las celdas ambiguas con suelo»** (`H31["median_in_ambiguous"]`): queda **desactivada**. Rompe el criterio: 60 celdas sin marcar cambian más de 0,1 m (hasta 5,1 m), porque el conjunto estabilizado no es el mismo en las dos corridas.
-- **Coste:** `create_surface` en 4512 pasa de 23 a 36 s (detección 9 s y relectura 3 s; en `process_terrain` la nube ya está en memoria). Con Qhull eran 63 s; la malla de PDAL es 7 veces más rápida.
+- **Coste** (unos +10 % en `process_terrain`): `create_surface` en 4512 pasa de 23 a 36 s (detección 9 s y relectura 3 s; en `process_terrain` la nube ya está en memoria). Con Qhull eran 63 s; la malla de PDAL es 7 veces más rápida.
 
 ## H33: rejillas ancladas a una red fija (commits `e175585` y siguiente)
 
@@ -392,6 +392,16 @@ Criterios declarados:
   - **`profiles.choose`:** sigue atado al mínimo de la muestra. Solo alimenta métricas agregadas para elegir el perfil.
   - **CSF no se ancla:** invierte la nube, así que un centinela alto sería el punto más bajo. **CSF no es invariante al recorte.**
 - **TIN de semillas de la envolvente:** en coordenadas locales y con una perturbación determinista de 1 µm. Con UTM, Qhull cambiaba ~14 000 puntos en toda la tesela al quitar 0,5 m del borde (precisión). Ahora el refinado cambia **0 puntos a más de 4,9 m** del borde.
+- **Limitación aceptada L-H33** (decisión de la dirección técnica: opción (i); los criterios 1 y 2 constan como NO cumplidos): «SMRF de PDAL depende del tamaño de la imagen: ≤ 0,23 % de puntos cambia a más de 100 m del borde con recortes de 0,25–1,3 m; F3d tiene un núcleo al 0,23 %».
+  - **Medición del MDT en 4512** (celdas medidas del núcleo; nube entera frente a cada caso):
+
+    | Caso | \|ΔMDT\| p99 | máx. | > 0,15 m |
+    |---|---|---|---|
+    | (A) recorte W de 1,3 m | 0,020 m | 1,99 m | 0,152 % |
+    | (B) F3d | 0,018 m | 2,04 m | 0,163 % |
+
+    No son celdas `tin_inestable`: 0 de 697 en (A) y 9 de 941 en (B).
+  - **Se activa el disparador** de la reimplementación de SMRF (> 0,1 % de las celdas medidas del núcleo con más de 0,15 m). Su lugar en la cola lo decide la dirección técnica.
 - **Línea base nueva (OFICIAL):** `results/20261019_153724_actual.json`, código `e175585`, SHA256 `8debdf4a53805ed187ad63846600af168a63fb67f9de51c436a24e62d5cb171d`. Contiene las teselas de la base anterior (4512 y 4515) y además 4667, 4614 y 300-4610. Deltas frente a las bases anteriores, sin reajustar ningún parámetro:
 
   | Tesela | Tipo I | Tipo II | Kappa | Veto (h > 1 m) | MDT medidas p95 | interpoladas p95 |

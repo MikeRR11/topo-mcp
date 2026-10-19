@@ -61,7 +61,8 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 
 ### 5. MDT con control de huecos
 `create_surface(kind="dtm")` genera el MDT y, además:
-- `*_confianza.tif`: la distancia de cada celda al punto de suelo más cercano, que mide cuánto se interpoló.
+- `*_confianza.tif`, banda 1: la distancia de cada celda al punto de suelo más cercano, que mide cuánto se interpoló.
+- `*_confianza.tif`, banda 2 (`tin_inestable`, H31): vale 1 donde el valor del MDT es **arbitrario entre dos triangulaciones** igual de válidas. Ocurre en paredones y bordes de muro, donde cuatro puntos casi equidistantes admiten dos diagonales; la diferencia puede ser de **varios metros**, y una perturbación de medio milímetro basta para cambiarla. En esas celdas no te fíes de la cota; revísalas en la capa `escarpe_revision` del GPKG, donde aparecen con `tipo = tin_inestable`. Suelen ser menos del 0,2 % del MDT.
 - `*_huecos.gpkg`: los polígonos de huecos con su área, causa, distancia máxima y acción tomada.
 
 ![MDT con vacíos enmascarados](img/mdt_enmascarado.png)
