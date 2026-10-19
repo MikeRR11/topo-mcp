@@ -239,5 +239,14 @@
     },
     "dtm": {},
     "_nota": "barrido H26 de llano"
+  },
+  "llano_con_above_ground": {
+    "noise": {},
+    "ground": {
+      "profile": "llano"
+    },
+    "above_ground": {},
+    "dtm": {},
+    "_nota": "llano actual + classify_above_ground antes del MDT (V1-ag de Lleida)"
   }
 }
