@@ -245,7 +245,10 @@ Genera un ráster GeoTIFF.
 - dsm (MDS): todos los puntos salvo ruido, normalmente method='max'.
 - chm: altura de vegetación/objetos sobre el suelo (requiere clase 2).
 - intensity: imagen de intensidad.
-fill_gaps rellena huecos internos de hasta max_fill_px celdas.
+fill_gaps rellena huecos internos: max_fill_px es la DISTANCIA DE BÚSQUEDA del relleno (en celdas),
+no el tamaño máximo del hueco. Fuera de la huella de los datos nunca se rellena (MDS, CHM,
+intensidad y MDT con gap_control=False): se entrega *_confianza.tif con la distancia de cada
+celda al dato (al suelo en MDT y CHM) y footprint_control con las celdas enmascaradas y rellenas.
 
 Control de huecos del MDT (gap_control=True):
 - Clasifica cada hueco sin suelo: ocluido_edificacion, ocluido_vegetacion, sin_datos u

@@ -631,7 +631,10 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     - dsm (MDS): todos los puntos salvo ruido, normalmente method='max'.
     - chm: altura de vegetación/objetos sobre el suelo (requiere clase 2).
     - intensity: imagen de intensidad.
-    fill_gaps rellena huecos internos de hasta max_fill_px celdas.
+    fill_gaps rellena huecos internos: max_fill_px es la DISTANCIA DE BÚSQUEDA del relleno (en celdas),
+    no el tamaño máximo del hueco. Fuera de la huella de los datos nunca se rellena (MDS, CHM,
+    intensidad y MDT con gap_control=False): se entrega *_confianza.tif con la distancia de cada
+    celda al dato (al suelo en MDT y CHM) y footprint_control con las celdas enmascaradas y rellenas.
 
     Control de huecos del MDT (gap_control=True):
     - Clasifica cada hueco sin suelo: ocluido_edificacion, ocluido_vegetacion, sin_datos u
@@ -695,8 +698,32 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                        "window_size": 3, **grid})
     result = _execute("create_surface", params, [p], stages, out, started, log=False)
     outputs = [out]
+    declare = not (kind == "dtm" and gap_control)
+    if declare:
+        with rasterio.open(out) as ds:
+            valid0 = ds.read_masks(1) > 0
     if fill_gaps:
         result["filled_cells"] = terrain.fill_nodata(out, max_fill_px)
+    if declare:
+        # H22: el relleno (búsqueda de hasta max_fill_px celdas) extrapolaba fuera de la huella sin
+        # declararlo. Fuera de la huella siempre queda sin dato, y se entrega la distancia al dato.
+        import numpy as np
+        transform, w, h, crs = quality.grid_of_raster(out)
+        foot, dist = quality.data_footprint(p, transform, w, h, ground_only=kind in ("dtm", "chm"))
+        with rasterio.open(out, "r+") as ds:
+            z = ds.read(1); nod = ds.nodata if ds.nodata is not None else -9999.0
+            outside = ~foot & (z != nod)
+            z[~foot] = nod
+            ds.write(z, 1)
+            valid1 = z != nod
+        conf = sibling_output(out, "confianza", ".tif")
+        quality.write_raster(conf, np.where(foot, dist, -9999.0), transform, crs)
+        outputs.append(conf)
+        result["footprint_control"] = {"masked_outside_footprint_cells": int(outside.sum()),
+                                       "filled_inside_footprint_cells": int((valid1 & ~valid0).sum()),
+                                       "confidence_raster": str(conf)}
+        if fill_gaps:
+            result["filled_cells"] = int((valid1 & ~valid0).sum())
     if kind == "dtm" and gap_control:
         gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m)
         result["gap_control"] = gc

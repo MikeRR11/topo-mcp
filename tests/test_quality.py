@@ -414,3 +414,22 @@ def test_steep_review_ignores_buildings(tmp_path, cls6):
     assert er["poligonos"] == 0, er
     if cls6:
         assert er["celdas_excluidas_por_edificios"] > 0, er
+
+
+@pytest.mark.parametrize("kind, kw", [("dsm", {"method": "max"}), ("dtm", {"gap_control": False}), ("intensity", {})])
+def test_fill_never_outside_footprint_h22(tmp_path, kind, kw):
+    """H22: el relleno de MDS, intensidad y MDT sin control de huecos no extrapola fuera de la huella
+    (la muesca cóncava sin datos queda sin dato) y se entrega el ráster de confianza."""
+    from make_sample import X0, Y0
+    cloud = _plane_cloud_with_holes(tmp_path / f"plano_{kind}.las")
+    r = s.create_surface(str(cloud), kind=kind, resolution=0.5, **kw)
+    fc = r["footprint_control"]
+    with rasterio.open(r["output"]) as ds:
+        z = ds.read(1, masked=True)
+        rows, cols = np.indices(z.shape)
+        xs, ys = rasterio.transform.xy(ds.transform, rows.ravel(), cols.ravel())
+    xs = np.asarray(xs).reshape(z.shape) - X0; ys = np.asarray(ys).reshape(z.shape) - Y0
+    notch = (xs > 62) & (ys > 62)
+    assert np.ma.getmaskarray(z)[notch].all(), int((~np.ma.getmaskarray(z))[notch].sum())
+    assert fc["masked_outside_footprint_cells"] > 0 and Path(fc["confidence_raster"]).exists()
+    assert r["filled_cells"] == fc["filled_inside_footprint_cells"]

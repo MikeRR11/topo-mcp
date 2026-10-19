@@ -214,6 +214,23 @@ def analyze(cloud: Path, transform, width: int, height: int,
 
 # --------------------------------------------------------------------------- escritura
 
+def data_footprint(cloud: Path, transform, width: int, height: int, ground_only: bool = False):
+    """Huella de los datos (la misma que en analyze: celdas con puntos sin ruido, cierre de 2 celdas
+    y huecos internos rellenos) y distancia, en m, de cada celda a la celda más cercana con datos
+    (con suelo si ground_only). Para declarar el relleno de MDS, CHM, intensidad y MDT sin control
+    de huecos (H22)."""
+    res = abs(transform.a)
+    pts = _points_xy_class(cloud)
+    allpts = _bin(pts, transform, width, height)
+    st = np.ones((3, 3))
+    has_data = ndimage.binary_erosion(ndimage.binary_dilation(allpts > 0, st, iterations=2),
+                                      st, iterations=2, border_value=1)
+    footprint = ndimage.binary_fill_holes(has_data)
+    src = _bin(pts, transform, width, height, pts["Classification"] == 2) > 0 if ground_only else allpts > 0
+    dist = ndimage.distance_transform_edt(~src) * res if src.any() else np.full((height, width), np.inf)
+    return footprint, dist
+
+
 def write_raster(path: Path, arr: np.ndarray, transform, crs, nodata: float | None = -9999.0,
                  dtype: str = "float32") -> Path:
     profile = {"driver": "GTiff", "height": arr.shape[0], "width": arr.shape[1], "count": 1,
