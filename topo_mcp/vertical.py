@@ -79,7 +79,11 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
     - solo horizontal o sin CRS -> no_declarado.
     El aviso se da siempre que el tipo sea no_declarado o elipsoidal. Si la extensión cae en el área
     de MAGNA-SIRGAS 2018 (EPSG:20045) se añade lo específico de Colombia, y si el software
-    generador contiene «DJI» se refuerza la sospecha de alturas elipsoidales (heurística)."""
+    generador contiene «DJI» se refuerza la sospecha de alturas elipsoidales (heurística).
+    DJI Terra (software_id «DJI TERRA …»): con Geoid=Default, su opción por defecto, exporta
+    alturas elipsoidales. Si la cabecera no declara la vertical, se añade tipo_probable='elipsoidal'
+    como evidencia heurística, nunca como tipo. Si declara un CRS vertical o compuesto, manda la
+    cabecera: las versiones recientes de Terra pueden incluir u omitir el geoide en el CRS."""
     out: dict[str, Any] = {"tipo": "no_declarado", "vertical_epsg": None, "evidencia": "cabecera", "oficial_colombia": False}
     c = CRS.from_user_input(crs) if crs is not None else None
     kind = vertical_kind(c)
@@ -110,6 +114,9 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
             in_colombia = False
     out["en_area_colombia"] = in_colombia
     dji = bool(software) and "dji" in software.lower()
+    terra = dji and "dji terra" in software.lower()
+    if terra and out["tipo"] not in ("no_declarado", "elipsoidal"):
+        out["evidencia"] = "cabecera (CRS vertical declarado; manda sobre la heurística DJI TERRA)"
     if out["tipo"] in ("no_declarado", "elipsoidal"):
         msg = ("La nube no declara el tipo de altura (CRS solo horizontal): no se sabe si Z es elipsoidal u "
                "ortométrica/normal. No se supone: si lo conoces, declara el CRS 3D o compuesto con "
@@ -119,7 +126,14 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
         if in_colombia:
             msg += (" En Colombia la diferencia llega a más de 20 m; el datum oficial es COLGVD2023 "
                     "(EPSG:9377+11513, requiere la rejilla co_igac_QGeoidCOL2023.tif).")
-        if dji:
+        if terra:
+            msg += (" Generada con DJI Terra: con Geoid=Default (su opción por defecto) exporta alturas "
+                    "elipsoidales (heurístico, no verificado: confírmalo en el informe de calidad o en la "
+                    "configuración del proyecto de Terra).")
+            out["evidencia"] = "cabecera + heurística DJI TERRA: Geoid=Default ⇒ elipsoidal"
+            if out["tipo"] == "no_declarado":
+                out["tipo_probable"] = "elipsoidal"
+        elif dji:
             msg += " El software generador es DJI, que suele exportar alturas elipsoidales (heurístico, no verificado)."
             out["evidencia"] = "cabecera + heurística (software DJI)"
         out["aviso"] = msg

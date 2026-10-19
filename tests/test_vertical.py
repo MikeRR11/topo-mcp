@@ -134,3 +134,23 @@ def test_heights_report_h7(tmp_path):
     assert g["tipo"] == "geoide_global" and "no es el datum vertical oficial" in g["aviso"]
     assert vertical.describe_heights("EPSG:25830+5782")["tipo"] == "otra_gravedad"
     assert vertical.describe_heights(None)["tipo"] == "no_declarado"
+
+
+def test_heights_dji_terra(tmp_path):
+    """Heurística DJI TERRA: cabecera sintética «DJI TERRA 4.1.4.0», leída de la cabecera LAS."""
+    sw = "DJI TERRA 4.1.4.0"
+    # Solo horizontal (MAGNA-SIRGAS Origen Nacional, Bogotá): el tipo sigue no_declarado; la heurística va aparte
+    f = _cloud(tmp_path / "terra_h.las", "EPSG:9377", [(4880000.0, 2075000.0, 2600.0)], sw)
+    h = s.inspect_cloud(str(f))["heights"]
+    assert h["software"] == sw and h["tipo"] == "no_declarado" and h["tipo_probable"] == "elipsoidal"
+    assert "Geoid=Default" in h["evidencia"] and "DJI Terra" in h["aviso"] and h["en_area_colombia"]
+    # Geográfico 3D: elipsoidal por la cabecera y la heurística lo refuerza (sin tipo_probable: ya es el tipo)
+    h = s.inspect_cloud(str(_cloud(tmp_path / "terra_e.las", "EPSG:4979", [(-74.08, 4.60, 2600.0)], sw)))["heights"]
+    assert h["tipo"] == "elipsoidal" and "tipo_probable" not in h and "DJI TERRA" in h["evidencia"]
+    # Compuesto declarado: manda la cabecera, sin aviso ni tipo_probable
+    h = vertical.describe_heights("EPSG:9377+11513", software=sw)
+    assert h["tipo"] == "normal_COLGVD2023" and "aviso" not in h and "tipo_probable" not in h
+    assert "manda" in h["evidencia"]
+    # Otro software DJI (no Terra): heurística genérica, sin tipo_probable
+    h = vertical.describe_heights("EPSG:9377", software="DJI Pilot")
+    assert "software DJI" in h["evidencia"] and "tipo_probable" not in h
