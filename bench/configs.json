@@ -248,5 +248,16 @@
     "above_ground": {},
     "dtm": {},
     "_nota": "llano actual + classify_above_ground antes del MDT (V1-ag de Lleida)"
+  },
+  "eseed_rank1": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "seed_rank": 1
+    },
+    "dtm": {},
+    "_nota": "E-seed (H30): envelope con semilla = 2.º punto más bajo de la celda; resto igual"
   }
 }

@@ -68,7 +68,8 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
     final (semillas y densificados), para validación."""
     if algorithm == "envelope":
         sk = envelope_steep_keep if envelope_steep_keep is not None else ENVELOPE_DEFAULTS["steep_keep"]
-        return _refine_envelope(arr, cell, threshold, pit_threshold, steep_keep=sk)
+        return _refine_envelope(arr, cell, threshold, pit_threshold, steep_keep=sk,
+                                seed_rank=int(ENVELOPE_DEFAULTS.get("seed_rank") or 0))
     if algorithm != "axelsson":
         raise ValueError(f"algoritmo de refinamiento desconocido: {algorithm!r}")
     given = {"slope_k": slope_k, "threshold_cap": threshold_cap, "steep_slope": steep_slope,
@@ -99,7 +100,10 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
 # En PNOA recupera suelo en paredones (tipo I con pendiente > 150 %: 66 -> 47 % y 74 -> 45 % con
 # 1,0), pero conserva la vegetación que SMRF aceptó allí: el suelo falso con h > 1 m sube +302 / +558 %
 # (con 1,5: +17 / +314 %). Vetado; ver bench/README.md.
-ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None}
+# seed_rank (EXPERIMENTAL, H30): semilla = el seed_rank-ésimo punto más bajo de la celda (0 = el mínimo,
+# el comportamiento histórico). Con ruido bajo sin marcar, el mínimo hunde la envolvente unos
+# centímetros y con refine_threshold pequeño se recorta suelo bueno en llano.
+ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None, "seed_rank": 0}
 
 AXELSSON_DEFAULTS: dict[str, Any] = {
     "slope_k": 0.0,               # t = threshold + k·s·L (k > 0: umbral adaptado a la pendiente)
@@ -124,7 +128,7 @@ AXELSSON_DEFAULTS: dict[str, Any] = {
 # --------------------------------------------------------------------------- envolvente (histórico)
 
 def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_threshold: float,
-                     steep_keep: float | None = None) -> dict[str, Any]:
+                     steep_keep: float | None = None, seed_rank: int = 0) -> dict[str, Any]:
     cls = arr["Classification"]
     g = np.flatnonzero(cls == 2)
     if g.size < 10:
@@ -139,7 +143,12 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     # 1) Semilla = punto más bajo de cada celda (posición real)
     order = np.lexsort((z, key))
     first = np.r_[True, key[order][1:] != key[order][:-1]]
-    seeds = order[first]
+    if seed_rank > 0:   # el seed_rank-ésimo más bajo de cada celda (o el último si tiene menos puntos)
+        start = np.flatnonzero(first)
+        count = np.diff(np.r_[start, order.size])
+        seeds = order[start + np.minimum(seed_rank, count - 1)]
+    else:
+        seeds = order[first]
     sk = key[seeds]
 
     # 2) Pozos: semilla muy por debajo de la mediana de las semillas vecinas
@@ -183,7 +192,7 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     new[g[low]] = 7
     arr["Classification"] = new
     return {"applied": True, "algorithm": "envelope", "cell_m": cell, "threshold_m": threshold,
-            "pit_threshold_m": pit_threshold, **kept,
+            "pit_threshold_m": pit_threshold, "seed_rank": seed_rank, **kept,
             "ground_before": int(g.size), "ground_after": int(g.size - high.sum() - low.sum()),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(low.sum()),
             "pit_seeds": int(pit_seed.sum()), "seeds": int(good.size)}

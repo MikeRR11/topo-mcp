@@ -147,3 +147,22 @@ def test_envelope_steep_keep_e0():
     g = f.copy()
     ground.refine(f); ground.refine(g, envelope_steep_keep=1.0)
     assert f["Classification"][i] == 1 and np.array_equal(f["Classification"], g["Classification"])
+
+
+def test_envelope_seed_rank_h30():
+    """H30: con ruido bajo sin marcar (5 cm bajo el suelo en una de cada ~4 celdas), la semilla mínima
+    hunde la envolvente y recorta suelo bueno; con seed_rank=1 no. seed_rank=0 es el histórico."""
+    a = ground_array("flat", seed=7)
+    rng = np.random.default_rng(7)
+    low = rng.uniform(size=len(a)) < 0.03
+    a["Z"][low] -= 0.12
+    b = a.copy()
+    ground.refine(a, threshold=0.10)
+    ground.ENVELOPE_DEFAULTS["seed_rank"] = 1
+    try:
+        info = ground.refine(b, threshold=0.10)
+    finally:
+        ground.ENVELOPE_DEFAULTS["seed_rank"] = 0
+    lost_a = int(((a["Classification"] != 2) & ~low).sum())
+    lost_b = int(((b["Classification"] != 2) & ~low).sum())
+    assert info["seed_rank"] == 1 and lost_b < 0.6 * lost_a, (lost_a, lost_b)   # 239 -> 131 con esta semilla
