@@ -8,10 +8,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import rasterio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from topo_mcp import env  # noqa: E402
+
+env.configure()  # antes de importar rasterio: si no, GDAL arranca sin GDAL_DATA (falla el DXF)
+import rasterio  # noqa: E402
 
 from topo_mcp import server as s  # noqa: E402
 from make_sample import FOREST, LAKE, ROOF, X0, make  # noqa: E402

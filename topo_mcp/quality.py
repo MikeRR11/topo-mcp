@@ -91,21 +91,47 @@ def _bin(a: np.ndarray, transform, width: int, height: int, mask: np.ndarray | N
     return counts
 
 
+def bin_grids(pts: np.ndarray, transform, width: int, height: int, into: dict | None = None) -> dict:
+    """Conteos por celda (suelo, todos, edificación, vegetación) y Z mínima de los últimos retornos
+    de puntos SIN ruido. Acumulable: con 'into' suma a rejillas existentes (teselado, F3d)."""
+    g = into or {"ground": np.zeros((height, width), np.int32), "all": np.zeros((height, width), np.int32),
+                 "building": np.zeros((height, width), np.int32), "veg": np.zeros((height, width), np.int32),
+                 "last_min": np.full(height * width, np.inf)}
+    cls = pts["Classification"]
+    g["ground"] += _bin(pts, transform, width, height, cls == 2)
+    g["all"] += _bin(pts, transform, width, height)
+    g["building"] += _bin(pts, transform, width, height, cls == 6)
+    g["veg"] += _bin(pts, transform, width, height, (cls >= 3) & (cls <= 5))
+    # Superficie de mínimos por celda de los últimos retornos sin ruido: sigue la pared de un escarpe
+    # aunque su suelo esté mal clasificado (la usa steep_review).
+    names = pts.dtype.names
+    last = (pts["ReturnNumber"] >= pts["NumberOfReturns"]) if {"ReturnNumber", "NumberOfReturns"} <= set(names)         else np.ones(len(pts), bool)
+    col = np.floor((pts["X"][last] - transform.c) / transform.a).astype(np.int64)
+    row = np.floor((pts["Y"][last] - transform.f) / transform.e).astype(np.int64)
+    ok = (col >= 0) & (col < width) & (row >= 0) & (row < height)
+    np.minimum.at(g["last_min"], row[ok] * width + col[ok], pts["Z"][last][ok])
+    return g
+
+
 def analyze(cloud: Path, transform, width: int, height: int,
             fill_max_area: float, max_interp_dist: float,
             void_policy: str = "mask_large") -> dict[str, Any]:
     """Calcula medida/hueco/causa/acción por celda en la rejilla indicada."""
     if void_policy not in ("mask_large", "interpolate_all", "mask_all"):
         raise ToolError("void_policy debe ser mask_large, interpolate_all o mask_all.")
+    grids = bin_grids(_points_xy_class(cloud), transform, width, height)
+    return analyze_grids(grids, transform, width, height, fill_max_area, max_interp_dist, void_policy)
+
+
+def analyze_grids(grids: dict, transform, width: int, height: int, fill_max_area: float, max_interp_dist: float,
+                  void_policy: str = "mask_large") -> dict[str, Any]:
+    """analyze a partir de las rejillas de bin_grids."""
+    if void_policy not in ("mask_large", "interpolate_all", "mask_all"):
+        raise ToolError("void_policy debe ser mask_large, interpolate_all o mask_all.")
     res = abs(transform.a)
-    pts = _points_xy_class(cloud)
-    cls = pts["Classification"]
-    ground = _bin(pts, transform, width, height, cls == 2)
+    ground, allpts, building, veg = grids["ground"], grids["all"], grids["building"], grids["veg"]
     if ground.sum() == 0:
         raise ToolError("La nube no tiene puntos de suelo (clase 2). Ejecuta classify_ground primero.")
-    allpts = _bin(pts, transform, width, height)
-    building = _bin(pts, transform, width, height, cls == 6)
-    veg = _bin(pts, transform, width, height, (cls >= 3) & (cls <= 5))
 
     # Huella: zona con datos, cerrando los huecos internos (los huecos son internos por definición).
     # border_value=1 en la erosión: el cierre no debe recortar el perímetro del levantamiento.
@@ -200,16 +226,8 @@ def analyze(cloud: Path, transform, width: int, height: int,
         "max_interp_dist_m": round(float(dist[footprint].max()), 2) if inside else 0,
         "ground_spacing_m": round(spacing, 3), "gap_core_distance_m": round(core_d, 3),
     }
-    # Superficie de mínimos por celda de los últimos retornos sin ruido: sigue la pared de un escarpe
-    # aunque su suelo esté mal clasificado (la usa steep_review).
-    names = pts.dtype.names
-    last = (pts["ReturnNumber"] >= pts["NumberOfReturns"]) if {"ReturnNumber", "NumberOfReturns"} <= set(names)         else np.ones(len(pts), bool)
-    col = np.floor((pts["X"][last] - transform.c) / transform.a).astype(np.int64)
-    row = np.floor((pts["Y"][last] - transform.f) / transform.e).astype(np.int64)
-    ok = (col >= 0) & (col < width) & (row >= 0) & (row < height)
-    last_min = np.full(height * width, np.inf)
-    np.minimum.at(last_min, row[ok] * width + col[ok], pts["Z"][last][ok])
-    last_min = np.where(np.isfinite(last_min), last_min, np.nan).reshape(height, width)
+    lm = grids["last_min"]
+    last_min = np.where(np.isfinite(lm), lm, np.nan).reshape(height, width)
     return {"stats": stats, "gaps": gaps, "labels": labels, "cause": cause, "action": action,
             "last_return_min": last_min, "building_count": building,
             "dist": dist, "footprint": footprint, "measured": measured, "ground_count": ground}

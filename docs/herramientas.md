@@ -450,6 +450,11 @@ sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
 La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
 clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
 idéntico al flujo paso a paso, y el ruido se informa en noise.
+Teselado (F3d): con tiling='auto', si la nube no cabe en la RAM disponible se procesa por
+teselas automáticamente (el plan se decide al principio, con margen), con un buffer de
+tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
+lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
+plan se informa en tiling. tiling='none' exige que quepa entera.
 Devuelve la imagen del MDT con curvas y la lista de productos.
 
 | Parámetro | Tipo | Por defecto |
@@ -466,6 +471,9 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
 | `contour_smooth_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
+| `tiling` | `auto` \| `none` | `auto` |
+| `tile_size_m` | número (opcional) | — |
+| `tile_buffer_m` | número | `50.0` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `allow_large` | sí/no | `False` |
 

@@ -362,6 +362,20 @@ Criterios declarados:
 
 ## Verificaciones de equivalencia
 
+- **Teselado F3d** (`process_terrain`, `tile_size_m=500`, `tile_buffer_m=50`, 4 teselas) frente a la nube entera, en PNOA 4512:
+  - mismos 12 683 830 puntos con los mismos enteros;
+  - **la clase discrepa en el 0,37 % de los puntos** (suelo↔1, simétrico): 0,55–0,61 % a menos de 50 m de una frontera y 0,15–0,30 % más lejos;
+  - frente al CNIG: tipo I 16,06 → 16,07 %, kappa 0,8334 → 0,8334, MDT interior p95 0,3347 → 0,3363 m y cobertura 98,00 → 98,09 %;
+  - tiempo: 62 s entera frente a 89 s teselada (pasada del umbral de ruido y reparto).
+  - **Corregido durante la verificación:** con un umbral de ruido por tesela, la discrepancia era del 1,5 %. El umbral (media + 2,5σ) y el origen de la rejilla de 5 m son globales en la nube completa, y ahora se calculan así en una primera pasada.
+- **H33 (hallazgo): SMRF de PDAL no es invariante a la traslación.**
+  - Su rejilla se ancla al mínimo (x, y) de los candidatos: últimos retornos que no son ruido. Un punto de ruido o un retorno que no es el último no lo cambia.
+  - Quitar una franja de 0,5 m del borde inferior o izquierdo de 4512 cambia la clase de suelo del **~5 % de los puntos** a más de 100 m del borde. Quitarla del borde superior o derecho, solo el 0,05–0,16 %.
+  - El refinado por envolvente también ancla su rejilla de 2 m al mínimo del suelo.
+  - Por eso la discrepancia del teselado (0,37 %) está muy por debajo de la inestabilidad propia de SMRF.
+  - La equivalencia exacta exige anclar ambas rejillas a una red fija (H11), y eso cambia la línea base: lo decide la dirección técnica.
+  - **Ojo, en los diagnósticos:** con `where`, PDAL no conserva el orden de los puntos. Para comparar puntos hay que emparejarlos por (GpsTime, X, Y).
+
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.
 
 - `check_noise_equivalence.py`: comprueba que el detector de ruido paralelo marca los mismos puntos que PDAL. En 4512 marcaron 661 502 puntos los dos, sin ninguna diferencia, en 12,1 s frente a 222,6 s.

@@ -24,6 +24,7 @@ from . import pdal_engine as eng  # noqa: E402
 import numpy as np  # noqa: E402
 
 from . import batch, features, ground, noise, profiles, progress, quality, render, terrain, vertical, viewers  # noqa: E402
+from . import tiling as _tiling  # noqa: E402
 from .workspace import (RASTER_EXTS, ToolError, new_output, output_dir,  # noqa: E402
                         read_jobs, resolve_input, log_job, sibling_output)
 
@@ -295,11 +296,12 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
     return result
 
 
-def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, remove: bool):
+def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, remove: bool,
+                       threshold: float | None = None, origin: tuple[float, float] | None = None):
     """Ruido estadístico (+ ELM) sobre un array en memoria: (array, info, etapas PDAL)."""
     j = progress.current()
     j.step("Ruido estadístico (paralelo)", 0.25)
-    info = noise.statistical(arr, int(mean_k), float(multiplier))
+    info = noise.statistical(arr, int(mean_k), float(multiplier), threshold=threshold, origin=origin)
     stages = [{"type": "filters.elm"}] if low_points else []
     if remove:
         stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
@@ -773,12 +775,13 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
 
 
 def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: float,
-                       max_interp_dist: float) -> dict[str, Any]:
+                       max_interp_dist: float, grids: dict | None = None) -> dict[str, Any]:
     import numpy as np
     from scipy import ndimage
 
     transform, w, h, crs = quality.grid_of_raster(dtm)
-    an = quality.analyze(cloud, transform, w, h, fill_max_area, max_interp_dist, void_policy)
+    an = (quality.analyze_grids(grids, transform, w, h, fill_max_area, max_interp_dist, void_policy) if grids is not None
+          else quality.analyze(cloud, transform, w, h, fill_max_area, max_interp_dist, void_policy))
     mask = an["action"] == 2
     interp = an["action"] == 1
     labels = an["labels"]
@@ -1103,6 +1106,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     slope: float | None = None, window: float | None = None,
                     contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
+                    tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
+                    tile_buffer_m: float = _tiling.DEFAULT_BUFFER_M,
                     allow_unknown_crs: bool = False,
                     allow_large: bool = False) -> list[Any]:
     """Flujo topográfico completo en una llamada, con parámetros automáticos por perfil (puntos de
@@ -1120,15 +1125,38 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
     clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
     idéntico al flujo paso a paso, y el ruido se informa en noise.
+    Teselado (F3d): con tiling='auto', si la nube no cabe en la RAM disponible se procesa por
+    teselas automáticamente (el plan se decide al principio, con margen), con un buffer de
+    tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
+    lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
+    plan se informa en tiling. tiling='none' exige que quepa entera.
     Devuelve la imagen del MDT con curvas y la lista de productos."""
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
-    _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     steps: dict[str, Any] = {}
     cloud = str(p)
     j = progress.current()
+    qi = eng.quickinfo(p)
+    b = qi.get("bounds") or {}
+    area = (b.get("maxx", 0) - b.get("minx", 0)) * (b.get("maxy", 0) - b.get("miny", 0)) if b else None
+    npts = int(qi.get("num_points") or 0)
+    if tile_size_m is not None:
+        _check_positive(tile_size_m=tile_size_m)
+    if tile_buffer_m < 0:
+        raise ToolError("tile_buffer_m no puede ser negativo.")
+    mem = batch.check_memory(npts, area, p.name, allow_large=True)
+    tiled = tile_size_m is not None or (tiling == "auto" and not mem["fits"] and not allow_large)
+    if tiled:
+        if p.suffix.lower() not in (".las", ".laz") or p.name.lower().endswith(".copc.laz") or not b:
+            raise ToolError("El teselado automático necesita una nube LAS/LAZ con extensión en la cabecera. "
+                            "Conviértela con convert_format o recórtala con clip.")
+        return _process_terrain_tiled(p, params, started, steps, j, resolution, contour_interval, profile, ground,
+                                      remove_noise, ground_method, slope, window, contour_format, contour_smooth_px,
+                                      min_closed_length, tile_size_m, tile_buffer_m, b, npts, area,
+                                      allow_unknown_crs, allow_large)
+    _guard_memory(p, allow_large)
     # F3b: la nube se lee una vez y pasa en memoria por ruido -> suelo -> MDT; solo se escribe la
     # nube clasificada (la de ruido ya no es un producto intermedio en disco).
     with eng.memory_scope():
@@ -1175,6 +1203,12 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
     steps["dtm"] = create_surface(cloud, kind="dtm", resolution=resolution, method="tin", allow_large=allow_large,
                                   allow_unknown_crs=allow_unknown_crs)
     dtm = steps["dtm"]["output"]
+    return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution,
+                           contour_interval, contour_format, contour_smooth_px, min_closed_length)
+
+
+def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution, contour_interval,
+                    contour_format, contour_smooth_px, min_closed_length, extra: dict | None = None) -> list[Any]:
     j.step("Curvas de nivel", 0.85, until=0.95)
     steps["contours"] = make_contours(dtm, interval=contour_interval, output_format=contour_format,
                                       smooth_sigma_px=contour_smooth_px,
@@ -1198,12 +1232,146 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
         "gap_control": {k: v for k, v in steps["dtm"].get("gap_control", {}).items() if k != "largest_gaps"},
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         "folder": str(output_dir(p)),
+        **(extra or {}),
     }
     if "noise" in steps:
         summary["noise"] = {k: v for k, v in steps["noise"].items() if k != "pipeline"}
     log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],
             result=summary, started=started)
     return [img, json.dumps(summary, ensure_ascii=False, default=str)]
+
+
+def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_interval, profile, ground, remove_noise,
+                           ground_method, slope, window, contour_format, contour_smooth_px, min_closed_length,
+                           tile_size_m, buffer_m, b, npts, area, allow_unknown_crs, allow_large) -> list[Any]:
+    """process_terrain por teselas (F3d): plan al principio, una pasada para repartir, cada tesela
+    en memoria (ruido -> suelo -> su ventana del MDT) y control de huecos global con las rejillas
+    acumuladas de los núcleos. Los productos son los mismos que sin teselar."""
+    import shutil
+
+    import numpy as np
+    import pdal
+    from rasterio.windows import Window
+
+    from . import lasio
+    j.step("Analizando el terreno (muestra por bloques)", 0.0)
+    suggestion = profiles.suggest(p)
+    if profile != "auto":
+        suggestion["profile"] = profile
+    resolution = resolution or suggestion["recommended_dtm_resolution_m"]
+    contour_interval = contour_interval or suggestion["recommended_contour_interval_m"]
+    _check_positive(resolution=resolution)
+    counts = lasio.class_counts(p)
+    total = sum(counts.values()) or 1
+    ground_pct = 100 * sum(v for k, v in counts.items() if k.startswith("2 ")) / total
+    use_existing = ground == "existing" or (ground == "auto" and ground_pct >= 5)
+    if ground == "existing" and ground_pct == 0:
+        raise ToolError("ground='existing' pero la nube no tiene puntos de suelo (clase 2).")
+    transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
+    if w * h > 400e6:
+        raise ToolError(f"Saldrían ~{w * h / 1e6:.0f} millones de celdas; aumenta la resolución.")
+    side = float(tile_size_m) if tile_size_m else _tiling.tile_side(npts, area, buffer_m)
+    tiles = _tiling.plan(b, resolution, side, buffer_m, transform, w, h)
+    method = ground_method or suggestion["ground_params"].get("method", "smrf")
+    out_cloud = _out_cloud(p, "suelo_existente" if use_existing else f"suelo_{method}", "laz")
+    tdir = output_dir(p) / f"{out_cloud.stem}_teselas_tmp"
+    tdir.mkdir(parents=True, exist_ok=False)
+    crs = eng.srs_of_cloud(p)
+    dtm = new_output(out_cloud, f"dtm_{resolution:g}m", ".tif")
+    try:
+        j.step(f"Repartiendo en {len(tiles)} teselas (una pasada)", 0.03)
+        files = [tdir / f"t_{t.i}_{t.j}.laz" for t in tiles]
+        npt = lasio.split(p, [t.buffered for t in tiles], files)
+        steps["tiling"] = _tiling.describe(tiles, side, buffer_m, [c for c in npt if c])
+        prof = {"driver": "GTiff", "width": w, "height": h, "count": 1, "dtype": "float32", "nodata": -9999.0,
+                "crs": rasterio.crs.CRS.from_wkt(crs.to_wkt()) if crs else None, "transform": transform,
+                "tiled": True, "compress": "deflate", "predictor": 3, "num_threads": "all_cpus"}
+        with rasterio.open(dtm, "w", **prof) as ds:
+            ds.write(np.full((h, w), -9999.0, np.float32), 1)
+        noise_thr = noise_origin = None
+        if remove_noise and not use_existing:
+            # Pasada 1 (F3d): el umbral del ruido estadístico (media + 2,5σ de la distancia media a 8
+            # vecinas) y el origen de su rejilla de 5 m son GLOBALES en la nube completa. Se acumulan
+            # con los núcleos de cada tesela (las vecinas salen de la tesela con buffer).
+            j.step("Ruido: umbral global (pasada 1)", 0.04)
+            n_, s1, s2, mx, my = 0, 0.0, 0.0, np.inf, np.inf
+            for t, f, n in zip(tiles, files, npt):
+                if n == 0:
+                    continue
+                arr = lasio.read(f)
+                idx, md = noise.mean_knn_distance(arr, 8)
+                core_c = _tiling.core_mask(arr[idx], t, tiles)
+                md = md[core_c]
+                n_ += md.size; s1 += float(md.sum()); s2 += float((md.astype(np.float64) ** 2).sum())
+                if core_c.any():
+                    mx = min(mx, float(arr["X"][idx][core_c].min())); my = min(my, float(arr["Y"][idx][core_c].min()))
+                del arr
+            mean = s1 / max(n_, 1)
+            noise_thr = mean + 2.5 * float(np.sqrt(max(s2 / max(n_, 1) - mean * mean, 0.0)))
+            noise_origin = (mx, my)
+            steps["noise"] = {"in_memory": True, "tiled": True, "threshold_m": round(noise_thr, 4)}
+        app = lasio.Appender(out_cloud, like=p)
+        grids, cls_total, refine_tiles, params_used = None, {}, [], None
+        try:
+            for k, (t, f, n) in enumerate(zip(tiles, files, npt)):
+                if n == 0:
+                    f.unlink(missing_ok=True)
+                    continue
+                j.step(f"Tesela {k + 1}/{len(tiles)}", 0.05 + 0.75 * k / len(tiles),
+                       until=0.05 + 0.75 * (k + 1) / len(tiles))
+                arr = lasio.read(f)
+                with eng.memory_scope():
+                    if not use_existing:
+                        if remove_noise:
+                            arr, _, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
+                                                           origin=noise_origin)
+                        eng.keep_in_memory(f, arr)
+                        g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method, slope=slope,
+                                            window=window, allow_unknown_crs=allow_unknown_crs, allow_large=allow_large)
+                        arr = eng.memory_array(g["output"])
+                        Path(g["output"]).unlink(missing_ok=True)
+                        params_used = g.get("parameters")
+                        refine_tiles.append({"tile": [t.i, t.j], **{q: (g.get("refine") or {}).get(q) for q in
+                                                                       ("ground_before", "ground_after")}})
+                core = arr[_tiling.core_mask(arr, t, tiles)]
+                app.write(core)
+                cc = core["Classification"]
+                for c_, v in zip(*np.unique(cc, return_counts=True)):
+                    cls_total[int(c_)] = cls_total.get(int(c_), 0) + int(v)
+                grids = quality.bin_grids(core[(cc != 7) & (cc != 18)], transform, w, h, into=grids)
+                gpts = arr[arr["Classification"] == 2]
+                if len(gpts) >= 3:
+                    tif = tdir / f"t_{t.i}_{t.j}_dtm.tif"
+                    face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": t.core[0],
+                            "origin_y": t.core[1], "width": t.ncols, "height": t.nrows}
+                    pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}, face,
+                                              {"type": "writers.raster", "filename": str(tif), "data_type": "float32",
+                                               "nodata": -9999}]), arrays=[gpts]).execute()
+                    with rasterio.open(tif) as src_t:
+                        z = src_t.read(1)
+                    with rasterio.open(dtm, "r+") as ds:
+                        ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))
+                    tif.unlink(missing_ok=True)
+                f.unlink(missing_ok=True)
+        finally:
+            app.close()
+    finally:
+        shutil.rmtree(tdir, ignore_errors=True)
+    if grids is None or grids["ground"].sum() == 0:
+        raise ToolError("No quedó suelo (clase 2) en ninguna tesela.")
+    labels = {f"{c} {eng.ASPRS_CLASSES.get(c, 'Usuario')}": v for c, v in sorted(cls_total.items())}
+    steps["ground"] = {"output": str(out_cloud), "classes": labels, "parameters": params_used,
+                       "refine_tiles": refine_tiles}
+    j.step("MDT: relleno y control de huecos (global)", 0.82, until=0.85)
+    filled = terrain.fill_nodata(dtm, 20)
+    gc = _apply_gap_control(out_cloud, dtm, "mask_large", 100.0, 5.0, grids=grids)
+    steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
+    outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
+    log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",
+                               "tiled": True}, [out_cloud], outs, result=steps["dtm"], started=started)
+    return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, str(out_cloud), str(dtm),
+                           resolution, contour_interval, contour_format, contour_smooth_px, min_closed_length,
+                           extra={"tiling": steps["tiling"]})
 
 
 # --------------------------------------------------------------------------- avanzado

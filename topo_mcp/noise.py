@@ -20,8 +20,25 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 
+def mean_knn_distance(arr: np.ndarray, k: int = 8, workers: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(índices de los candidatos, distancia media a sus k vecinos) de los puntos que no son ruido."""
+    if workers is None:
+        workers = int(os.environ.get("TOPO_MCP_THREADS", "-1"))
+    cls = arr["Classification"]
+    idx = np.flatnonzero((cls != 7) & (cls != 18))
+    if idx.size <= k:
+        return idx, np.empty(0)
+    xyz = np.c_[arr["X"][idx], arr["Y"][idx], arr["Z"][idx]]
+    tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
+    dist, _ = tree.query(xyz, k=k + 1, workers=workers)
+    return idx, dist[:, 1:].mean(axis=1)
+
+
 def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: int | None = None,
-                split_high_low: bool = True) -> dict[str, Any]:
+                split_high_low: bool = True, threshold: float | None = None,
+                origin: tuple[float, float] | None = None) -> dict[str, Any]:
+    """threshold y origin solo para el teselado (F3d): el umbral (media + multiplier·σ) y el origen
+    de la rejilla de 5 m son los de la nube completa, no los de la tesela."""
     if workers is None:  # en lotes paralelos cada proceso recibe su parte de los núcleos
         workers = int(os.environ.get("TOPO_MCP_THREADS", "-1"))
     cls = arr["Classification"]
@@ -33,7 +50,7 @@ def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: i
     tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
     dist, nb = tree.query(xyz, k=k + 1, workers=workers)        # el primer vecino es el propio punto
     mean_d = dist[:, 1:].mean(axis=1)
-    thr = mean_d.mean() + multiplier * mean_d.std()
+    thr = mean_d.mean() + multiplier * mean_d.std() if threshold is None else float(threshold)
     out = mean_d > thr
     new = cls.copy()
     high = low = 0
@@ -42,7 +59,7 @@ def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: i
         # Superficie inferior local: mínimo de los puntos NO atípicos en celdas de 5 m (3×3 celdas).
         # Ruido bajo = por debajo de esa superficie; el resto (dosel disperso, aves, nubes) es alto.
         cell = 5.0
-        x0, y0 = xyz[:, 0].min(), xyz[:, 1].min()
+        x0, y0 = (xyz[:, 0].min(), xyz[:, 1].min()) if origin is None else origin
         ix = ((xyz[:, 0] - x0) // cell).astype(np.int64); iy = ((xyz[:, 1] - y0) // cell).astype(np.int64)
         w, h = int(ix.max()) + 1, int(iy.max()) + 1
         zmin = np.full((h, w), np.inf)

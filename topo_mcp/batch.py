@@ -41,9 +41,12 @@ def check_memory(points: int, area_m2: float | None, name: str, allow_large: boo
     raise ToolError(
         f"{name}: procesarla entera necesitaría ~{info['estimated_gb']} GB de RAM ({points:,} puntos × "
         f"{BYTES_PER_POINT_PEAK} B + margen) y hay {info['available_gb']} GB disponibles. No se ha leído nada. "
-        + (f"Con su densidad (~{dens:.0f} pts/m²) caben teselas de unos {tile} × {tile} m: recórtala con clip, "
-           "redúcela con thin (p. ej. a 20-30 pts/m² para un MDT) o procésala por teselas con process_batch. "
-           if dens else "Recórtala con clip, redúcela con thin o procésala por teselas con process_batch. ")
+        + (f"Con su densidad (~{dens:.0f} pts/m²) caben teselas de unos {tile} × {tile} m. Para el MDT, "
+           "process_terrain procesa ESTE MISMO archivo por teselas automáticamente (tiling='auto', con 50 m de "
+           f"buffer; o tile_size_m={tile} para fijar el lado). También puedes recortarla con clip o reducirla con "
+           "thin (p. ej. a 20-30 pts/m² para un MDT). "
+           if dens else "Para el MDT, process_terrain procesa este mismo archivo por teselas (tiling='auto'); "
+           "también puedes recortarla con clip o reducirla con thin. ")
         + "Si sabes lo que haces, allow_large=True salta esta comprobación.")
 
 

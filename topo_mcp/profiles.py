@@ -67,6 +67,12 @@ def _sample(path: Path, target: int = 1_500_000) -> np.ndarray:
     head = pdal.Pipeline(json.dumps([reader_for(path)])).quickinfo
     n = next(iter(head.values())).get("num_points", target)
     step = max(1, int(n // target))
+    from . import lasio
+    if lasio.available() and path.suffix.lower() in (".las", ".laz") and not path.name.lower().endswith(".copc.laz"):
+        try:  # por bloques: no carga la nube entera (nubes grandes, F3d)
+            return lasio.sample(path, step), int(n)
+        except Exception:  # noqa: BLE001 - formato raro: PDAL
+            pass
     st = [reader_for(path)]
     if step > 1:
         st.append({"type": "filters.decimation", "step": step})

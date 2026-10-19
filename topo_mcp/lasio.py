@@ -34,8 +34,8 @@ def available() -> bool:
     return _BACKEND is not None
 
 
-def read(path: Path) -> np.ndarray:
-    las = laspy.read(str(path), laz_backend=_BACKEND)
+def _to_array(las) -> np.ndarray:
+    """LasData o ScaleAwarePointRecord -> array estructurado con nombres de PDAL."""
     names = set(las.point_format.dimension_names)
     fields = [("X", np.float64), ("Y", np.float64), ("Z", np.float64)]
     cols = [np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)]
@@ -52,31 +52,112 @@ def read(path: Path) -> np.ndarray:
     return out
 
 
+def read(path: Path) -> np.ndarray:
+    return _to_array(laspy.read(str(path), laz_backend=_BACKEND))
+
+
+CHUNK = 5_000_000
+
+
+def sample(path: Path, step: int) -> np.ndarray:
+    """Uno de cada 'step' puntos (empezando por el primero, como filters.decimation), leyendo por
+    bloques: la memoria es la de la muestra, no la de la nube."""
+    parts, start = [], 0
+    with laspy.open(str(path), laz_backend=_BACKEND) as f:
+        for ch in f.chunk_iterator(CHUNK):
+            first = (-start) % step
+            if first < len(ch):
+                parts.append(_to_array(ch[first::step]))
+            start += len(ch)
+    return np.concatenate(parts) if parts else np.empty(0)
+
+
+def class_counts(path: Path) -> dict[str, int]:
+    """Conteo por clase leyendo solo la clasificación, por bloques (nubes grandes)."""
+    from .pdal_engine import ASPRS_CLASSES
+    tot: dict[int, int] = {}
+    with laspy.open(str(path), laz_backend=_BACKEND) as f:
+        for ch in f.chunk_iterator(CHUNK):
+            u, c = np.unique(np.asarray(ch.classification), return_counts=True)
+            for k, v in zip(u, c):
+                tot[int(k)] = tot.get(int(k), 0) + int(v)
+    return {f"{k} {ASPRS_CLASSES.get(k, 'Usuario')}": v for k, v in sorted(tot.items())}
+
+
+def _header_like(h) -> laspy.LasHeader:
+    new = laspy.LasHeader(point_format=h.point_format, version=h.version)
+    new.scales, new.offsets, new.vlrs = h.scales, h.offsets, h.vlrs
+    try:
+        new.global_encoding = h.global_encoding
+    except Exception:  # noqa: BLE001
+        pass
+    return new
+
+
+def split(path: Path, boxes: list[tuple[float, float, float, float]], outs: list[Path]) -> list[int]:
+    """Reparte la nube en varias (una por caja [minx, miny, maxx, maxy], cerradas; un punto puede ir
+    a varias si las cajas se solapan) en una sola pasada por bloques, con la misma cabecera, escala
+    y desplazamiento que el origen: los enteros almacenados no cambian (H28)."""
+    counts = [0] * len(boxes)
+    with laspy.open(str(path), laz_backend=_BACKEND) as f:
+        hdr = f.header
+        writers = [laspy.open(str(o), mode="w", header=_header_like(hdr), do_compress=o.suffix.lower() == ".laz",
+                              laz_backend=_BACKEND) for o in outs]
+        try:
+            for ch in f.chunk_iterator(CHUNK):
+                x, y = np.asarray(ch.x), np.asarray(ch.y)
+                for i, (x0, y0, x1, y1) in enumerate(boxes):
+                    m = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+                    if m.any():
+                        writers[i].write_points(ch[m]); counts[i] += int(m.sum())
+        finally:
+            for w in writers:
+                w.close()
+    return counts
+
+
+def _record(arr: np.ndarray, header) -> laspy.ScaleAwarePointRecord:
+    rec = laspy.ScaleAwarePointRecord.zeros(len(arr), header=header)
+    names = set(header.point_format.dimension_names)
+    rec.x, rec.y, rec.z = arr["X"], arr["Y"], arr["Z"]
+    have = set(arr.dtype.names)
+    for pd_name, lp_name, _ in _MAP:
+        if lp_name in names and pd_name in have:
+            rec[lp_name] = arr[pd_name]
+    if "ScanAngleRank" in have:
+        if "scan_angle" in names:
+            rec["scan_angle"] = np.round(arr["ScanAngleRank"] / _SCAN_ANGLE_SCALE).astype(np.int16)
+        elif "scan_angle_rank" in names:
+            rec["scan_angle_rank"] = np.round(arr["ScanAngleRank"]).astype(np.int8)
+    return rec
+
+
 def write_like(arr: np.ndarray, out: Path, like: Path) -> int:
     """Escribe 'arr' con la cabecera (formato, escala, desplazamiento, VLR/CRS) de 'like'."""
     with laspy.open(str(like)) as f:
         h = f.header
-    new = laspy.LasData(laspy.LasHeader(point_format=h.point_format, version=h.version))
-    new.header.scales = h.scales
-    new.header.offsets = h.offsets
-    new.header.vlrs = h.vlrs
-    try:
-        new.header.global_encoding = h.global_encoding
-    except Exception:  # noqa: BLE001
-        pass
-    names = set(new.point_format.dimension_names)
-    new.points = laspy.ScaleAwarePointRecord.zeros(len(arr), header=new.header)
-    new.x, new.y, new.z = arr["X"], arr["Y"], arr["Z"]
-    have = set(arr.dtype.names)
-    for pd_name, lp_name, _ in _MAP:
-        if lp_name in names and pd_name in have:
-            new[lp_name] = arr[pd_name]
-    if "ScanAngleRank" in have:
-        if "scan_angle" in names:
-            new["scan_angle"] = np.round(arr["ScanAngleRank"] / _SCAN_ANGLE_SCALE).astype(np.int16)
-        elif "scan_angle_rank" in names:
-            new["scan_angle_rank"] = np.round(arr["ScanAngleRank"]).astype(np.int8)
+    new = laspy.LasData(_header_like(h))
+    new.points = _record(arr, new.header)
     new.update_header()
     compress = out.suffix.lower() == ".laz"
     new.write(str(out), do_compress=compress, laz_backend=_BACKEND if compress else None)
     return len(arr)
+
+
+class Appender:
+    """Escritura incremental de arrays en un LAS/LAZ con la cabecera de 'like' (teselado, F3d)."""
+
+    def __init__(self, out: Path, like: Path):
+        with laspy.open(str(like)) as f:
+            self._header = _header_like(f.header)
+        self._w = laspy.open(str(out), mode="w", header=self._header, do_compress=out.suffix.lower() == ".laz",
+                             laz_backend=_BACKEND)
+        self.count = 0
+
+    def write(self, arr: np.ndarray) -> None:
+        if len(arr):
+            self._w.write_points(_record(arr, self._w.header))
+            self.count += len(arr)
+
+    def close(self) -> None:
+        self._w.close()
