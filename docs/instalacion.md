@@ -25,6 +25,8 @@ conda activate nubes
 
 Para actualizar un entorno existente tras un `git pull`: `conda env update -f environment.yml --prune`.
 
+**Dependencias opcionales «ml».** `environment.yml` incluye `lightgbm`, `scikit-learn` y `condeltri` (marcadas `# ml`). Solo las usan el arnés `bench/` y las funciones experimentales de la fase de calidad 2 (árbitro de suelo, líneas de quiebre). Si no las necesitas, puedes borrar esas tres líneas antes de crear el entorno.
+
 ## 2. Comprobar
 
 ```bash

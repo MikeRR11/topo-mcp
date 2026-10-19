@@ -15,6 +15,11 @@ dependencies:
   - pyproj
   - shapely
   - pytest
+  # Opcionales «ml» (fase de calidad 2: árbitro de suelo y Delaunay restringido para líneas de quiebre).
+  # El servidor no las necesita para el flujo básico; solo bench/ y las funciones experimentales.
+  - lightgbm>=4.7      # ml
+  - scikit-learn>=1.9  # ml
+  - condeltri>=0.1     # ml
   - pip
   - pip:
       - "mcp[cli]>=2.3"

@@ -7,6 +7,10 @@ requires-python = ">=3.11"
 # PDAL, GDAL, rasterio, etc. se instalan con conda (environment.yml): sus binarios no vienen por pip.
 dependencies = ["mcp>=2.3"]
 
+[project.optional-dependencies]
+# Árbitro de suelo (fase de calidad 2). condeltri solo está en conda-forge: ver environment.yml.
+ml = ["lightgbm>=4.7", "scikit-learn>=1.9"]
+
 [project.scripts]
 topo-mcp = "topo_mcp.server:main"
 topo-mcp-setup = "topo_mcp.setup_claude:main"
