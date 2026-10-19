@@ -217,16 +217,20 @@ def profile(raster: Path, line_wkt_or_coords: str | list[list[float]], step: flo
     length = line.length
     if length / step > 200_000:
         raise ToolError("Demasiadas muestras; aumenta el paso.")
-    dists = np.arange(0, length + step * 0.5, step)
-    dists[-1] = min(dists[-1], length)
+    # H24: muestras cada `step` más los vértices de la línea y el extremo final.
+    coords = np.asarray(line.coords)
+    vert_d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(coords[:, :2], axis=0).T))]
+    dists = np.unique(np.r_[np.arange(0, length, step), vert_d, length].round(9))
     pts = [line.interpolate(d) for d in dists]
+    xy = np.array([(p.x, p.y) for p in pts])
     with rasterio.open(raster) as ds:
         nodata = ds.nodata
-        vals = [v[0] for v in ds.sample([(p.x, p.y) for p in pts])]
+        band = ds.read(1).astype("float64")
+        T = ds.transform
+    vals = _bilinear(band, T, xy, nodata)
     rows = []
-    for d, p, z in zip(dists, pts, vals):
-        zf = None if (nodata is not None and z == nodata) or np.isnan(z) else float(z)
-        rows.append((round(float(d), 3), round(p.x, 3), round(p.y, 3), None if zf is None else round(zf, 3)))
+    for d, (x, y), z in zip(dists, xy, vals):
+        rows.append((round(float(d), 3), round(float(x), 3), round(float(y), 3), None if not np.isfinite(z) else round(float(z), 3)))
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["distancia", "x", "y", "z"])
@@ -235,6 +239,33 @@ def profile(raster: Path, line_wkt_or_coords: str | list[list[float]], step: flo
     return {"file": str(out_csv), "length": round(length, 3), "samples": len(rows),
             "z_min": min(zs) if zs else None, "z_max": max(zs) if zs else None,
             "no_data_samples": len(rows) - len(zs), "rows": rows}
+
+
+def _bilinear(band: np.ndarray, T, xy: np.ndarray, nodata) -> np.ndarray:
+    """Interpolación bilineal entre centros de celda (H24; la celda más cercana erraba 0,25 m en un plano
+    al 50 % a 1 m). Si alguna de las 4 celdas no tiene dato, se usa la más cercana; fuera, NaN."""
+    a = band.copy()
+    if nodata is not None:
+        a[a == nodata] = np.nan
+    h, w = a.shape
+    inv = ~T
+    c = inv.a * xy[:, 0] + inv.b * xy[:, 1] + inv.c
+    r = inv.d * xy[:, 0] + inv.e * xy[:, 1] + inv.f
+    out = np.full(len(xy), np.nan)
+    inside = (c >= 0) & (c < w) & (r >= 0) & (r < h)
+    cn, rn = np.floor(c).astype(int), np.floor(r).astype(int)
+    out[inside] = a[rn[inside], cn[inside]]                       # celda más cercana (contenedora)
+    cc, rr = c - 0.5, r - 0.5
+    c0, r0 = np.floor(cc).astype(int), np.floor(rr).astype(int)
+    ok = inside & (c0 >= 0) & (c0 < w - 1) & (r0 >= 0) & (r0 < h - 1)
+    if ok.any():
+        fc, fr = (cc - c0)[ok], (rr - r0)[ok]
+        q = [a[r0[ok] + i, c0[ok] + j] for i in (0, 1) for j in (0, 1)]
+        bil = q[0] * (1 - fc) * (1 - fr) + q[1] * fc * (1 - fr) + q[2] * (1 - fc) * fr + q[3] * fc * fr
+        good = np.isfinite(bil)
+        idx = np.flatnonzero(ok)[good]
+        out[idx] = bil[good]
+    return out
 
 
 def _as_line(value: str | list[list[float]]) -> LineString:

@@ -445,3 +445,22 @@ def test_contour_smoothing_capped_h23(tmp_path):
     assert capped["smooth_cells_capped_pct"] > 0
     free = s.make_contours(str(dtm), interval=1.0, smooth_sigma_px=2.0, max_change=100.0)
     assert free["smooth_max_dev_m"] > 0.5, free
+
+
+def test_profile_bilinear_with_vertices_and_end_h24(tmp_path):
+    """H24: perfil bilineal (exacto sobre un plano), con los vértices y el extremo final."""
+    yy, xx = np.mgrid[0:60, 0:60]
+    xc, yc = 1000.0 + xx + 0.5, 2000.0 - yy - 0.5
+    plane = 100.0 + 0.5 * (xc - 1000.0) + 0.2 * (2000.0 - yc)
+    dtm = _box_raster(tmp_path / "plano.tif", plane, res=1.0)
+    line = [[1005.3, 1994.7], [1030.0, 1980.2], [1047.9, 1960.1]]
+    r = s.extract_profile(str(dtm), line, step=2.0)
+    meta = json.loads(r[1])
+    import csv
+    rows = list(csv.DictReader(open(meta["file"], encoding="utf-8")))
+    d = [float(x["distancia"]) for x in rows]
+    assert d[0] == 0 and abs(d[-1] - meta["length"]) < 1e-3                  # incluye el extremo final
+    from shapely.geometry import LineString
+    assert any(abs(v - LineString(line[:2]).length) < 1e-3 for v in d)        # incluye el vértice intermedio
+    err = [abs(float(x["z"]) - (100 + 0.5 * (float(x["x"]) - 1000) + 0.2 * (2000 - float(x["y"])))) for x in rows]
+    assert max(err) < 0.005, max(err)                                          # vecino más cercano: hasta 0,25 m
