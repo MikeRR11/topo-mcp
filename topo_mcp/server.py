@@ -971,7 +971,9 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
 def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0,
                      allow_unknown_crs: bool = False) -> list[Any]:
     """Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
-    volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de detección)."""
+    volúmenes ganados/perdidos e imagen. threshold es el nivel de detección: la DoD se entrega completa,
+    las celdas con |cambio| >= threshold se marcan en *_significativo.tif y solo ellas cuentan en los
+    volúmenes; las estadísticas (cambio medio, RMSE, subida/bajada máximas) usan todas las celdas comunes."""
     params = dict(locals())
     started = time.time()
     a, b = resolve_input(surface_new), resolve_input(surface_old)
@@ -980,7 +982,8 @@ def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0,
     res = terrain.difference(a, b, out, threshold)
     png = render.render_raster(out, sibling_output(out, "", ".png"), hillshade=False, diverging=True)
     res["plot"] = str(png)
-    log_job("compare_surfaces", params, [a, b], [out, png], result=res, started=started)
+    outs = [out, png] + ([Path(res["significance_raster"])] if res.get("significance_raster") else [])
+    log_job("compare_surfaces", params, [a, b], outs, result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
 
 

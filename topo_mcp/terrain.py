@@ -383,26 +383,42 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
 
 def difference(surface_new: Path, surface_old: Path, out: Path,
                threshold: float = 0.0) -> dict[str, Any]:
-    """Diferencia de superficies (DoD): nueva - antigua, en la malla de la nueva."""
+    """Diferencia de superficies (DoD): nueva - antigua, en la malla de la nueva (H25).
+    - out: la DoD COMPLETA en todas las celdas comunes (las estables no se borran).
+    - Con threshold > 0 (nivel de detección): *_significativo.tif marca con 1 las celdas con
+      |cambio| >= threshold; los volúmenes ganados y perdidos solo cuentan esas celdas.
+    - Las estadísticas (cambio medio, RMSE, subida y bajada máximas) se calculan sobre TODAS las celdas
+      comunes; max_rise >= 0 y max_drop <= 0."""
     with rasterio.open(surface_new) as ds:
         new = ds.read(1, masked=True).astype("float64")
         profile_ = ds.profile.copy()
         cell = abs(ds.res[0] * ds.res[1])
     old = _read_aligned(surface_new, surface_old)
     dod = new - old
-    if threshold > 0:
-        dod = np.ma.masked_where(np.abs(dod) < threshold, dod)
     profile_.update(dtype="float32", nodata=-9999.0, count=1, compress="deflate", num_threads="all_cpus")
     with rasterio.open(out, "w", **profile_) as dst:
         dst.write(dod.filled(-9999.0).astype("float32"), 1)
     valid = dod.compressed()
-    return {
+    sig = np.ma.masked_where(np.abs(dod) < threshold, dod) if threshold > 0 else dod
+    sv = sig.compressed()
+    res = {
         "file": str(out),
+        "common_cells": int(valid.size),
         "mean_change": round(float(valid.mean()), 3) if valid.size else None,
-        "max_rise": round(float(valid.max()), 3) if valid.size else None,
-        "max_drop": round(float(valid.min()), 3) if valid.size else None,
         "rmse": round(float(np.sqrt(np.mean(valid ** 2))), 3) if valid.size else None,
-        "gain_m3": round(float(valid[valid > 0].sum() * cell), 3),
-        "loss_m3": round(float(-valid[valid < 0].sum() * cell), 3),
+        "max_rise": round(max(float(valid.max()), 0.0), 3) if valid.size else None,
+        "max_drop": round(min(float(valid.min()), 0.0), 3) if valid.size else None,
+        "gain_m3": round(float(sv[sv > 0].sum() * cell), 3),
+        "loss_m3": round(float(-sv[sv < 0].sum() * cell), 3),
         "threshold": threshold,
     }
+    if threshold > 0:
+        sig_path = out.with_name(out.stem + "_significativo.tif")
+        mask = np.where(np.ma.getmaskarray(dod), 255, (np.abs(dod.filled(0)) >= threshold).astype("uint8"))
+        p2 = {**profile_, "dtype": "uint8", "nodata": 255}
+        with rasterio.open(sig_path, "w", **p2) as dst:
+            dst.write(mask.astype("uint8"), 1)
+        res.update({"significance_raster": str(sig_path), "significant_cells": int(sv.size),
+                    "significant_pct": round(100 * sv.size / valid.size, 2) if valid.size else 0.0,
+                    "note": "Volúmenes solo con las celdas significativas (|cambio| >= threshold); estadísticas con todas."})
+    return res

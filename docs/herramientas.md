@@ -394,7 +394,9 @@ o, sin él, la huella de datos de la superficie con sus huecos interiores), fall
 ### `compare_surfaces`
 
 Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
-volúmenes ganados/perdidos e imagen. threshold ignora cambios menores (nivel de detección).
+volúmenes ganados/perdidos e imagen. threshold es el nivel de detección: la DoD se entrega completa,
+las celdas con |cambio| >= threshold se marcan en *_significativo.tif y solo ellas cuentan en los
+volúmenes; las estadísticas (cambio medio, RMSE, subida/bajada máximas) usan todas las celdas comunes.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|

@@ -464,3 +464,23 @@ def test_profile_bilinear_with_vertices_and_end_h24(tmp_path):
     assert any(abs(v - LineString(line[:2]).length) < 1e-3 for v in d)        # incluye el vértice intermedio
     err = [abs(float(x["z"]) - (100 + 0.5 * (float(x["x"]) - 1000) + 0.2 * (2000 - float(x["y"])))) for x in rows]
     assert max(err) < 0.005, max(err)                                          # vecino más cercano: hasta 0,25 m
+
+
+def test_compare_surfaces_full_dod_h25(tmp_path):
+    """H25: con umbral, la DoD es completa, las estadísticas usan todas las celdas, max_drop <= 0 y los
+    volúmenes solo cuentan las celdas significativas."""
+    rng = np.random.default_rng(3)
+    old = np.full((50, 50), 100.0)
+    new = old + rng.uniform(-0.05, 0.05, old.shape)
+    new[10:20, 10:20] += 1.0                     # acopio de 1 m en 100 celdas (25 m² a 0,5 m)
+    a = _box_raster(tmp_path / "nueva.tif", new); b = _box_raster(tmp_path / "antigua.tif", old)
+    r = json.loads(s.compare_surfaces(str(a), str(b), threshold=0.2)[1])
+    with rasterio.open(r["file"]) as ds:
+        dod = ds.read(1, masked=True)
+    assert dod.count() == 2500                                   # las celdas estables no se borran
+    assert r["common_cells"] == 2500 and r["significant_cells"] == 100
+    assert r["max_drop"] <= 0 and r["max_rise"] >= 1.0
+    assert abs(r["mean_change"] - float((new - old).mean())) < 1e-3
+    assert r["gain_m3"] == pytest.approx(100 * 0.25 * 1.0, rel=0.05) and r["loss_m3"] == 0
+    with rasterio.open(r["significance_raster"]) as ds:
+        assert int((ds.read(1) == 1).sum()) == 100
