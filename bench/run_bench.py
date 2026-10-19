@@ -461,7 +461,13 @@ def main() -> None:
     if args.list:
         print("teselas:", [t["name"] for t in datasets["tiles"]]); print("configs:", list(configs)); return
     cfg = configs[args.config]
-    tiles = [t for t in datasets["tiles"] if not args.tiles or t["name"] in args.tiles]
+    # Sin --tiles: solo las teselas por defecto (no las de calibración de otros perfiles ni las reservadas).
+    if args.tiles:
+        tiles = [t for t in datasets["tiles"] if t["name"] in args.tiles]
+    else:
+        tiles = [t for t in datasets["tiles"] if t.get("en_defecto", True) and not t.get("reservada")]
+    if any(t.get("reservada") for t in tiles):
+        raise SystemExit("Tesela reservada: no se usa hasta que la dirección técnica lo indique.")
     cache = Path(datasets.get("cache_dir", BENCH / "cache")); cache.mkdir(parents=True, exist_ok=True)
     results = {"date": datetime.now().isoformat(timespec="seconds"), "commit": git_state(),
                "config": args.config, "config_values": cfg,
