@@ -121,6 +121,14 @@ def _reader(path: Path, override_crs: str | None = None) -> dict:
     return r
 
 
+def _guard_memory(p: Path, allow_large: bool) -> dict[str, Any]:
+    """Comprueba con la cabecera (sin leer los puntos) que la nube cabe en la RAM disponible."""
+    qi = eng.quickinfo(p)
+    b = qi.get("bounds") or {}
+    area = (b.get("maxx", 0) - b.get("minx", 0)) * (b.get("maxy", 0) - b.get("miny", 0)) if b else None
+    return batch.check_memory(int(qi.get("num_points") or 0), area, p.name, allow_large)
+
+
 def _out_cloud(src: Path, suffix: str, fmt: str = "laz") -> Path:
     ext = ".copc.laz" if fmt == "copc" else "." + fmt
     return new_output(src, suffix, ext)
@@ -236,7 +244,8 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
 def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistical",
                 mean_k: int = 8, multiplier: float = 2.5, radius: float = 1.0, min_k: int = 2,
                 low_points: bool = True, remove: bool = False,
-                output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
+                output_format: Literal["laz", "las"] = "laz",
+                allow_large: bool = False) -> dict[str, Any]:
     """Detecta ruido y lo marca: clase 18 (ruido alto) y 7 (ruido bajo).
     - statistical: distancia media a mean_k vecinos > media + multiplier·σ (mismo criterio que
       PDAL, calculado en paralelo con todos los núcleos). Los atípicos por encima de sus vecinos
@@ -247,6 +256,7 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     if method == "statistical":
         j = progress.current()
         j.step("Leyendo la nube", 0.02)
@@ -382,7 +392,8 @@ def classify_ground(path: str,
                     refine_algorithm: Literal["envelope", "axelsson"] | None = None,
                     neighbors: list[str] | Literal["auto", "none"] = "none", buffer_m: float = 50.0,
                     allow_unknown_crs: bool = False,
-                    output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
+                    output_format: Literal["laz", "las"] = "laz",
+                    allow_large: bool = False) -> dict[str, Any]:
     """Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 18).
     - profile: 'auto' (por defecto) mide la nube (pendiente, dosel, retornos) y elige el perfil de
       terreno y sus parámetros; también se puede fijar un perfil o 'manual' (valores base).
@@ -425,6 +436,7 @@ def classify_ground(path: str,
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     j = progress.current()
     j.step("Analizando el terreno" if profile == "auto" else "Preparando parámetros", 0.01)
@@ -553,7 +565,8 @@ def _find_neighbors(p: Path, neighbors: Any, buffer_m: float) -> tuple[list[Path
 def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: float = 2.0,
                           detect_buildings: bool = True, building_min_height: float = 2.5,
                           building_min_area: float = 20.0, building_min_planar: float = 0.5,
-                          output_format: Literal["laz", "las"] = "laz") -> dict[str, Any]:
+                          output_format: Literal["laz", "las"] = "laz",
+                          allow_large: bool = False) -> dict[str, Any]:
     """Clasifica lo que no es suelo según la altura sobre el terreno (requiere suelo clase 2):
     vegetación baja (3), media (4), alta (5) y, opcionalmente, edificaciones (6).
     Solo reclasifica los puntos sin clasificar (0, 1) o de pasadas anteriores (3-6); conserva el
@@ -568,6 +581,7 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
 
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     counts = eng.class_counts(p)
     if not any(k.startswith("2 ") for k in counts):
         raise ToolError("La nube no tiene puntos de suelo (clase 2). Ejecuta classify_ground primero.")
@@ -629,7 +643,8 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                    void_policy: Literal["mask_large", "interpolate_all", "mask_all"] = "mask_large",
                    fill_max_area_m2: float = 100.0, max_interp_dist_m: float = 5.0,
                    tin_max_edge_m: float | None = None,
-                   allow_unknown_crs: bool = False) -> dict[str, Any]:
+                   allow_unknown_crs: bool = False,
+                   allow_large: bool = False) -> dict[str, Any]:
     """Genera un ráster GeoTIFF.
     - dtm (MDT): solo puntos de suelo (clase 2). method 'tin' (triangulación, recomendado) o 'idw'/'mean'/'min'.
     - dsm (MDS): todos los puntos salvo ruido, normalmente method='max'.
@@ -657,6 +672,7 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     _check_positive(resolution=resolution)
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     qi = eng.quickinfo(p)
     b = qi.get("bounds", {})
@@ -817,7 +833,8 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
 def analyze_gaps(path: str, resolution: float = 1.0,
                  void_policy: Literal["mask_large", "interpolate_all", "mask_all"] = "mask_large",
                  fill_max_area_m2: float = 100.0, max_interp_dist_m: float = 5.0,
-                 allow_unknown_crs: bool = False) -> list[Any]:
+                 allow_unknown_crs: bool = False,
+                 allow_large: bool = False) -> list[Any]:
     """Diagnóstico de huecos ANTES de generar el MDT (requiere suelo clasificado).
     Muestra qué porcentaje del área tiene suelo medido, dónde habrá que interpolar y por qué
     (edificación, vegetación densa o ausencia de datos), y qué se enmascararía con la política dada.
@@ -828,6 +845,7 @@ def analyze_gaps(path: str, resolution: float = 1.0,
     _check_positive(resolution=resolution)
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     b = eng.quickinfo(p)["bounds"]
     transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
@@ -1057,7 +1075,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     slope: float | None = None, window: float | None = None,
                     contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
-                    allow_unknown_crs: bool = False) -> list[Any]:
+                    allow_unknown_crs: bool = False,
+                    allow_large: bool = False) -> list[Any]:
     """Flujo topográfico completo en una llamada, con parámetros automáticos por perfil (puntos de
     partida, no validados salvo montana: revisa el resultado):
     análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curvas -> vista.
@@ -1074,6 +1093,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
+    _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     steps: dict[str, Any] = {}
     cloud = str(p)
@@ -1095,14 +1115,14 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     else:
         if remove_noise:
             j.step("Limpieza de ruido", 0.03, until=0.2)
-            steps["noise"] = clean_noise(cloud, output_format="laz")
+            steps["noise"] = clean_noise(cloud, output_format="laz", allow_large=allow_large)
             cloud = steps["noise"]["output"]
         j.step("Clasificación de suelo", 0.2, until=0.45)
-        steps["ground"] = classify_ground(cloud, profile=suggestion["profile"], method=ground_method,
+        steps["ground"] = classify_ground(cloud, profile=suggestion["profile"], allow_large=allow_large, method=ground_method,
                                           slope=slope, window=window, allow_unknown_crs=allow_unknown_crs)
         cloud = steps["ground"]["output"]
     j.step("MDT con control de huecos", 0.45, until=0.85)
-    steps["dtm"] = create_surface(cloud, kind="dtm", resolution=resolution, method="tin",
+    steps["dtm"] = create_surface(cloud, kind="dtm", resolution=resolution, method="tin", allow_large=allow_large,
                                   allow_unknown_crs=allow_unknown_crs)
     dtm = steps["dtm"]["output"]
     j.step("Curvas de nivel", 0.85, until=0.95)

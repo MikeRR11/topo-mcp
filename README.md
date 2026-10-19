@@ -109,7 +109,7 @@ topo-mcp/
 
 ## Limitaciones conocidas
 
-- **Memoria:** la clasificación y el TIN cargan la nube completa. Para archivos de varios GB, recorta o tesela primero (el teselado automático está en la hoja de ruta).
+- **Memoria:** la limpieza, la clasificación y el MDT cargan la nube completa (unos 330 B por punto: 1 km² de PNOA son 4–5 GB, pero una nube de dron a 200 pts/m² serían unos 60 GB). Antes de leer, estas herramientas estiman la RAM con la cabecera y, si no cabe en la disponible, se niegan con las cifras y un tamaño de tesela sugerido: recorta (`clip`), reduce (`thin`) o procesa por teselas (`process_batch`). `allow_large=True` salta la comprobación. El teselado automático está en la hoja de ruta.
 - **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
 - **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
 - **Vistas PNG:** muestrean hasta 1,5 M puntos. Para inspección detallada usa `open_in_viewer`.

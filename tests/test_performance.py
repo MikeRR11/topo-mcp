@@ -80,3 +80,22 @@ def test_process_batch_parallel(tmp_path):
     assert r["ok"] == 2 and not r["failed"], r
     for x in r["results"]:
         assert Path(x["products"]["dtm"]).exists()
+
+
+def test_memory_guard_before_reading(tmp_path, monkeypatch):
+    """La herramienta estima la RAM con la cabecera ANTES de leer y se niega con un mensaje útil
+    (cifras y tesela sugerida); allow_large=True la salta."""
+    import time
+    from topo_mcp.workspace import ToolError
+    cloud = make(tmp_path / "grande.laz", seed=21)
+    monkeypatch.setattr(batch, "free_ram_bytes", lambda: 1024 ** 3 + 5_000_000)   # ~5 MB útiles
+    t = time.perf_counter()
+    for call in (lambda: s.classify_ground(str(cloud)), lambda: s.clean_noise(str(cloud)),
+                 lambda: s.create_surface(str(cloud), kind="dsm", resolution=1.0)):
+        with pytest.raises(ToolError, match=r"GB de RAM.*disponibles.*teselas de unos \d+ × \d+ m.*allow_large"):
+            call()
+    assert time.perf_counter() - t < 5
+    r = s.classify_ground(str(cloud), allow_large=True)      # el usuario asume el riesgo
+    assert r["classes"]
+    monkeypatch.setattr(batch, "free_ram_bytes", lambda: 64 * 1024 ** 3)
+    assert batch.check_memory(1_000_000, 1e4, "x")["fits"]

@@ -17,7 +17,34 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-BYTES_PER_POINT_PEAK = 260
+# Pico de memoria de un flujo completo: medido 315 B/punto en PNOA (bench/perf.py) + margen.
+BYTES_PER_POINT_PEAK = 330
+MEMORY_MARGIN_BYTES = 1024 ** 3
+
+
+def check_memory(points: int, area_m2: float | None, name: str, allow_large: bool = False) -> dict[str, Any]:
+    """Estima la RAM de procesar la nube ANTES de leerla (puntos de la cabecera × B/punto + margen)
+    y la compara con la RAM DISPONIBLE. Si no cabe, ToolError con las cifras y una tesela sugerida,
+    salvo allow_large=True (el usuario asume el riesgo de quedarse sin memoria)."""
+    from .workspace import ToolError
+    need = points * BYTES_PER_POINT_PEAK + MEMORY_MARGIN_BYTES
+    avail = free_ram_bytes()
+    info = {"points": points, "estimated_gb": round(need / 1e9, 1), "available_gb": round(avail / 1e9, 1),
+            "fits": need <= avail}
+    if info["fits"] or allow_large:
+        return info
+    dens = points / area_m2 if area_m2 else None
+    tile = None
+    if dens:
+        side = ((avail - MEMORY_MARGIN_BYTES) / (BYTES_PER_POINT_PEAK * dens)) ** 0.5
+        tile = max(10, int(side // 10 * 10))
+    raise ToolError(
+        f"{name}: procesarla entera necesitaría ~{info['estimated_gb']} GB de RAM ({points:,} puntos × "
+        f"{BYTES_PER_POINT_PEAK} B + margen) y hay {info['available_gb']} GB disponibles. No se ha leído nada. "
+        + (f"Con su densidad (~{dens:.0f} pts/m²) caben teselas de unos {tile} × {tile} m: recórtala con clip, "
+           "redúcela con thin (p. ej. a 20-30 pts/m² para un MDT) o procésala por teselas con process_batch. "
+           if dens else "Recórtala con clip, redúcela con thin o procésala por teselas con process_batch. ")
+        + "Si sabes lo que haces, allow_large=True salta esta comprobación.")
 
 
 def free_ram_bytes() -> int:

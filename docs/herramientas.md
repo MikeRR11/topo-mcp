@@ -100,6 +100,7 @@ Detecta ruido y lo marca: clase 18 (ruido alto) y 7 (ruido bajo).
 | `low_points` | sí/no | `True` |
 | `remove` | sí/no | `False` |
 | `output_format` | `laz` \| `las` | `laz` |
+| `allow_large` | sí/no | `False` |
 
 ### `thin`
 
@@ -216,6 +217,7 @@ Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 
 | `buffer_m` | número | `50.0` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `output_format` | `laz` \| `las` | `laz` |
+| `allow_large` | sí/no | `False` |
 
 ### `classify_above_ground`
 
@@ -239,6 +241,7 @@ Es una clasificación geométrica orientativa: revisa el resultado con view(colo
 | `building_min_area` | número | `20.0` |
 | `building_min_planar` | número | `0.5` |
 | `output_format` | `laz` \| `las` | `laz` |
+| `allow_large` | sí/no | `False` |
 
 ## Superficies y productos
 
@@ -282,6 +285,7 @@ Productos extra: *_confianza.tif (distancia en m al punto de suelo más cercano)
 | `max_interp_dist_m` | número | `5.0` |
 | `tin_max_edge_m` | número (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
+| `allow_large` | sí/no | `False` |
 
 ### `make_contours`
 
@@ -334,6 +338,7 @@ ocluido_sin_clasificar y, con mask_large, no se interpolan.
 | `fill_max_area_m2` | número | `100.0` |
 | `max_interp_dist_m` | número | `5.0` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `allow_large` | sí/no | `False` |
 
 ### `refine_dtm`
 
@@ -451,6 +456,7 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `contour_smooth_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
+| `allow_large` | sí/no | `False` |
 
 ## Avanzado y trazabilidad
 
