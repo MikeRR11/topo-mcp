@@ -1,0 +1,120 @@
+{
+ "fecha": "2026-10-19",
+ "commit": "9fa5ad4",
+ "nota": "Concordancia con los productos de los autores (StREAM Lab, Virginia Tech; Eaton Fire). No es exactitud absoluta: no hay GNSS independiente.",
+ "T1_escala": {
+  "nube_completa": {
+   "puntos": 133662735,
+   "estimado_gb": 45.2,
+   "disponible_gb": 16.2,
+   "resultado": "ToolError en 0,10-0,11 s sin leer puntos (classify_ground, process_terrain, create_surface)"
+  },
+  "recorte_250m": {
+   "puntos": 58306706,
+   "densidad_centro_pts_m2": 938,
+   "resultado": "ToolError de la guardia: ~20,3 GB frente a 16,6 GB"
+  },
+  "recorte_190m": {
+   "puntos": 46348619,
+   "densidad_pts_m2": 1284,
+   "resultado": "la guardia de process_terrain pasó (16,4 frente a 16,7 GB); tras la limpieza de ruido quedaban 16,0 GB y classify_ground se negó: un paso desperdiciado (requisito para F3d)"
+  },
+  "recorte_160m": {
+   "puntos": 39315208,
+   "densidad_pts_m2": 1536,
+   "process_terrain_s": 335.1,
+   "cpu_s": 1000.8,
+   "nucleos_medios": 3.0,
+   "ram_pico_gb": 11.63,
+   "bytes_por_punto_pico": 317.6,
+   "perfil_elegido": "llano (pendiente mediana 4,8 %)",
+   "multirretorno_pct": 11.9
+  }
+ },
+ "T2_clasificacion_vs_autores": {
+  "no_suelo_5_6": {
+   "tipo_I_pct": 62.14,
+   "tipo_II_pct": 0.1,
+   "kappa": 0.4635
+  },
+  "no_suelo_1_5_6": {
+   "tipo_I_pct": 62.14,
+   "tipo_II_pct": 5.58,
+   "kappa": 0.3796
+  },
+  "pct_marcado_suelo_por_clase_autores": {
+   "1": 14.8,
+   "2": 37.86,
+   "5": 0.1,
+   "6": 0.0
+  },
+  "pct_suelo_autores_marcado_como": {
+   "1": 61.77,
+   "2": 37.86,
+   "7": 0.01,
+   "18": 0.36
+  },
+  "tipo_II_altura_sobre_MDT_autores_2024": {
+   "puntos": 1751645,
+   "h<=0,3": 99.9,
+   "0,3-1": 0.1,
+   ">1": 0.0,
+   "p50": 0.051
+  }
+ },
+ "T2_refinado": {
+  "suelo_smrf": 21877785,
+  "quitado_por_refinado": 17135013,
+  "suelo_final": 4741629,
+  "lectura": "H31: a ~1500 pts/m², el mínimo de cada celda de 2 m es un extremo de ~1200 puntos; la envolvente se hunde y el refinado de 0,10 m quita el 78 % del suelo de SMRF"
+ },
+ "T3_mdt_vs_autores_2026_sin_hojas": {
+  "mascaras": {
+   "validas_inicial": 91926,
+   "quita_suelo_autores_erosionado": 22735,
+   "quita_cauce_depresion": 2757,
+   "quita_inestable_5cm": 44137,
+   "evaluadas": 22297
+  },
+  "todas": {
+   "celdas": 22297,
+   "sesgo_m": -0.0063,
+   "mediana_m": -0.002,
+   "nmad_m": 0.0413,
+   "p95_abs_m": 0.0921,
+   "pct_gt_0_3m": 0.04
+  },
+  "medidas": {
+   "celdas": 21025,
+   "sesgo_m": -0.0008,
+   "mediana_m": 0.0007,
+   "nmad_m": 0.0387,
+   "p95_abs_m": 0.08,
+   "pct_gt_0_3m": 0.0
+  },
+  "interpoladas": {
+   "celdas": 1272,
+   "sesgo_m": -0.0973,
+   "mediana_m": -0.088,
+   "nmad_m": 0.0582,
+   "p95_abs_m": 0.2213,
+   "pct_gt_0_3m": 0.71
+  }
+ },
+ "T4_eaton": {
+  "puntos": 11480500,
+  "densidad_pts_m2": 161.8,
+  "heights": "otra_gravedad (NAVD88, EPSG:5703); software de la cabecera: WhiteboxTools",
+  "perfil": "montana (pendiente mediana 34,2 %; resolución recomendada 0,25 m)",
+  "process_terrain_s": 119.4,
+  "suelo_pts": 5588076,
+  "medido_pct": 77.19,
+  "interpolado_pct": 19.73,
+  "enmascarado_pct": 3.08,
+  "escarpe_revision": {
+   "zonas": 46,
+   "area_m2": 4727.5,
+   "pct_huella": 6.644
+  }
+ }
+}

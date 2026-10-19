@@ -196,6 +196,29 @@ Lectura:
 - **El 6,4 % de la clase 6 entra como suelo**, frente al 1,2 % de Zaragoza.
 - **Con `classify_above_ground`**, bajo los edificios se interpola (sin dato: del 36 % al 2,9 %) a costa de unas 12 000 celdas interpoladas más, con p95 de 0,65 m. Pero es lento: 150 s en 8,7 M de puntos.
 
+## E-seed (H30): semilla robusta en la envolvente — vetado
+
+H30: el ruido bajo sin marcar hunde la envolvente, porque su semilla es el mínimo de la celda, y el refinado recorta suelo bueno en llano. E-seed usa como semilla el 2.º punto más bajo (`ENVELOPE_DEFAULTS["seed_rank"] = 1`) y no cambia nada más. Bases con el código posterior a H28: `results/20261019_101343_actual.json` (4512 y 4515) y `results/20261019_103654_actual.json` (4614 y 4667). Resultado: `results/20261019_104253_eseed_rank1.json`. Veto con la regla nueva (base × 1,05 + 20 por km²):
+
+| Tesela | Veto (tipo II con h > 1 m) | Kappa | Tipo I | Tipo I, pendiente 0–15 % | Suelo de SMRF que quita el refinado |
+|---|---|---|---|---|---|
+| 4512 | 734 → 1441 (límite 791) | 0,833 → 0,842 | 16,1 → 12,8 % | 14,2 → 10,7 % | 30,5 → 25,8 % |
+| 4515 | 2601 → 3726 (límite 2751) | 0,867 → 0,889 | 13,5 → 9,5 % | 8,8 → 5,4 % | 21,5 → 16,5 % |
+| 4667 | 56 → 132 (límite 79) | 0,767 → 0,802 | 5,5 → 4,3 % | 4,0 → 3,0 % | 8,7 → 7,3 % |
+| 4614 | 136 → 210 (límite 163) | 0,787 → 0,818 | 10,6 → 8,5 % | 8,3 → 6,3 % | 13,7 → 10,8 % |
+
+**Vetado en las 4 teselas.** Recupera suelo en todas, pero acepta más vegetación de más de 1 m. Además, en cada tesela empeora algo del MDT: las celdas medidas en 4512, las interpoladas en 4515 y las dos en 4614 y 4667. La opción queda EXPERIMENTAL y desactivada.
+
+## Datos DJI reales (OpenTopography): T1–T4
+
+Resumen en `results/20261019_dji_validacion.json`. Es concordancia con los productos de los autores, no exactitud: no hay puntos GNSS independientes.
+
+- **T1, escala.** Con la nube L1 completa (134 M de puntos, ~45 GB estimados frente a 16,2 GB disponibles), la guardia de RAM se niega en 0,1 s sin leer los puntos. La densidad del centro es mayor que la media (938–1536 pts/m² frente a 563 de media). Recorte de 160 × 160 m (39,3 M de puntos): `process_terrain` en 335 s, 3 núcleos de media, **RAM pico de 11,6 GB = 318 B/punto**. Elige el perfil `llano`, con un 11,9 % de multirretorno: no lo confunde con fotogrametría (H27).
+  - Con 190 m, la guardia de `process_terrain` pasó por poco, pero tras la limpieza de ruido `classify_ground` se negó y se perdió un paso. Requisito para F3d: decidir el teselado al principio, con margen.
+- **T2, clasificación frente a la de los autores.** Tipo I del **62 %** y tipo II prácticamente nulo con las clases 5/6 (0,1 %). El 14,8 % de su clase 1 lo tomamos como suelo, pero el 99,9 % de esos puntos está a ≤ 0,3 m de su MDT. Causa (**H31**): SMRF acepta 21,9 M puntos y el refinado de 0,10 m quita 17,1 M (el 78 %). A ~1500 pts/m², el mínimo de una celda de 2 m es el extremo de ~1200 puntos y hunde la envolvente: es H30 amplificado por la densidad.
+- **T3, MDT de 2024 con hojas frente al MDT de 2026 sin hojas de los autores**, en terreno estable: 22 297 celdas de 0,5 m con suelo de los autores, sin cauce y con |2024 − 2026| < 5 cm. En las celdas medidas: sesgo −0,8 mm, NMAD 3,9 cm, p95 8,0 cm y 0 % > 0,3 m. En las interpoladas: sesgo −9,7 cm, p95 22 cm y 0,7 % > 0,3 m. Pese al tipo I del 62 %, quedan unos 84 puntos de suelo por celda y el MDT a 0,5 m no se resiente. La máscara de estabilidad quita el 48 % de las celdas: hay sesgo de selección hacia el terreno abierto.
+- **T4, Eaton (Zenmuse L2, sin clasificar, ladera quemada).** `heights` = `otra_gravedad` (NAVD88, cabecera de WhiteboxTools); perfil `montana` (pendiente mediana del 34 %); `process_terrain` en 119 s; 77 % de celdas medidas, 20 % interpoladas y 3 % enmascaradas; `escarpe_revision` marca 46 zonas (6,6 % del área).
+
 ## Indicador escarpe_revision (H15, limitación conocida)
 
 `create_surface` marca en la capa `escarpe_revision` del GPKG de huecos las zonas que cumplen todo esto:
