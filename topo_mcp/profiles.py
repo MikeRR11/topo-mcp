@@ -96,6 +96,8 @@ def analyze(path: Path) -> dict[str, Any]:
 
     # Superficie inferior en celdas de 5 m: pendiente y altura de la vegetación sobre ella
     cell = 5.0
+    # Rejillas de 5 y 2 m atadas al mínimo de la MUESTRA (no ancladas, H33): solo alimentan métricas
+    # agregadas para elegir el perfil (pendiente, suelo visible), no la clasificación de ningún punto.
     ix = ((x - x.min()) // cell).astype(np.int64); iy = ((y - y.min()) // cell).astype(np.int64)
     w, h = int(ix.max()) + 1, int(iy.max()) + 1
     zmin = np.full((h, w), np.inf); np.minimum.at(zmin, (iy, ix), z)

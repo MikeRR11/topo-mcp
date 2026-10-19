@@ -522,7 +522,8 @@ def _refine_axelsson(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     g = np.flatnonzero(cls == 2)
     if g.size < 10:
         return {"applied": False, "reason": "menos de 10 puntos de suelo"}
-    x0, y0 = float(arr["X"][g].min()), float(arr["Y"][g].min())
+    # H33: origen anclado a la red de la celda (también sirve de origen local, mejor condicionamiento)
+    x0, y0 = float(np.floor(arr["X"][g].min() / cell) * cell), float(np.floor(arr["Y"][g].min() / cell) * cell)
     xl = arr["X"][g].astype(float) - x0           # coordenadas locales (mejor condicionamiento)
     yl = arr["Y"][g].astype(float) - y0
     z = arr["Z"][g].astype(float)

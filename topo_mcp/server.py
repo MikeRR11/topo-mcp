@@ -444,7 +444,11 @@ def classify_ground(path: str,
     - pmf: usa los mismos argumentos que SMRF: cell (cell_size), slope, window (max_window_size)
       y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
       PMF es mucho más estricto que con los propios de PDAL (slope 1.0, max_window_size 33,
-      max_distance 2.5): ajústalos explícitamente y compara con SMRF."""
+      max_distance 2.5): ajústalos explícitamente y compara con SMRF.
+    Reproducibilidad (H33): las rejillas de SMRF, PMF, ELM y del refinado se anclan a una red fija
+    (floor(min/celda)·celda), así que el resultado no depende de dónde empiece el recorte de la nube
+    salvo un residuo propio de SMRF de PDAL (desempates internos según el tamaño de la imagen; ver
+    bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es invariante al recorte."""
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
@@ -505,7 +509,18 @@ def classify_ground(path: str,
     j.pipeline(stages)
     j.step(f"Filtro de suelo {method.upper()}", 0.05, until=0.7)
     gstage = stages[-1]
-    arr, meta = eng.read_arrays(stages[:-1])
+    if nb_files:
+        arr, meta = eng.read_arrays(stages[:-1])
+    else:
+        # Una sola pasada por PDAL (el filtro): lectura con lazrs en paralelo (o de memoria, F3b) y
+        # reinicio de clases en numpy, idéntico a filters.assign «Classification = 1 WHERE no ruido».
+        import numpy as np
+        mem = eng.memory_array(p)
+        arr = mem.copy() if mem is not None else eng.read_cloud(p)
+        meta = eng.reader_metadata(p)
+        if reset_classes:
+            c = arr["Classification"]
+            arr["Classification"] = np.where((c != 7) & (c != 18), 1, c).astype(c.dtype)
     if method in ("smrf", "pmf"):
         # H33: rejilla de SMRF/PMF anclada a la red de su celda (centinelas; ver eng.run_anchored)
         c = arr["Classification"]

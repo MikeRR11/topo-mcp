@@ -429,25 +429,41 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
     fijan el origen en la red de la celda sin cambiar el mínimo de ninguna celda. Nunca pueden ser
     suelo (se comprueba) y se quitan del resultado. candidates: máscara de los puntos que cumplen
     el 'where' del filtro (None = todos)."""
+    import re
+
     import numpy as np
     ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
     if ci.size == 0:
         return run_on_array([stage], arr)
+    # Solo viajan a PDAL las dimensiones que usa el filtro (más rápido: 4512, 13,9 -> 10,9 s) y un
+    # índice para devolver la clase a su punto: el resultado conserva el orden original.
+    names = arr.dtype.names
+    used = ["X", "Y", "Z", "Classification"] + [n for n in names if n not in ("X", "Y", "Z", "Classification")
+                                                  and re.search(r"\b" + re.escape(n) + r"\b", str(stage.get("where", "")))]
+    small = np.empty(len(arr) + 2, dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "f8")])
+    for n in used:
+        small[n][:-2] = arr[n]
+        small[n][-2:] = arr[n][[ci[0], ci[0]]]
+    small["TopoIdx"] = np.arange(len(small), dtype="f8")
     x, y = arr["X"][ci], arr["Y"][ci]
     iw, isth = int(np.argmin(x)), int(np.argmin(y))
     ax, ay = np.floor(x[iw] / cell) * cell, np.floor(y[isth] / cell) * cell
     ztop = float(np.max(arr["Z"])) + 1000.0
-    s = arr[[ci[iw], ci[isth]]].copy()          # mismos retornos y clase que puntos candidatos
-    s["X"] = [ax, x[isth]]
-    s["Y"] = [y[iw], ay]
-    s["Z"] = ztop
-    out = run_on_array([stage], np.concatenate([arr, s]))
-    sent = out["Z"] >= ztop - 1e-3
-    if int(sent.sum()) != 2:
+    for n in used:                               # mismos retornos y clase que puntos candidatos
+        small[n][-2:] = arr[n][[ci[iw], ci[isth]]]
+    small["X"][-2:] = [ax, x[isth]]
+    small["Y"][-2:] = [y[iw], ay]
+    small["Z"][-2:] = ztop
+    out = run_on_array([stage], small)
+    idx = out["TopoIdx"].astype(np.int64)
+    sent = idx >= len(arr)
+    if int(sent.sum()) != 2 or len(out) != len(small):
         raise ToolError("Anclaje de la rejilla: no se recuperaron los centinelas.")
     if (out["Classification"][sent] == 2).any():
         raise ToolError("Anclaje de la rejilla: un centinela quedó como suelo (no debería ocurrir).")
-    return out[~sent]
+    res = arr.copy()
+    res["Classification"][idx[~sent]] = out["Classification"][~sent]
+    return res
 
 
 def reader_metadata(path: Path) -> dict[str, Any]:

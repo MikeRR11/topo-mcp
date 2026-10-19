@@ -51,3 +51,39 @@ def test_anchored_filter_sentinels_never_ground_nor_written(tmp_path):
     b = a.copy(); b["X"] += 37.0; b["Y"] -= 12.0
     ob = eng.run_anchored(st, b, 1.0)
     assert np.array_equal(_sorted(out)["Classification"], _sorted(ob)["Classification"])
+
+
+def test_candidate_mask_matches_pdal_where():
+    """La máscara de candidatos en Python debe contar lo mismo que el 'where' de SMRF en PDAL
+    (si divergen, el ancla caería fuera de la red sin avisar)."""
+    import json
+
+    import pdal
+    rng = np.random.default_rng(11)
+    n = 5000
+    a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1"),
+                           ("ReturnNumber", "u1"), ("NumberOfReturns", "u1")])
+    a["X"], a["Y"], a["Z"] = rng.uniform(0, 100, n), rng.uniform(0, 100, n), rng.uniform(0, 10, n)
+    a["Classification"] = rng.choice([1, 2, 7, 18, 5], n)
+    a["NumberOfReturns"] = rng.choice([0, 1, 2, 3, 4], n)
+    a["ReturnNumber"] = np.minimum(rng.integers(0, 5, n), np.maximum(a["NumberOfReturns"], 1))
+    where = ("Classification != 7 && Classification != 18 && "
+             "(NumberOfReturns <= 1 || ReturnNumber == NumberOfReturns)")
+    p = pdal.Pipeline(json.dumps([{"type": "filters.expression", "expression": where}]), arrays=[a])
+    p.execute()
+    c = a["Classification"]
+    cand = (c != 7) & (c != 18) & ((a["NumberOfReturns"] <= 1) | (a["ReturnNumber"] == a["NumberOfReturns"]))
+    assert int(cand.sum()) == len(p.arrays[0])
+    assert np.isclose(a["X"][cand].min(), p.arrays[0]["X"].min()) and np.isclose(a["Y"][cand].min(), p.arrays[0]["Y"].min())
+
+
+def test_classify_ground_sentinels_not_written(tmp_path):
+    """Centinelas (H33): la nube clasificada tiene los mismos puntos que la de entrada, ninguno por
+    encima de la Z máxima de entrada, y el anclaje no deja suelo artificial."""
+    src = make(tmp_path / "t.laz", seed=7)
+    a = lasio.read(src)
+    for prof in ("montana", "fotogrametria"):
+        g = s.classify_ground(str(src), profile=prof)
+        b = lasio.read(Path(g["output"]))
+        assert len(b) == len(a) and b["Z"].max() <= a["Z"].max() + 1e-6
+        assert np.array_equal(np.sort(b["GpsTime"]), np.sort(a["GpsTime"]))

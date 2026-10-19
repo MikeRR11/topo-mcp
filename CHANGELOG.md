@@ -53,6 +53,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - `clean_noise` separa el ruido en **bajo (7)** y **alto (18)** según ASPRS; antes todo iba a 7. Los filtros siguientes ignoran las dos clases.
 - `BYTES_PER_POINT_PEAK` pasa de 260 a 330 B por punto (medido: 315 en PNOA y 318 en DJI L1); afecta a `process_batch`.
+- **Reproducibilidad ante el recorte (H33):**
+  - las rejillas de SMRF, PMF, ELM, la envolvente y el ruido se anclan a una red fija. SMRF, PMF y ELM lo hacen mediante centinelas que nunca se escriben;
+  - el TIN de semillas pasa a coordenadas locales y lleva una perturbación determinista de 1 µm;
+  - quitar 0,5 m de un borde de PNOA 4512 cambiaba la clase de suelo del ~5 % de los puntos; ahora, del 0,03–0,05 % a más de 100 m. Ese residuo es propio de SMRF de PDAL;
+  - CSF no se ancla.
+  - **Nueva línea base oficial:** `bench/results/20261019_153724_actual.json`.
 
 ### Rendimiento
 

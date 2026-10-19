@@ -360,7 +360,48 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
-## Verificaciones de equivalencia
+## H33: rejillas ancladas a una red fija (commits `e175585` y siguiente)
+
+- **Qué se ancló:**
+  - **SMRF, PMF y ELM de PDAL:** dos centinelas en floor(min/celda)·celda, en la misma celda que el punto más al oeste y que el más al sur, con Z = máx + 1000. Nunca son suelo (se comprueba), se quitan y no se escriben (`eng.run_anchored`).
+  - **Envolvente y rejilla de 5 m del ruido:** origen floor(min/celda)·celda.
+  - **Axelsson:** también anclado, aunque está vetado.
+  - **`profiles.choose`:** sigue atado al mínimo de la muestra. Solo alimenta métricas agregadas para elegir el perfil.
+  - **CSF no se ancla:** invierte la nube, así que un centinela alto sería el punto más bajo. **CSF no es invariante al recorte.**
+- **TIN de semillas de la envolvente:** en coordenadas locales y con una perturbación determinista de 1 µm. Con UTM, Qhull cambiaba ~14 000 puntos en toda la tesela al quitar 0,5 m del borde (precisión). Ahora el refinado cambia **0 puntos a más de 4,9 m** del borde.
+- **Línea base nueva (OFICIAL):** `results/20261019_153724_actual.json`, código `e175585`, SHA256 `8debdf4a53805ed187ad63846600af168a63fb67f9de51c436a24e62d5cb171d`. Contiene las teselas de la base anterior (4512 y 4515) y además 4667, 4614 y 300-4610. Deltas frente a las bases anteriores, sin reajustar ningún parámetro:
+
+  | Tesela | Tipo I | Tipo II | Kappa | Veto (h > 1 m) | MDT medidas p95 | interpoladas p95 |
+  |---|---|---|---|---|---|---|
+  | 4512 | 16,06 → 16,05 % | 2,83 → 2,84 % | 0,8334 → 0,8334 | 734 → 737 | 0,1704 → 0,1703 m | 0,6163 → 0,6163 m |
+  | 4515 | 13,47 → 13,46 % | 2,00 → 2,00 % | 0,8672 → 0,8673 | 2601 → 2586 | 0,1667 → 0,1667 m | 1,3025 → 1,2929 m |
+  | 4667 | 5,45 → 5,44 % | 1,07 → 1,08 % | 0,7674 → 0,7676 | 56 → 56 | 0,0321 → 0,0321 m | 0,5385 → 0,5384 m |
+  | 4614 | 10,57 → 10,57 % | 1,00 → 1,00 % | 0,7871 → 0,7872 | 136 → 135 | 0,0441 → 0,0440 m | 0,6378 → 0,6378 m |
+  | 300-4610 | 15,72 → 15,70 % | 1,04 → 1,04 % | 0,7657 → 0,7659 | 159 → 158 | 0,0836 → 0,0836 m | 0,5276 → 0,5289 m |
+
+- **Criterios de aceptación de la dirección técnica (declarados antes de ver los resultados):**
+  1. **Invariancia en 4512: NO SE CUMPLE el «0 a más de 100 m».** Puntos que cambian a más de 100 m de todo borde:
+
+     | Perfil | Recorte | Puntos (%) |
+     |---|---|---|
+     | montaña | W 0,5 m | 2 599 (0,030 %) |
+     | montaña | W 1,3 m | 19 343 (0,226 %) |
+     | montaña | S 0,5 m | 4 447 (0,052 %) |
+     | montaña | S 1,3 m | 16 375 (0,191 %) |
+     | fotogrametría | W 0,25 m | 8 395 (0,098 %) |
+     | fotogrametría | S 0,25 m | 12 774 (0,149 %) |
+
+     **Causa: SMRF de PDAL.** Nuestro código da 0. Lo prueban tres cosas:
+     - trasladar la nube un múltiplo de la celda da clasificación idéntica (prueba automática);
+     - recortar cambia puntos lejanos aunque el origen esté anclado, y algo más cuando el recorte cambia el número de celdas de la imagen;
+     - con una caja fija de 4 centinelas o con coordenadas centradas el residuo es exactamente el mismo.
+
+     Es decir: SMRF de PDAL depende del **tamaño de la imagen**. Lo más probable es que sea el desempate entre celdas equidistantes de su relleno por k vecinos, sobre una rejilla regular. Con celda de 0,5 m se comporta igual.
+  2. **F3d frente a la nube entera, en 4512:** discrepancia del 0,26 % (antes, 0,37 %). **En el núcleo (a más de 2·ventana = 32 m de la frontera de tesela), 0,225 %: NO SE CUMPLE el < 0,05 %.** La causa es la misma: cada tesela es una imagen de SMRF de distinto tamaño. En la franja, 0,476 %.
+  3. **Centinelas: SE CUMPLE, con pruebas automáticas.** Nunca son suelo, nunca salen en la nube y la salida tiene los mismos puntos y los mismos GpsTime. La máscara de candidatos cuenta lo mismo que el `where` de PDAL, incluso con clases 7 y 18, multirretorno y NumberOfReturns=0.
+  4. **Rendimiento: SE CUMPLE.** `classify_ground` en 4512 tarda 25,1 s antes y 24,4–25,0 s después. Para ello solo se pasan a PDAL las dimensiones que usa el filtro, y la lectura es con lazrs. La clasificación es idéntica a la de `e175585`, así que la base sigue valiendo.
+  5. **Base reemitida una sola vez:** ver la tabla de arriba.
+
 
 - **Teselado F3d** (`process_terrain`, `tile_size_m=500`, `tile_buffer_m=50`, 4 teselas) frente a la nube entera, en PNOA 4512:
   - mismos 12 683 830 puntos con los mismos enteros;

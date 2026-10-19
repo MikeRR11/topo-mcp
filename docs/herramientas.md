@@ -195,6 +195,10 @@ Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 
   y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
   PMF es mucho más estricto que con los propios de PDAL (slope 1.0, max_window_size 33,
   max_distance 2.5): ajústalos explícitamente y compara con SMRF.
+Reproducibilidad (H33): las rejillas de SMRF, PMF, ELM y del refinado se anclan a una red fija
+(floor(min/celda)·celda), así que el resultado no depende de dónde empiece el recorte de la nube
+salvo un residuo propio de SMRF de PDAL (desempates internos según el tamaño de la imagen; ver
+bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es invariante al recorte.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
