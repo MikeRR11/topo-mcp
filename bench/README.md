@@ -171,6 +171,31 @@ Resultados en `results/20261016_e0.json`, frente a la base 211331 (4512 / 4515):
 
 Recupera suelo en los paredones, pero conserva la vegetación que SMRF aceptó allí: en 4515 con 1,0, el tipo II con h > 1 m es de 11 863 puntos de clase 4 y 4121 de clase 5, frente a 2018 y 433 en la base. **En los paredones, la geometría sola no separa el suelo de la vegetación.**
 
+## Prueba independiente 2: Lleida, PNOA Cataluña 2022, tesela 299-4610
+
+Llano, 8,7 pts/m², 2,4 % de clase 6, con un puente (clase 17). Las variantes se declararon antes de procesar (`bench/datasets_holdout.json`). V2 y V2-ag no aplican, porque el barrido de llano no dio ganadora.
+
+El intento 1 se abortó sin métricas por H28: la nube clasificada desplazaba las X −0,5 mm y la rejilla salía con una columna de más. El intento 2 se corrió una sola vez, con el código de la base reemitida.
+
+| | V1: llano actual | V1-ag: con `classify_above_ground` (flujo real) |
+|---|---|---|
+| Kappa / tipo I / tipo II | 0,666 / 18,0 % / 1,6 % | igual |
+| Tipo I por pendiente (0–15 / 15–50 / 50–100 %) | 15,8 / 34,8 / 34,5 % | igual |
+| Tipo II con h > 1 m | 148 (0,8 % del tipo II) | igual |
+| Clase 6 tomada como suelo | 6,4 % | igual |
+| Edificios, tipo I / tipo II dentro (fuera) | 23,0 / 5,6 % (17,9 / 1,6 %) | igual |
+| MDT interior: p95 / > 1 m / máx. | 0,218 m / 0,63 % / 10,2 m | 0,224 m / 0,70 % / 10,2 m |
+| Celdas medidas: p95 / > 1 m | 0,091 m / 0,38 % | igual |
+| Celdas interpoladas: n / p95 / > 1 m | 139 044 / 0,638 m / 2,0 % | 151 436 / 0,651 m / 2,3 % |
+| Cobertura interior / sin dato bajo edificios | 98,3 % / 36 % | 99,7 % / 2,9 % |
+| Tiempo | 48 s | 198 s (`classify_above_ground`: 150 s) |
+
+Lectura:
+- **El perfil `llano` pierde mucho suelo en esta tesela:** el tipo I es del 15,8 % incluso con pendiente < 15 %, frente al 8,3 % de Zaragoza y el 5,5 % de Huesca. Confirma H26 en datos independientes.
+- **Las celdas medidas siguen siendo buenas:** p95 de 9 cm.
+- **El 6,4 % de la clase 6 entra como suelo**, frente al 1,2 % de Zaragoza.
+- **Con `classify_above_ground`**, bajo los edificios se interpola (sin dato: del 36 % al 2,9 %) a costa de unas 12 000 celdas interpoladas más, con p95 de 0,65 m. Pero es lento: 150 s en 8,7 M de puntos.
+
 ## Indicador escarpe_revision (H15, limitación conocida)
 
 `create_surface` marca en la capa `escarpe_revision` del GPKG de huecos las zonas que cumplen todo esto:
