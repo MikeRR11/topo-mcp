@@ -13,7 +13,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - recomienda la resolución del MDT y el intervalo de curvas;
   - cualquier parámetro explícito manda sobre el perfil;
   - `urbano` solo se elige si la nube ya trae edificios clasificados.
-- **Refinado del suelo** contra la envolvente inferior (`refine_ground=True` por defecto): quita matorral y hierba densa tomados como suelo y marca los pozos como ruido. En PNOA bajó el sesgo del MDT de +11 cm a ~0.
+- **Refinado del suelo** contra la envolvente inferior (`refine_ground=True` por defecto): quita matorral y hierba densa tomados como suelo y marca los pozos como ruido. En PNOA 4515 el tipo II baja del 8,7 % al 2,3 %, pero el tipo I sube del 2,8 % al 9,5 %, sobre todo en escarpes (H9). En llano con taludes y en nubes muy densas recorta suelo (H26, H30, H31).
 - `refine_algorithm="axelsson"` (**EXPERIMENTAL**): densificación progresiva del TIN. Ninguna configuración pasó el veto de picos del arnés; ver `bench/README.md`.
 - `process_batch`: procesa varias teselas en paralelo, con un proceso por tesela y el número de procesos limitado por la RAM libre.
 - `classify_ground(neighbors=..., buffer_m=...)` (**EXPERIMENTAL**): usa teselas vecinas como contexto en los bordes.
@@ -24,6 +24,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - error horizontal equivalente, ruido tomado como suelo y altura del tipo II (interpolación bilineal, H16);
   - teselas de retención (`--holdout`) y métrica de edificios de la referencia;
   - línea base oficial y verificaciones de equivalencia (`compare_runs.py`, `check_noise_equivalence.py`, `check_io_equivalence.py`).
+- **Tipo de altura en `inspect_cloud`** (bloque `heights`, H7 lite). Informa lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa si no está declarado o es elipsoidal. Si la nube cae en Colombia, el aviso es específico. Si el software es DJI, lo da como pista heurística. Nunca asigna ni convierte el tipo de altura.
+- **Guardia de memoria:** antes de leer una nube, la limpieza, la clasificación, el MDT y `process_terrain` estiman la RAM con la cabecera (330 B por punto + 1 GB) y, si no cabe, se niegan con las cifras y una tesela sugerida. `allow_large=True` salta la comprobación. Con la nube DJI L1 completa (134 M de puntos), se niega en 0,1 s.
+- **`escarpe_revision`:** capa del GPKG de huecos con las zonas de escarpe (> 100 %) con poco suelo, para revisión manual (H15, limitación conocida). No marca bordes de tejado: exige un desnivel del MDT ≥ 3 m y excluye la huella de la clase 6.
+- Lectores Leica `.pts` y `.ptx` y BPF; error explícito para RCP/RCS de ReCap (H12).
+- Opciones EXPERIMENTALES del refinado, desactivadas y vetadas en el arnés: `envelope_steep_keep` (E0) y `ENVELOPE_DEFAULTS["seed_rank"]` (E-seed, H30).
 
 ### Corregido
 
@@ -35,10 +40,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Unidades y CRS (H19):** las herramientas de medida exigen metros en todos los ejes, también en el vertical. `compute_volume` con base y `compare_surfaces` exigen el mismo CRS. `extract_profile`, `make_contours` y `refine_dtm` ahora también comprueban el CRS.
 - **Rejilla anclada (H11):** todos los rásteres usan una rejilla con la esquina en múltiplos de la resolución. Con 1 km a 1 m salen 1000 × 1000 celdas (antes, 1001 × 1001). Antes, el MDT TIN y `writers.gdal` diferían en medio píxel. En la línea base, el máximo del MDT interior de 4512 pasó de 8,4 a 10,0 m y el p95, de 0,322 a 0,312 m, solo por evaluar en otros centros de celda.
 - **Informe del refinado con búfer (H2a):** los conteos de `refine` describen la tesela entregada; los que incluyen el búfer quedan en `refine.including_buffer`.
+- **Coordenadas de la nube clasificada (H28):** `classify_ground` recuantizaba con otro offset y desplazaba todas las X −0,5 mm. En la tesela de Lleida, un punto en el borde cambiaba la rejilla del MDT. Ahora escribe con la cabecera del origen.
+- **Huecos (H20):** las celdas vacías por muestreo ya no se fusionan con los huecos reales. A 0,5 m, un hueco de 225 m² salía de 372 m²; ahora el área y la causa son correctas, y el hueco real se enmascara entero.
+- **Despike (H21):** desactivado por defecto. Cuando se activa, solo corrige picos y pozos aislados de ≤ 4 celdas frente a un plano local; conserva talwegs, cunetas, crestas y esquinas.
+- **Relleno fuera de la huella (H22):** el MDS, el CHM, la intensidad y el MDT sin control de huecos ya no extrapolan fuera de los datos, y entregan `*_confianza.tif`.
+- **Curvas (H23):** el suavizado tiene tope (`max_change`, por defecto 0,5 × intervalo) y se informa la desviación máxima frente al MDT.
+- **Perfiles (H24):** interpolación bilineal (antes, la celda más cercana erraba hasta 0,25 m en un plano al 50 %), con los vértices y el extremo final.
+- **Diferencias (H25):** la DoD se entrega completa, con un ráster de significancia; las estadísticas usan todas las celdas comunes y `max_drop` ≤ 0.
+- **Axelsson (H14, experimental):** ya no marca como pozo el suelo de talwegs y pies de paredón.
 
 ### Cambiado
 
 - `clean_noise` separa el ruido en **bajo (7)** y **alto (18)** según ASPRS; antes todo iba a 7. Los filtros siguientes ignoran las dos clases.
+- `BYTES_PER_POINT_PEAK` pasa de 260 a 330 B por punto (medido: 315 en PNOA y 318 en DJI L1); afecta a `process_batch`.
 
 ### Rendimiento
 
