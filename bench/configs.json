@@ -293,5 +293,16 @@
     },
     "dtm": {},
     "_nota": "E-below (H30): limpieza de semillas Below surface"
+  },
+  "edens_auto": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "seed_cap": "auto"
+    },
+    "dtm": {},
+    "_nota": "E-dens auto (H32): submuestra de 10 por celda solo si el suelo de SMRF supera 50 pts/m²"
   }
 }

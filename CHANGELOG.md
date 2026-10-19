@@ -65,6 +65,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
+- **E-dens «auto»** (EXPERIMENTAL, desactivado por defecto): `ENVELOPE_DEFAULTS["seed_cap"] = "auto"` activa la semilla por submuestra de 10 puntos solo si el suelo de SMRF supera 50 pts/m² (nubes densas de dron; en PNOA nunca se activa). Falta validarlo en una segunda nube DJI con referencia. Configuración del arnés: `edens_auto`.
 - **TIN inestable marcado en el MDT (H31):**
   - las celdas cuyo valor cambia más de 0,1 m si una perturbación de 0,5 mm invierte la diagonal de un cuadrilátero casi cocircular se marcan en la banda 2 de `*_confianza.tif` y como `tipo = tin_inestable` en `escarpe_revision`;
   - la detección es exhaustiva sobre la triangulación de PDAL: prueba del círculo con margen k·δ·L³, con k = 4 fijado en 4515;

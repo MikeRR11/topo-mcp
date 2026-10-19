@@ -87,3 +87,26 @@ def test_classify_ground_sentinels_not_written(tmp_path):
         b = lasio.read(Path(g["output"]))
         assert len(b) == len(a) and b["Z"].max() <= a["Z"].max() + 1e-6
         assert np.array_equal(np.sort(b["GpsTime"]), np.sort(a["GpsTime"]))
+
+
+def test_edens_auto_activates_only_on_dense_ground():
+    """E-dens «auto»: se activa con > 50 pts/m² de suelo de SMRF y no en densidad PNOA."""
+    def cloud(density, seed):
+        rng = np.random.default_rng(seed)
+        n = int(density * 40 * 40)
+        a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1"), ("GpsTime", "f8")])
+        a["X"], a["Y"] = rng.uniform(0, 40, n), rng.uniform(0, 40, n)
+        a["Z"] = 100 + rng.normal(0, 0.035, n)
+        a["Classification"] = 2
+        a["GpsTime"] = np.arange(n, dtype=float)
+        return a
+    saved = dict(ground.ENVELOPE_DEFAULTS)
+    try:
+        ground.ENVELOPE_DEFAULTS["seed_cap"] = "auto"
+        sparse = ground.refine(cloud(15, 1), 2.0, 0.10, 1.0)
+        dense = ground.refine(cloud(300, 2), 2.0, 0.10, 1.0)
+    finally:
+        ground.ENVELOPE_DEFAULTS.clear(); ground.ENVELOPE_DEFAULTS.update(saved)
+    assert not sparse["seed_cap_auto"]["activated"] and "seed_cap" not in sparse
+    assert dense["seed_cap_auto"]["activated"] and dense["seed_cap"] == 10
+    assert ground.ENVELOPE_DEFAULTS["seed_cap"] is None   # desactivado por defecto

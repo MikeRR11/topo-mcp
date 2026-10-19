@@ -114,6 +114,10 @@ ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None, "seed_rank": 0, "below_
 # seed_cap (EXPERIMENTAL, E-dens, H32): en celdas con más de seed_cap puntos de suelo, la semilla es el mínimo
 # de una submuestra DETERMINISTA de seed_cap puntos (los de menor hash de GpsTime/X/Y). El mínimo de n puntos se
 # hunde con n (simulación de la DT, σ 3,5 cm: -6,6 cm con n = 20, -11,6 cm con n = 1200); el de 10, ~-5,4 cm.
+# seed_cap = "auto": se activa (SEED_CAP_AUTO["k"]) solo si la densidad del suelo de SMRF en las celdas ocupadas
+# supera SEED_CAP_AUTO["min_density"] (pts/m²): nubes densas de dron. En PNOA (8-20 pts/m²) no se activa nunca.
+# DESACTIVADO por defecto (seed_cap None) hasta validarlo en una segunda nube DJI con referencia (DT, 2026-10-19).
+SEED_CAP_AUTO = {"k": 10, "min_density": 50.0}
 
 
 def _point_hash(arr: np.ndarray, idx: np.ndarray) -> np.ndarray:
@@ -201,6 +205,14 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     order = np.lexsort((z, key))
     first = np.r_[True, key[order][1:] != key[order][:-1]]
     capped_cells = 0
+    auto_info = None
+    if seed_cap == "auto":
+        occupied = int(first.sum())
+        dens = g.size / max(occupied * cell * cell, 1e-9)
+        active = dens > SEED_CAP_AUTO["min_density"]
+        auto_info = {"seed_cap_auto": {"ground_density_pts_m2": round(float(dens), 1), "activated": bool(active),
+                                       **SEED_CAP_AUTO}}
+        seed_cap = SEED_CAP_AUTO["k"] if active else None
     if seed_cap:
         # E-dens: en celdas con más de seed_cap puntos, mínimo de los seed_cap de menor hash (determinista)
         K = int(seed_cap)
@@ -282,6 +294,7 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     return {"applied": True, "algorithm": "envelope", "cell_m": cell, "threshold_m": threshold,
             "pit_threshold_m": pit_threshold, "seed_rank": seed_rank,
             **({"seed_cap": int(seed_cap), "seed_cap_cells": capped_cells} if seed_cap else {}),
+            **(auto_info or {}),
             **below_info, **kept,
             "ground_before": int(g.size), "ground_after": int(g.size - high.sum() - low.sum()),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(low.sum()),
