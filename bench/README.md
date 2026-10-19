@@ -360,6 +360,29 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## H31: TIN inestable marcado (commit propio, tras H33)
+
+**Criterio de la dirección técnica:** con una perturbación de 0,5 mm, el MDT cambia menos de 0,1 m en las celdas NO marcadas. La base no empeora más de 1 mm en los agregados.
+
+- **Primer diseño, (a) + (b): RECHAZADO por las mediciones.**
+  - (a) Mediana de la Z de la celda en pendientes > 100 % con suelo propio: empeora las celdas medidas de 4515 (p95 de 0,1667 a 0,1777 m; > 1 m de 0,698 a 0,792 %), porque en pendiente la mediana está sesgada respecto al centro de la celda.
+  - (b) Dos TIN con perturbaciones opuestas: se escapan celdas; quedan 64 en 4515 y 33 en 4512 sin marcar que cambian más de 0,1 m.
+- **Diseño final: detección geométrica exhaustiva** (`quality.tin_ambiguous_cells`):
+  - se recorren todas las aristas interiores del Delaunay de PDAL, que es la misma triangulación del ráster;
+  - un cuadrilátero es ambiguo si |incírculo| < k·δ·L³ (δ = 0,5 mm);
+  - en los ambiguos se compara la Z de las dos diagonales en los centros de celda, y se marca la celda si difieren más de 0,1 m;
+  - k = 4 se fijó en 4515 (k = 4, 8, 16 y 32 cubrían todas las inestables; k = 4 es el que menos marca) y se verificó sin cambios en 4512 y 300-4610.
+- **Resultado** (`create_surface` completo con la perturbación de prueba, sobre la base `20261019_153724`):
+
+  | Tesela | Celdas marcadas | Sin marcar con cambio > 0,1 m | Agregados del MDT |
+  |---|---|---|---|
+  | 4515 | 1 262 (0,126 %) | **0** (máx. 0,100 m) | idénticos |
+  | 4512 | 931 (0,093 %) | **0** (máx. 0,099 m) | idénticos |
+  | 300-4610 | 355 (0,036 %) | **0** (máx. 0,098 m) | idénticos |
+
+- **Variante «mediana solo en las celdas ambiguas con suelo»** (`H31["median_in_ambiguous"]`): queda **desactivada**. Rompe el criterio: 60 celdas sin marcar cambian más de 0,1 m (hasta 5,1 m), porque el conjunto estabilizado no es el mismo en las dos corridas.
+- **Coste:** `create_surface` en 4512 pasa de 23 a 36 s (detección 9 s y relectura 3 s; en `process_terrain` la nube ya está en memoria). Con Qhull eran 63 s; la malla de PDAL es 7 veces más rápida.
+
 ## H33: rejillas ancladas a una red fija (commits `e175585` y siguiente)
 
 - **Qué se ancló:**

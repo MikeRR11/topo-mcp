@@ -399,6 +399,144 @@ def steep_review(z: np.ndarray, valid: np.ndarray, ground_count: np.ndarray, foo
                                   "declara *_confianza.tif")}}
 
 
+H31 = {"perturbation_m": 0.0005, "unstable_dz_m": 0.1, "incircle_k": 4.0, "median_in_ambiguous": False}
+
+
+def tin_ambiguous_cells(x: np.ndarray, y: np.ndarray, z: np.ndarray, transform, width: int, height: int,
+                        delta: float = H31["perturbation_m"], dz_max: float = H31["unstable_dz_m"],
+                        k: float = H31["incircle_k"]):
+    """H31: celdas del MDT TIN cuyo valor puede cambiar más de dz_max si una perturbación de 'delta'
+    por punto invierte la diagonal de un cuadrilátero casi cocircular (ambigüedad geométrica de
+    Delaunay, típica de paredes: no coplanar). Exhaustiva: recorre todas las aristas interiores del
+    Delaunay y marca el cuadrilátero si |incírculo| < k·delta·L³ (L, mayor distancia al vértice de
+    referencia). k = 4 se fijó en PNOA 4515 (todas las celdas inestables con 3 perturbaciones de
+    prueba quedan marcadas; 0,13 % marcado) y se verificó sin cambios en 4512 (0,09 %) y 300-4610
+    (0,04 %). Devuelve (máscara, estadísticas)."""
+    import json as _json
+    ox, oy = np.floor(x.min()), np.floor(y.min())
+    P = np.c_[x - ox, y - oy]
+    # La misma triangulación que usa el ráster (filters.delaunay de PDAL; 7× más rápida que Qhull)
+    arr = np.zeros(len(x), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8")])
+    arr["X"], arr["Y"], arr["Z"] = x, y, z
+    pipe = pdal.Pipeline(_json.dumps([{"type": "filters.delaunay"}]), arrays=[arr])
+    pipe.execute()
+    m = pipe.meshes[0]
+    S = np.c_[m["A"], m["B"], m["C"]].astype(np.int64)
+    # Aristas interiores: cada arista (con su vértice opuesto) aparece en dos triángulos
+    e_a = np.concatenate([S[:, 1], S[:, 2], S[:, 0]]); e_b = np.concatenate([S[:, 2], S[:, 0], S[:, 1]])
+    opp = np.concatenate([S[:, 0], S[:, 1], S[:, 2]])
+    lo, hi = np.minimum(e_a, e_b), np.maximum(e_a, e_b)
+    key = lo * np.int64(len(x)) + hi
+    o = np.argsort(key, kind="stable")
+    ks = key[o]
+    pair = np.flatnonzero(ks[1:] == ks[:-1])
+    i1, i2 = o[pair], o[pair + 1]
+    a, b, p, q = lo[i1], hi[i1], opp[i1], opp[i2]
+    A, B, Q = P[a] - P[p], P[b] - P[p], P[q] - P[p]
+    la, lb, lq = (A ** 2).sum(1), (B ** 2).sum(1), (Q ** 2).sum(1)
+    D = (A[:, 0] * (B[:, 1] * lq - Q[:, 1] * lb) - A[:, 1] * (B[:, 0] * lq - Q[:, 0] * lb)
+         + la * (B[:, 0] * Q[:, 1] - Q[:, 0] * B[:, 1]))
+    L = np.sqrt(np.maximum.reduce([la, lb, lq]))
+    amb = np.abs(D) < k * delta * L ** 3
+    n_amb = int(amb.sum())
+    p, a, b, q = p[amb], a[amb], b[amb], q[amb]
+    Pa, Pb, Pp, Pq = P[a], P[b], P[p], P[q]
+    # Diferencia máxima entre las dos diagonales: en el cruce de ab con pq (convexo: se puede invertir)
+    d1, d2, w0 = Pb - Pa, Pq - Pp, Pp - Pa
+    den = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    okd = np.abs(den) > 1e-12
+    dd = np.where(okd, den, 1.0)
+    s_ = (w0[:, 0] * d2[:, 1] - w0[:, 1] * d2[:, 0]) / dd
+    r_ = (w0[:, 0] * d1[:, 1] - w0[:, 1] * d1[:, 0]) / dd
+    big = okd & (s_ > 0) & (s_ < 1) & (r_ > 0) & (r_ < 1) & \
+        (np.abs((z[a] + s_ * (z[b] - z[a])) - (z[p] + r_ * (z[q] - z[p]))) > dz_max)
+    a, b, p, q = a[big], b[big], p[big], q[big]
+    mask = np.zeros((height, width), bool)
+    if a.size:
+        res = abs(transform.a)
+        quad = np.stack([P[p], P[a], P[q], P[b]], 1)                         # (n, 4, 2)
+        c0 = np.floor((quad[:, :, 0].min(1) + ox - transform.c) / res).astype(np.int64)
+        c1 = np.floor((quad[:, :, 0].max(1) + ox - transform.c) / res).astype(np.int64)
+        r0 = np.floor((transform.f - (quad[:, :, 1].max(1) + oy)) / res).astype(np.int64)
+        r1 = np.floor((transform.f - (quad[:, :, 1].min(1) + oy)) / res).astype(np.int64)
+        nr, nc = r1 - r0 + 1, c1 - c0 + 1
+        cnt = nr * nc
+        qi = np.repeat(np.arange(a.size), cnt)                         # pares (cuadrilátero, celda de su caja)
+        k_ = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
+        rr = r0[qi] + k_ // nc[qi]
+        cc = c0[qi] + k_ % nc[qi]
+        sel = (rr >= 0) & (rr < height) & (cc >= 0) & (cc < width)
+        qi, rr, cc = qi[sel], rr[sel], cc[sel]
+        pt = np.c_[transform.c + (cc + 0.5) * res - ox, transform.f - (rr + 0.5) * res - oy]
+        aa, bb, pp, qq = a[qi], b[qi], p[qi], q[qi]
+        z1 = _two_tri_z(pt, P[aa], P[bb], P[pp], P[qq], z[aa], z[bb], z[pp], z[qq], True)
+        z2 = _two_tri_z(pt, P[aa], P[bb], P[pp], P[qq], z[aa], z[bb], z[pp], z[qq], False)
+        hit = np.isfinite(z1) & np.isfinite(z2) & (np.abs(z1 - z2) > dz_max)
+        mask[rr[hit], cc[hit]] = True
+    return mask, {"aristas": int(len(D)), "cuadrilateros_ambiguos": n_amb, "con_diferencia_mayor": int(a.size)}
+
+
+def _bary_z(pt, v0, v1, v2, z0, z1, z2):
+    e1, e2, w = v1 - v0, v2 - v0, pt - v0
+    det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    ok = np.abs(det) > 1e-14
+    d = np.where(ok, det, 1.0)
+    l1 = (w[:, 0] * e2[:, 1] - w[:, 1] * e2[:, 0]) / d
+    l2 = (e1[:, 0] * w[:, 1] - e1[:, 1] * w[:, 0]) / d
+    l0 = 1 - l1 - l2
+    inside = ok & (l0 >= -1e-9) & (l1 >= -1e-9) & (l2 >= -1e-9)
+    return np.where(inside, l0 * z0 + l1 * z1 + l2 * z2, np.nan)
+
+
+def _two_tri_z(pt, A, B, Pp, Pq, za, zb, zp, zq, diag_ab):
+    """Z en pt con la diagonal ab (triángulos abp, abq) o con la diagonal pq (pqa, pqb)."""
+    if diag_ab:
+        z1 = _bary_z(pt, A, B, Pp, za, zb, zp); z2 = _bary_z(pt, A, B, Pq, za, zb, zq)
+    else:
+        z1 = _bary_z(pt, Pp, Pq, A, zp, zq, za); z2 = _bary_z(pt, Pp, Pq, B, zp, zq, zb)
+    return np.where(np.isfinite(z1), z1, z2)
+
+
+def cell_median(x: np.ndarray, y: np.ndarray, z: np.ndarray, transform, width: int, height: int):
+    """Mediana de Z por celda (NaN sin puntos) y número de puntos por celda."""
+    col = np.floor((x - transform.c) / transform.a).astype(np.int64)
+    row = np.floor((y - transform.f) / transform.e).astype(np.int64)
+    ok = (col >= 0) & (col < width) & (row >= 0) & (row < height)
+    key = row[ok] * width + col[ok]
+    zz = z[ok]
+    o = np.lexsort((zz, key))
+    key, zz = key[o], zz[o]
+    out = np.full(height * width, np.nan)
+    cnt = np.zeros(height * width, np.int64)
+    if key.size:
+        start = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+        n = np.diff(np.r_[start, key.size])
+        lo = zz[start + (n - 1) // 2]
+        hi = zz[start + n // 2]
+        out[key[start]] = 0.5 * (lo + hi)
+        cnt[key[start]] = n
+    return out.reshape(height, width), cnt.reshape(height, width)
+
+
+def unstable_zones(mask: np.ndarray, transform, first_id: int) -> tuple[np.ndarray, list[dict]]:
+    """Componentes de celdas con TIN inestable (H31), con ids a partir de first_id."""
+    res = abs(transform.a)
+    lab, n = ndimage.label(mask, structure=np.ones((3, 3)))
+    zones = []
+    if n:
+        idx = np.arange(1, n + 1)
+        area = np.bincount(lab.ravel(), minlength=n + 1)[1:] * res * res
+        centers = ndimage.center_of_mass(np.ones_like(lab), lab, idx)
+        for k in range(n):
+            r, c = centers[k]
+            zones.append({"id": int(first_id + k + 1), "area_m2": round(float(area[k]), 1), "pendiente_media": None,
+                          "densidad_relativa": None, "tipo": "tin_inestable",
+                          "aviso": "TIN inestable (diagonal ambigua de Delaunay): el MDT puede cambiar > 0,1 m; revisar",
+                          "center": [round(transform.c + (c + 0.5) * transform.a, 2),
+                                     round(transform.f + (r + 0.5) * transform.e, 2)]})
+    return np.where(lab > 0, lab + first_id, 0), zones
+
+
 def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transform, crs_wkt: str | None) -> Path:
     """Capa «escarpe_revision» en el GPKG de huecos (se crea si no existe)."""
     h, w = labels.shape
@@ -418,7 +556,7 @@ def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transf
     layer.CreateField(ogr.FieldDefn("zona_id", ogr.OFTInteger))
     gdal.Polygonize(band, band, layer, 0, [])
     for name, typ in (("area_m2", ogr.OFTReal), ("pendiente_media", ogr.OFTReal),
-                      ("densidad_relativa", ogr.OFTReal), ("aviso", ogr.OFTString)):
+                      ("densidad_relativa", ogr.OFTReal), ("tipo", ogr.OFTString), ("aviso", ogr.OFTString)):
         layer.CreateField(ogr.FieldDefn(name, typ))
     info = {zz["id"]: zz for zz in zones}
     layer.ResetReading()
@@ -428,10 +566,13 @@ def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transf
     for f in list(layer):
         zz = info.get(f.GetField("zona_id"))
         if zz:
-            f.SetField("area_m2", zz["area_m2"]); f.SetField("pendiente_media", zz["pendiente_media"])
-            if zz["densidad_relativa"] is not None:
+            f.SetField("area_m2", zz["area_m2"])
+            if zz.get("pendiente_media") is not None:
+                f.SetField("pendiente_media", zz["pendiente_media"])
+            if zz.get("densidad_relativa") is not None:
                 f.SetField("densidad_relativa", zz["densidad_relativa"])
-            f.SetField("aviso", "escarpe con poco suelo: revisar a mano (CloudCompare o líneas de quiebre)")
+            f.SetField("tipo", zz.get("tipo", "escarpe"))
+            f.SetField("aviso", zz.get("aviso", "escarpe con poco suelo: revisar a mano (CloudCompare o líneas de quiebre)"))
             layer.SetFeature(f)
     layer.CommitTransaction()
     ds = None

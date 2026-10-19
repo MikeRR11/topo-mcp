@@ -274,8 +274,12 @@ Control de huecos del MDT (gap_control=True):
 - tin_max_edge_m: no triangula a través de huecos mayores que esto (m).
 - Todo hueco con acción 'interpolado' recibe cota aunque supere max_fill_px (se rellena con
   la distancia necesaria); el resultado lo informa en gap_control.filled_interpolated_cells.
-Productos extra: *_confianza.tif (distancia en m al punto de suelo más cercano) y
-*_huecos.gpkg (polígonos con área, causa, distancia máxima y acción tomada).
+Productos extra: *_confianza.tif (banda 1: distancia en m al punto de suelo más cercano; banda 2,
+MDT TIN: 1 = celda inestable, H31) y *_huecos.gpkg (polígonos con área, causa, distancia máxima y
+acción tomada; capa escarpe_revision con las zonas de escarpe y las de TIN inestable).
+TIN inestable (H31): celdas cuyo valor cambia > 0,1 m si una perturbación de 0,5 mm invierte la
+diagonal de un cuadrilátero casi cocircular (paredes). Se detectan de forma exhaustiva sobre la
+misma triangulación y se marcan para revisión; el MDT no se modifica.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|

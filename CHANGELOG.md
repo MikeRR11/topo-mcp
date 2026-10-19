@@ -65,6 +65,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
+- **TIN inestable marcado en el MDT (H31):**
+  - las celdas cuyo valor cambia más de 0,1 m si una perturbación de 0,5 mm invierte la diagonal de un cuadrilátero casi cocircular se marcan en la banda 2 de `*_confianza.tif` y como `tipo = tin_inestable` en `escarpe_revision`;
+  - la detección es exhaustiva sobre la triangulación de PDAL: prueba del círculo con margen k·δ·L³, con k = 4 fijado en 4515;
+  - en PNOA 4515, 4512 y 300-4610 se marca el 0,13, 0,09 y 0,04 % de las celdas. Con la perturbación de prueba, ninguna celda sin marcar cambia más de 0,1 m;
+  - el MDT queda idéntico; cuesta unos 13 s por km².
 - **Teselado automático en `process_terrain`** (F3d; `tiling='auto'`, `tile_size_m`, `tile_buffer_m`):
   - si la nube no cabe en la RAM, se procesa por teselas. El plan se decide al principio con la cabecera y la RAM disponible, y con margen: cada tesela con su buffer usa como mucho el 60 %;
   - el reparto se hace en una sola pasada por bloques, con los mismos enteros (H28);

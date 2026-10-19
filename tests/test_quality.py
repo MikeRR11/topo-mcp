@@ -488,3 +488,39 @@ def test_compare_surfaces_full_dod_h25(tmp_path):
     assert r["gain_m3"] == pytest.approx(100 * 0.25 * 1.0, rel=0.05) and r["loss_m3"] == 0
     with rasterio.open(r["significance_raster"]) as ds:
         assert int((ds.read(1) == 1).sum()) == 100
+
+
+def test_h31_tin_ambiguity_marks_all_unstable_cells():
+    """H31: con una perturbación de 0,5 mm, ninguna celda NO marcada cambia más de 0,1 m.
+    Rejilla regular de puntos con una pared de 3 m: cuadriláteros exactamente cocirculares y no coplanares."""
+    import json
+    import pdal
+    from topo_mcp import quality
+    xs, ys = np.meshgrid(np.arange(0, 60, 0.7), np.arange(0, 60, 0.7))
+    x, y = xs.ravel() + 500000.0, ys.ravel() + 4600000.0
+    # Pared de 3 m a 45°: en los cuadrados que corta, una esquina queda alta y tres bajas, y las dos
+    # diagonales dan Z distintas (1,5 m en el centro)
+    z = 100 + 0.02 * (x - 500000) + np.where((x - 500000) + (y - 4600000) > 60.35, 3.0, 0.0)
+    T, w, h = quality.grid_from_bounds(x.min(), y.min(), x.max(), y.max(), 1.0)
+    grid = quality.pdal_grid(x.min(), y.min(), x.max(), y.max(), 1.0)
+
+    import tempfile
+    def tin_raster(xx, yy):
+        a = np.zeros(len(xx), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8")])
+        a["X"], a["Y"], a["Z"] = xx, yy, z
+        with tempfile.TemporaryDirectory() as td:
+            f = str(Path(td) / "t.tif")
+            pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}, {"type": "filters.faceraster", "resolution": 1.0, **grid},
+                                      {"type": "writers.raster", "filename": f, "data_type": "float32", "nodata": -9999}]),
+                          arrays=[a]).execute()
+            with rasterio.open(f) as ds:
+                return ds.read(1)
+    z0 = tin_raster(x, y)
+    mask, info = quality.tin_ambiguous_cells(x, y, z, T, w, h)
+    assert mask.any() and info["cuadrilateros_ambiguos"] > 0
+    rng = np.random.default_rng(3)
+    for _ in range(3):
+        zp = tin_raster(x + rng.uniform(-5e-4, 5e-4, len(x)), y + rng.uniform(-5e-4, 5e-4, len(y)))
+        ok = (z0 != -9999) & (zp != -9999)
+        ok[[0, -1], :] = False; ok[:, [0, -1]] = False   # anillo exterior: el casco convexo cambia (no es H31)
+        assert not (ok & ~mask & (np.abs(z0 - zp) > 0.1)).any()

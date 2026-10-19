@@ -705,8 +705,12 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     - tin_max_edge_m: no triangula a través de huecos mayores que esto (m).
     - Todo hueco con acción 'interpolado' recibe cota aunque supere max_fill_px (se rellena con
       la distancia necesaria); el resultado lo informa en gap_control.filled_interpolated_cells.
-    Productos extra: *_confianza.tif (distancia en m al punto de suelo más cercano) y
-    *_huecos.gpkg (polígonos con área, causa, distancia máxima y acción tomada)."""
+    Productos extra: *_confianza.tif (banda 1: distancia en m al punto de suelo más cercano; banda 2,
+    MDT TIN: 1 = celda inestable, H31) y *_huecos.gpkg (polígonos con área, causa, distancia máxima y
+    acción tomada; capa escarpe_revision con las zonas de escarpe y las de TIN inestable).
+    TIN inestable (H31): celdas cuyo valor cambia > 0,1 m si una perturbación de 0,5 mm invierte la
+    diagonal de un cuadrilátero casi cocircular (paredes). Se detectan de forma exhaustiva sobre la
+    misma triangulación y se marcan para revisión; el MDT no se modifica."""
     params = dict(locals())
     _check_positive(resolution=resolution)
     started = time.time()
@@ -757,6 +761,9 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                        "window_size": 3, **grid})
     result = _execute("create_surface", params, [p], stages, out, started, log=False)
     outputs = [out]
+    unstable = None
+    if kind == "dtm" and method == "tin":
+        unstable, result["tin_stability"] = _tin_h31(p, out, face, resolution)
     declare = not (kind == "dtm" and gap_control)
     if declare:
         with rasterio.open(out) as ds:
@@ -784,7 +791,7 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         if fill_gaps:
             result["filled_cells"] = int((valid1 & ~valid0).sum())
     if kind == "dtm" and gap_control:
-        gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m)
+        gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m, unstable=unstable)
         result["gap_control"] = gc
         outputs += [Path(f) for f in (gc["confidence_raster"], gc["gaps_vector"]) if f]
     result["summary"] = terrain.raster_stats(out)
@@ -792,8 +799,45 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     return result
 
 
+def _tin_h31(cloud: Path, dtm: Path, face: dict, resolution: float):
+    """H31 (ver _tin_h31_arrays) sobre el MDT recién escrito: corrige el ráster y devuelve
+    (máscara de inestables, estadísticas)."""
+    mem = eng.memory_array(cloud)
+    allp = mem if mem is not None else eng.read_cloud(cloud)
+    gpts = allp[allp["Classification"] == 2]
+    with rasterio.open(dtm) as ds:
+        z0 = ds.read(1); T = ds.transform; nod = ds.nodata if ds.nodata is not None else -9999.0
+    z_new, unstable, stats = _tin_h31_arrays(gpts, z0, T, face, resolution, nod)
+    with rasterio.open(dtm, "r+") as ds:
+        ds.write(z_new, 1)
+    return unstable, {**stats, **quality.H31}
+
+
+def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -9999.0):
+    """H31 sobre un MDT TIN (z0 en la rejilla T) y sus puntos de suelo: marca las celdas cuyo valor
+    depende de la diagonal elegida en un cuadrilátero casi cocircular (quality.tin_ambiguous_cells,
+    exhaustivo y determinista). Con H31["median_in_ambiguous"] (desactivado), en las ambiguas con
+    suelo propio el valor pasa a ser la mediana de sus puntos. Devuelve (z, inestables, estadísticas)."""
+    import numpy as np
+    h, w = z0.shape
+    z0 = z0.astype(np.float32)
+    valid0 = z0 != nod
+    amb, info = quality.tin_ambiguous_cells(gpts["X"], gpts["Y"], gpts["Z"], T, w, h)
+    amb &= valid0
+    stabilized = np.zeros_like(amb)
+    if quality.H31["median_in_ambiguous"]:
+        med, cnt = quality.cell_median(gpts["X"], gpts["Y"], gpts["Z"], T, w, h)
+        stabilized = amb & (cnt > 0)
+        z0 = np.where(stabilized, med, z0).astype(np.float32)
+    unstable = amb & ~stabilized
+    stats = {**info, "unstable_cells": int(unstable.sum()), "stabilized_cells_median": int(stabilized.sum()),
+             "unstable_pct": round(100 * float(unstable.sum()) / max(int(valid0.sum()), 1), 4)}
+    return z0, unstable, stats
+
+
 def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: float,
-                       max_interp_dist: float, grids: dict | None = None) -> dict[str, Any]:
+                       max_interp_dist: float, grids: dict | None = None,
+                       unstable: Any = None) -> dict[str, Any]:
     import numpy as np
     from scipy import ndimage
 
@@ -843,9 +887,25 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
     conf = sibling_output(dtm, "confianza", ".tif")
     dist = np.where(an["footprint"], an["dist"], -9999.0)
     quality.write_raster(conf, dist, transform, crs)
+    if unstable is not None:
+        # Banda 2 (H31): 1 = TIN inestable (diagonal ambigua), 0 = estable
+        with rasterio.open(conf) as src_c:
+            prof = src_c.profile
+            b1 = src_c.read(1)
+        prof.update(count=2)
+        with rasterio.open(conf, "w", **prof) as dst:
+            dst.write(b1, 1)
+            dst.write(np.where(an["footprint"], unstable.astype(np.float32), -9999.0).astype(prof["dtype"]), 2)
+            dst.set_band_description(1, "distancia al suelo medido (m)")
+            dst.set_band_description(2, "TIN inestable (1) / estable (0), H31")
     # Escarpes con poco suelo (H15, limitación conocida): no se corrigen, se declaran para revisión.
     sr = quality.steep_review(z, z != nod, an["ground_count"], an["footprint"], transform, an["last_return_min"],
                                an["building_count"])
+    if unstable is not None and unstable.any():
+        ul, uz = quality.unstable_zones(unstable & (z != nod), transform, int(sr["labels"].max()))
+        sr["labels"] = np.where(ul > 0, ul, sr["labels"])
+        sr["zones"] = sr["zones"] + uz
+        sr["stats"]["tin_inestable_poligonos"] = len(uz)
     gaps_path = sibling_output(dtm, "huecos", ".gpkg") if (an["gaps"] or sr["zones"]) else None
     if gaps_path and an["gaps"]:
         quality.write_gaps_vector(gaps_path, an["labels"], an["gaps"], transform,
@@ -1330,6 +1390,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
             steps["noise"] = {"in_memory": True, "tiled": True, "threshold_m": round(noise_thr, 4)}
         app = lasio.Appender(out_cloud, like=p)
         grids, cls_total, refine_tiles, params_used = None, {}, [], None
+        unstable_g = np.zeros((h, w), bool)
         try:
             for k, (t, f, n) in enumerate(zip(tiles, files, npt)):
                 if n == 0:
@@ -1366,7 +1427,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                                               {"type": "writers.raster", "filename": str(tif), "data_type": "float32",
                                                "nodata": -9999}]), arrays=[gpts]).execute()
                     with rasterio.open(tif) as src_t:
-                        z = src_t.read(1)
+                        z = src_t.read(1); tT = src_t.transform
+                    z, unst, _ = _tin_h31_arrays(gpts, z, tT, face, resolution)   # H31, por tesela
+                    unstable_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = unst
                     with rasterio.open(dtm, "r+") as ds:
                         ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))
                     tif.unlink(missing_ok=True)
@@ -1382,7 +1445,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                        "refine_tiles": refine_tiles}
     j.step("MDT: relleno y control de huecos (global)", 0.82, until=0.85)
     filled = terrain.fill_nodata(dtm, 20)
-    gc = _apply_gap_control(out_cloud, dtm, "mask_large", 100.0, 5.0, grids=grids)
+    gc = _apply_gap_control(out_cloud, dtm, "mask_large", 100.0, 5.0, grids=grids, unstable=unstable_g)
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",
