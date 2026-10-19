@@ -295,6 +295,9 @@ Generalización cartográfica (el MDT en disco no se modifica):
 - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
 - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
   de celda; 0 conserva todos (útil si interesan micro-relieves reales como montículos).
+- max_change (m): tope de lo que el suavizado puede apartar una celda del MDT entregado (por
+  defecto 0,5 × interval), para que las curvas no contradigan el MDT. El resultado informa
+  smooth_max_dev_m y el % de celdas recortadas por el tope.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -304,6 +307,7 @@ Generalización cartográfica (el MDT en disco no se modifica):
 | `index_every` | entero | `5` |
 | `smooth_sigma_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
+| `max_change` | número (opcional) | — |
 | `output_format` | `gpkg` \| `dxf` \| `shp` \| `geojson` | `gpkg` |
 | `allow_unknown_crs` | sí/no | `False` |
 

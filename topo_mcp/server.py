@@ -896,6 +896,7 @@ def refine_dtm(dtm: str, despike_threshold: float = 0.0, despike_window: int = 3
 @tool()
 def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_every: int = 5,
                   smooth_sigma_px: float = 1.0, min_closed_length: float | None = None,
+                  max_change: float | None = None,
                   output_format: Literal["gpkg", "dxf", "shp", "geojson"] = "gpkg",
                   allow_unknown_crs: bool = False) -> dict[str, Any]:
     """Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
@@ -903,7 +904,10 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     Generalización cartográfica (el MDT en disco no se modifica):
     - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
     - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
-      de celda; 0 conserva todos (útil si interesan micro-relieves reales como montículos)."""
+      de celda; 0 conserva todos (útil si interesan micro-relieves reales como montículos).
+    - max_change (m): tope de lo que el suavizado puede apartar una celda del MDT entregado (por
+      defecto 0,5 × interval), para que las curvas no contradigan el MDT. El resultado informa
+      smooth_max_dev_m y el % de celdas recortadas por el tope."""
     params = dict(locals())
     started = time.time()
     r = resolve_input(raster)
@@ -912,7 +916,9 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
         with rasterio.open(r) as ds:
             min_closed_length = 10 * abs(ds.res[0])
     out = new_output(r, f"curvas_{interval:g}m", "." + output_format)
-    result = terrain.contours(r, out, interval, base, index_every, smooth_sigma_px, min_closed_length)
+    if max_change is None:
+        max_change = 0.5 * interval
+    result = terrain.contours(r, out, interval, base, index_every, smooth_sigma_px, min_closed_length, max_change)
     result["min_closed_length"] = min_closed_length
     params["min_closed_length"] = min_closed_length
     log_job("make_contours", params, [r], [out], result=result, started=started)

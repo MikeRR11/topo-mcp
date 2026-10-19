@@ -433,3 +433,15 @@ def test_fill_never_outside_footprint_h22(tmp_path, kind, kw):
     assert np.ma.getmaskarray(z)[notch].all(), int((~np.ma.getmaskarray(z))[notch].sum())
     assert fc["masked_outside_footprint_cells"] > 0 and Path(fc["confidence_raster"]).exists()
     assert r["filled_cells"] == fc["filled_inside_footprint_cells"]
+
+
+def test_contour_smoothing_capped_h23(tmp_path):
+    """H23: el suavizado para curvas no aparta ninguna celda más de max_change (por defecto
+    0,5 × intervalo) del MDT entregado; sin tope, un escalón de 3 m se desplaza más."""
+    z = np.full((80, 80), 100.0); z[:, 40:] = 103.0
+    dtm = _box_raster(tmp_path / "escalon.tif", z, res=1.0)
+    capped = s.make_contours(str(dtm), interval=1.0, smooth_sigma_px=2.0)
+    assert capped["smooth_max_change_m"] == 0.5 and capped["smooth_max_dev_m"] <= 0.5 + 1e-3, capped
+    assert capped["smooth_cells_capped_pct"] > 0
+    free = s.make_contours(str(dtm), interval=1.0, smooth_sigma_px=2.0, max_change=100.0)
+    assert free["smooth_max_dev_m"] > 0.5, free

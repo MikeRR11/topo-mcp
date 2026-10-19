@@ -96,7 +96,7 @@ def raster_stats(path: Path) -> dict[str, Any]:
 
 def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
              index_every: int = 5, smooth_sigma_px: float = 0.0,
-             min_closed_length: float = 0.0) -> dict[str, Any]:
+             min_closed_length: float = 0.0, max_change: float | None = None) -> dict[str, Any]:
     """smooth_sigma_px: suavizado gaussiano del MDT (en celdas) solo para generar las curvas;
     el MDT en disco no cambia. min_closed_length: descarta bucles cerrados más cortos (m),
     típicos de rugosidad o micro-relieve que no aporta a la cartografía."""
@@ -105,8 +105,9 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
     if smooth_sigma_px < 0 or min_closed_length < 0:
         raise ToolError("smooth_sigma_px y min_closed_length no pueden ser negativos.")
     src = gdal.Open(str(raster))
+    smooth_stats: dict[str, Any] = {}
     if smooth_sigma_px > 0:
-        src = _smoothed_copy(src, smooth_sigma_px)
+        src = _smoothed_copy(src, smooth_sigma_px, max_change, smooth_stats)
     band = src.GetRasterBand(1)
     zmin, zmax = band.ComputeRasterMinMax(False)
     n_levels = (zmax - zmin) / interval
@@ -169,12 +170,14 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         n_index += int(is_index)
     dst = None
     return {"file": str(out), "contours": n, "index_contours": n_index,
-            "dropped_small_loops": dropped, "smooth_sigma_px": smooth_sigma_px,
+            "dropped_small_loops": dropped, "smooth_sigma_px": smooth_sigma_px, **smooth_stats,
             "interval": interval, "z_range": [round(zmin, 3), round(zmax, 3)]}
 
 
-def _smoothed_copy(src, sigma: float):
-    """Copia en memoria del ráster con suavizado gaussiano que respeta las celdas sin dato."""
+def _smoothed_copy(src, sigma: float, max_change: float | None = None, stats: dict | None = None):
+    """Copia en memoria del ráster con suavizado gaussiano que respeta las celdas sin dato. Con
+    max_change, el suavizado no aparta ninguna celda más de max_change del original (H23); en stats
+    se informa la desviación máxima y el % de celdas recortadas por el tope."""
     from scipy.ndimage import gaussian_filter
 
     band = src.GetRasterBand(1)
@@ -186,6 +189,16 @@ def _smoothed_copy(src, sigma: float):
     den = gaussian_filter(valid.astype("float64"), sigma, mode="nearest")
     with np.errstate(invalid="ignore", divide="ignore"):
         smooth = np.where(valid & (den > 0), num / den, nodata if nodata is not None else np.nan)
+    ok = valid & (den > 0)
+    raw_dev = np.where(ok, smooth - arr, 0.0)
+    if max_change is not None and max_change > 0:
+        smooth = np.where(ok, arr + np.clip(raw_dev, -max_change, max_change), smooth)
+    if stats is not None:
+        dev = np.where(ok, smooth - arr, 0.0)
+        stats.update({"smooth_max_change_m": max_change,
+                      "smooth_max_dev_m": round(float(np.abs(dev).max()), 3) if ok.any() else 0.0,
+                      "smooth_cells_capped_pct": round(100 * float((np.abs(raw_dev) > (max_change or np.inf))[ok].mean()), 2)
+                      if ok.any() else 0.0})
     mem = gdal.GetDriverByName("MEM").Create("", src.RasterXSize, src.RasterYSize, 1, gdal.GDT_Float32)
     mem.SetGeoTransform(src.GetGeoTransform())
     mem.SetProjection(src.GetProjection())
