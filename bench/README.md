@@ -29,7 +29,19 @@ Cada tesela se procesa **desde la nube con todas las clases a 1** (el ruido de l
 
 ## Línea base oficial
 
-**Vigente desde H20: `results/20261016_211331_actual.json`** (commit `537eab1`, árbol limpio). Es la referencia para las vecinas de Axelsson, E1/E2 y el holdout.
+**Vigente desde H28: `results/20261019_101343_actual.json`** (commit `12cf3a8`, árbol limpio). Antes de H28, la nube clasificada se escribía con otro offset y desplazaba todas las X −0,5 mm.
+
+Comparada con la base anterior (211331, que sigue en la tabla de abajo):
+- la clasificación es idéntica;
+- los agregados del MDT interior cambian ≤ 0,2 mm (sesgo, NMAD, p95), y como mucho 1,3 mm en un tramo de pendiente (RMSE con > 150 % en 4515);
+- 4512 gana 18 celdas válidas;
+- por celda, el 0,2 % (4512) y el 0,8 % (4515) de las celdas cambian más de 1 mm, con un máximo de 0,36 m y 4,9 m en paredones: medio milímetro cambia la triangulación del TIN.
+
+Como algún valor supera 1 mm, la base se reemitió. Para las vecinas de Axelsson, E0 y la prueba de Zaragoza vale la base anterior, 211331.
+
+### Base anterior a H28: `results/20261016_211331_actual.json`
+
+Commit `537eab1`, árbol limpio. Es la referencia de las vecinas de Axelsson, E0 y la prueba de Zaragoza.
 
 | Tesela | Kappa | Interior: p95 | > 1 m | Cobertura | Medidas: celdas / p95 | Interpoladas: celdas / p95 / > 1 m | Tipo II h > 1 m (bilineal) |
 |---|---|---|---|---|---|---|---|
