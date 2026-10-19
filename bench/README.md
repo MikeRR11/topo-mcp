@@ -306,6 +306,60 @@ Bases: `20261019_101343_actual` (4512 y 4515), `20261019_103654_actual` (4614 y 
 - **E-below no corrige H30 en 300-4610.** El ruido del CNIG (clase 7) tomado como suelo sigue en unos 14 800–15 100 puntos (17,9–18,2 % del ruido de referencia) en las cuatro corridas. Ese ruido está muy cerca del terreno: p50 de −0,14 m y 13 900 puntos a ≤ 0,3 m del MDT de referencia. *Below surface* (ztol 0,05 m, limit 3) no lo distingue del suelo. Es otra forma de H30, no la de pozos profundos.
 - El sesgo de población del criterio «interpoladas sin empeorar» (aviso de método a la dirección) sigue sin cambios: el criterio declarado no se ha tocado.
 
+## Árbitro LightGBM (fase de calidad 2, paso 2): EXPERIMENTAL, vetado en la primera corrida
+
+`bench/arbiter.py` (`prepare` → `features` → `ceiling` → `cv`) aplica la especificación de la dirección técnica (docstring del módulo). Validación cruzada dejando fuera un grupo de teselas adyacentes (`datasets.json["pliegues_ml"]`): se entrena con 8 teselas y se puntúa la principal del pliegue. LightGBM es determinista (semilla fija), con 400 rondas, umbral 0,5 y un máximo de 1,5 M de candidatos por tesela.
+
+**Techo (suelo del CNIG dentro de los candidatos, umbral ≥ 99 %): NO se cumple en montaña.**
+
+| Tesela | Techo | Candidatos |
+|---|---|---|
+| 4512 | 98,45 % | 50 % |
+| 262-4512 | 97,44 % | 37 % |
+| 4515 | 98,30 % | 39 % |
+| 261-4514 | 98,17 % | 33 % |
+| 672-4614 · 4614 | 99,15 · 99,68 % | 57 · 80 % |
+| 4667 · 715-4667 | 99,84 · 99,77 % | 93 · 86 % |
+| 300-4610 · 4610 | 99,45 · 99,55 % | 71 · 84 % |
+
+En montaña, el suelo que falta está sobre todo **por encima** de la superficie de SMRF (p50 2,8–5,3 m; p90 5,7–28 m): son escarpes que SMRF no capta (H15). Alrededor de un tercio está por debajo de −0,5 m. Ni con la banda −1…+5 m se pasa de ~99,1 %. Por eso la corrida es **informativa**.
+
+**Resultado** (`results/20261019_134522_arbitro_lgbm.json`; bases como en el paso 1):
+
+| Tesela | Tipo I | Tipo I en 0–15 % | Tipo I en 100–150 % | Kappa | Veto (límite) | MDT medidas p95 | MDT interpoladas p95 |
+|---|---|---|---|---|---|---|---|
+| 4512 | 16,1 → 6,11 % | 14,19 → 2,87 % | 44,6 → 34,8 % | 0,833 → 0,913 | **999** (791) | 0,170 → 0,157 m | 0,616 → 0,471 m |
+| 4515 | 13,5 → 6,36 % | 8,77 → 1,46 % | 42,0 → 31,6 % | 0,867 → 0,926 | **4811** (2751) | 0,167 → 0,145 m | 1,303 → 1,095 m |
+| 4614 | 10,6 → 1,53 % | 8,25 → 0,75 % | 50,7 → 37,1 % | 0,787 → 0,943 | **527** (163) | 0,0441 → 0,0441 m | 0,638 → 0,505 m |
+| 4667 | 5,5 → 0,94 % | 4,03 → 0,50 % | 56,2 → 32,1 % | 0,767 → 0,915 | **351** (79) | 0,0321 → 0,0326 m | 0,539 → 0,502 m |
+| 300-4610 | 15,7 → 1,56 % | 13,66 → 0,90 % | 41,5 → 26,5 % | 0,766 → 0,928 | **1013** (187) | 0,0836 → 0,0916 m | 0,528 → 0,440 m |
+
+Criterios declarados:
+
+| Criterio | Resultado |
+|---|---|
+| Veto en todas | NO (en las 5) |
+| Tipo I en > 100 % de pendiente ≤ 15 % o −20 pp | NO (−10…−15 pp; solo 4667, −24 pp) |
+| Llano de 300-4610 −50 % | SÍ (−93 %) |
+| MDT medidas sin empeorar | NO en 300-4610 ni 4667 |
+| MDT interpoladas sin empeorar | p95 mejora en todas; > 1 m empeora en 4667 |
+| Inferencia < 60 s | NO (84–125 s, casi todo en los rasgos) |
+
+- **Diagnóstico del veto.** Los puntos nuevos de comisión a > 1 m son **vegetación media del CNIG (clase 4) promovida a suelo**, con h sobre la envolvente de p50 1,0–1,25 m.
+- Una restricción física, «solo se promueve con h_env ≤ 0,2 m», dejaría el veto en 63 (4667), 147 (300-4610) y 332 (4512) y conservaría el 81–87 % del suelo recuperado. Está deducida **a posteriori** con estos pliegues: no se aplica sin declararla y confirmarla en una evaluación nueva.
+- **Importancias** (ganancia media):
+
+  | Rasgo | Ganancia |
+  |---|---|
+  | h_env | 0,58 |
+  | h_smrf | 0,23 |
+  | rugosidad | 0,06 |
+  | z − zmin a 1 m | 0,02 |
+  | Resto | ≤ 0,016 cada uno; NDVI 0,011 |
+
+  El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
+- **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
+
 ## Verificaciones de equivalencia
 
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.
