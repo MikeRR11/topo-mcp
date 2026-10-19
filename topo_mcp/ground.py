@@ -69,7 +69,8 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
     if algorithm == "envelope":
         sk = envelope_steep_keep if envelope_steep_keep is not None else ENVELOPE_DEFAULTS["steep_keep"]
         return _refine_envelope(arr, cell, threshold, pit_threshold, steep_keep=sk,
-                                seed_rank=int(ENVELOPE_DEFAULTS.get("seed_rank") or 0))
+                                seed_rank=int(ENVELOPE_DEFAULTS.get("seed_rank") or 0),
+                                below=dict(ENVELOPE_DEFAULTS) if ENVELOPE_DEFAULTS.get("below_surface") else None)
     if algorithm != "axelsson":
         raise ValueError(f"algoritmo de refinamiento desconocido: {algorithm!r}")
     given = {"slope_k": slope_k, "threshold_cap": threshold_cap, "steep_slope": steep_slope,
@@ -103,7 +104,41 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
 # seed_rank (EXPERIMENTAL, H30): semilla = el seed_rank-ésimo punto más bajo de la celda (0 = el mínimo,
 # el comportamiento histórico). Con ruido bajo sin marcar, el mínimo hunde la envolvente unos
 # centímetros y con refine_threshold pequeño se recorta suelo bueno en llano.
-ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None, "seed_rank": 0}
+# below_surface (EXPERIMENTAL, E-below, H30/H32): limpieza de semillas al estilo TerraScan «Below surface»
+# / LP360: por cada semilla, plano por mínimos cuadrados con sus below_k semillas vecinas; se descarta si
+# queda por debajo más de máx(below_limit × media|residuo| de los vecinos, below_ztol); below_passes pasadas.
+ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None, "seed_rank": 0, "below_surface": False,
+                                     "below_k": 25, "below_limit": 3.0, "below_ztol": 0.05, "below_passes": 2}
+
+
+def _below_surface(x: np.ndarray, y: np.ndarray, z: np.ndarray, k: int, limit: float, ztol: float,
+                   passes: int) -> np.ndarray:
+    """Máscara de semillas que se conservan tras la limpieza «Below surface» (E-below)."""
+    keep = np.ones(x.size, bool)
+    for _ in range(max(1, passes)):
+        idx = np.flatnonzero(keep)
+        if idx.size <= k + 3:
+            break
+        kk = min(k, idx.size - 1)
+        _, nb = cKDTree(np.c_[x[idx], y[idx]]).query(np.c_[x[idx], y[idx]], k=kk + 1, workers=-1)
+        nb = idx[nb[:, 1:]]                                   # sin la propia semilla
+        dx, dy = x[nb] - x[idx, None], y[nb] - y[idx, None]   # plano centrado en la semilla
+        zn = z[nb]
+        Sxx, Sxy, Syy = (dx * dx).sum(1), (dx * dy).sum(1), (dy * dy).sum(1)
+        Sx, Sy, n = dx.sum(1), dy.sum(1), np.full(idx.size, float(kk))
+        Sxz, Syz, Sz = (dx * zn).sum(1), (dy * zn).sum(1), zn.sum(1)
+        A = np.stack([np.stack([Sxx, Sxy, Sx], -1), np.stack([Sxy, Syy, Sy], -1), np.stack([Sx, Sy, n], -1)], -2)
+        rhs = np.stack([Sxz, Syz, Sz], -1)
+        ok = np.abs(np.linalg.det(A)) > 1e-9
+        coef = np.zeros((idx.size, 3))
+        coef[ok] = np.linalg.solve(A[ok], rhs[ok][..., None])[..., 0]
+        res_n = zn - (coef[:, :1] * dx + coef[:, 1:2] * dy + coef[:, 2:3])
+        tol = np.maximum(limit * np.abs(res_n).mean(1), ztol)
+        drop = ok & (z[idx] - coef[:, 2] < -tol)
+        if not drop.any():
+            break
+        keep[idx[drop]] = False
+    return keep
 
 AXELSSON_DEFAULTS: dict[str, Any] = {
     "slope_k": 0.0,               # t = threshold + k·s·L (k > 0: umbral adaptado a la pendiente)
@@ -128,7 +163,8 @@ AXELSSON_DEFAULTS: dict[str, Any] = {
 # --------------------------------------------------------------------------- envolvente (histórico)
 
 def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_threshold: float,
-                     steep_keep: float | None = None, seed_rank: int = 0) -> dict[str, Any]:
+                     steep_keep: float | None = None, seed_rank: int = 0,
+                     below: dict | None = None) -> dict[str, Any]:
     cls = arr["Classification"]
     g = np.flatnonzero(cls == 2)
     if g.size < 10:
@@ -161,6 +197,13 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     med = ndimage.median_filter(filled, size=5, mode="nearest").ravel()
     pit_seed = z[seeds] < med[sk] - pit_threshold
     good = seeds[~pit_seed]
+    below_info = {}
+    if below:
+        keep = _below_surface(x[good], y[good], z[good], int(below["below_k"]), float(below["below_limit"]),
+                              float(below["below_ztol"]), int(below["below_passes"]))
+        below_info = {"below_surface_seeds_removed": int((~keep).sum()),
+                      **{k: below[k] for k in ("below_k", "below_limit", "below_ztol", "below_passes")}}
+        good = good[keep]
     if good.size < 3:
         return {"applied": False, "reason": "semillas insuficientes"}
 
@@ -192,7 +235,7 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     new[g[low]] = 7
     arr["Classification"] = new
     return {"applied": True, "algorithm": "envelope", "cell_m": cell, "threshold_m": threshold,
-            "pit_threshold_m": pit_threshold, "seed_rank": seed_rank, **kept,
+            "pit_threshold_m": pit_threshold, "seed_rank": seed_rank, **below_info, **kept,
             "ground_before": int(g.size), "ground_after": int(g.size - high.sum() - low.sum()),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(low.sum()),
             "pit_seeds": int(pit_seed.sum()), "seeds": int(good.size)}

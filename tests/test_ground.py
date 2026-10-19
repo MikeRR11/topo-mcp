@@ -166,3 +166,27 @@ def test_envelope_seed_rank_h30():
     lost_a = int(((a["Classification"] != 2) & ~low).sum())
     lost_b = int(((b["Classification"] != 2) & ~low).sum())
     assert info["seed_rank"] == 1 and lost_b < 0.6 * lost_a, (lost_a, lost_b)   # 239 -> 131 con esta semilla
+
+
+def test_envelope_below_surface_seeds_ebelow():
+    """E-below: con puntos bajos AISLADOS (0,2 %, su escenario de diseño), la limpieza «Below surface» de
+    las semillas evita parte del hundimiento; en una ladera limpia del 60 % no quita semillas. Con una
+    capa baja generalizada (>= 0,5 % de puntos bajos: muchas semillas hundidas a la vez) no detecta nada,
+    porque ninguna semilla destaca frente a sus vecinas: medido, 239 -> 237 puntos perdidos."""
+    a = ground_array("flat", seed=7)
+    rng = np.random.default_rng(7)
+    low = rng.uniform(size=len(a)) < 0.002
+    a["Z"][low] -= 0.12
+    b = a.copy()
+    ground.refine(a, threshold=0.10)
+    ground.ENVELOPE_DEFAULTS["below_surface"] = True
+    try:
+        info = ground.refine(b, threshold=0.10)
+        c = ground_array("valley", seed=8, slope=0.6)
+        info_slope = ground.refine(c)
+    finally:
+        ground.ENVELOPE_DEFAULTS["below_surface"] = False
+    lost_a = int(((a["Classification"] != 2) & ~low).sum())
+    lost_b = int(((b["Classification"] != 2) & ~low).sum())
+    assert info["below_surface_seeds_removed"] > 0 and lost_b < 0.8 * lost_a, (lost_a, lost_b, info)   # 188 -> 126
+    assert info_slope["below_surface_seeds_removed"] < 0.01 * info_slope["seeds"], info_slope
