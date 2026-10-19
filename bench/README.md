@@ -205,6 +205,22 @@ Lectura:
 - **H13 queda confirmado:** con la nube en bruto, la elección automática da `llano`, no `urbano`.
 - **H7 queda confirmado:** `inspect_cloud` informa `crs.vertical = null`, pero no avisa de que el tipo de altura no está declarado.
 
+## Barrido de llano (H26): vetado, limitación documentada
+
+Barrido de `slope` {0,10; 0,15; 0,20} × `refine_threshold` {0,10; 0,15; 0,25} con el perfil `llano`, en 4667 (Huesca) y 4614 (Zaragoza, ya usada como prueba y pasada a calibración). Resultados en `results/20261019_llano_barrido.json`.
+
+**Las 8 alternativas quedan vetadas.** La más cercana, `refine_threshold` 0,15, queda en +23 / +16 % (13 y 22 puntos más sobre bases de 56 y 136). Mejora el tipo I (5,5 → 3,2 % y 10,6 → 7,0 %), pero empeora las celdas interpoladas (> 1 m: 1,46 → 1,67 % y 1,43 → 1,70 %). No es una victoria clara aunque el veto se relajara. Subir el `slope` de SMRF mete bordes de edificios como suelo: el veto sube entre +87 % y +2486 %.
+
+H26 se cierra como limitación documentada, con la opción `refine_threshold=0.15` para el usuario (`docs/parametros.md`). La prueba independiente de Lleida se corre solo con V1 y V1-ag; V2 y V2-ag no aplican.
+
+## Regla de veto para barridos futuros (declarada el 2026-10-19)
+
+Desde ahora, en barridos nuevos (no en los ya hechos ni en Lleida), una configuración queda vetada si
+
+> conteo de tipo II con h > 1 m > base × 1,05 + 20 × área en km²
+
+**Motivo:** en teselas llanas la base es pequeña (56 y 136 puntos por km² en el barrido de llano), y el +5 % equivale a 3–7 puntos, por debajo del ruido de la métrica. El término absoluto de 20 puntos/km² absorbe ese ruido. En montaña, con bases de miles de puntos, apenas cambia nada.
+
 ## Verificaciones de equivalencia
 
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.

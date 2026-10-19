@@ -171,6 +171,10 @@ Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 
   II de 8,7 % a 2,3 %) pero rechaza suelo en laderas (tipo I de 2,8 % a 9,5 %; el 70 % con
   pendiente > 150 %): revisa los escarpes (diagnostico_H1_4515.md). Usa refine_threshold mayor
   (0,25-0,3) si el suelo real es muy rugoso (pedregales, cultivos en surco).
+  En llano con taludes (perfil llano, refine_threshold 0,10), refine_threshold=0,15 recupera
+  la mitad del suelo perdido en los taludes (tipo I con pendiente 15-100 %: -7 a -9 pp en PNOA
+  Huesca/Zaragoza) a cambio de más vegetación aceptada y peores celdas interpoladas (> 1 m:
+  1,46 -> 1,67 %). No es el valor por defecto (bench/results/20261019_llano_barrido.json).
 - refine_algorithm (EXPERIMENTAL, no recomendado para entregables): None/'envelope' = el
   refinamiento descrito arriba (por defecto). 'axelsson' = grupos de puntos bajos, prueba de
   pozos con plano local (respeta vaguadas), densificación progresiva del TIN y salvaguarda de

@@ -253,8 +253,8 @@
     ]
    },
    "outputs": {
-    "cloud": "D:\\MICHAEL ROJAS\\Dream\\pnoa_cat\\bench_cache\\topo_out\\4512_bruta_ruido_bf21a9e8_suelo_smrf.laz",
-    "dtm": "D:\\MICHAEL ROJAS\\Dream\\pnoa_cat\\bench_cache\\topo_out\\4512_bruta_ruido_bf21a9e8_suelo_smrf_dtm_1m.tif"
+    "cloud": "<DATA>/pnoa_cat/bench_cache/topo_out/4512_bruta_ruido_bf21a9e8_suelo_smrf.laz",
+    "dtm": "<DATA>/pnoa_cat/bench_cache/topo_out/4512_bruta_ruido_bf21a9e8_suelo_smrf_dtm_1m.tif"
    }
   },
   {
@@ -500,8 +500,8 @@
     ]
    },
    "outputs": {
-    "cloud": "D:\\MICHAEL ROJAS\\Dream\\pnoa_cat\\bench_cache\\topo_out\\4515_bruta_ruido_bf21a9e8_suelo_smrf.laz",
-    "dtm": "D:\\MICHAEL ROJAS\\Dream\\pnoa_cat\\bench_cache\\topo_out\\4515_bruta_ruido_bf21a9e8_suelo_smrf_dtm_1m.tif"
+    "cloud": "<DATA>/pnoa_cat/bench_cache/topo_out/4515_bruta_ruido_bf21a9e8_suelo_smrf.laz",
+    "dtm": "<DATA>/pnoa_cat/bench_cache/topo_out/4515_bruta_ruido_bf21a9e8_suelo_smrf_dtm_1m.tif"
    }
   }
  ]

@@ -2,7 +2,7 @@
  "date": "2026-10-16T19:05:45",
  "note": "Concordancia con la clasificación del CNIG, no exactitud absoluta. Las métricas de MDT del barrido offline usan un TIN scipy (sin relleno ni control de huecos) y solo son comparables entre sí y con 'offline_envelope'; las del arnés oficial usan create_surface.",
  "baseline_oficial": {
-  "file": "D:\\MICHAEL ROJAS\\Dream\\topo-mcp\\bench\\results\\20261016_152637_actual_rescored_rescored.json",
+  "file": "<DATA>/topo-mcp/bench/results/20261016_152637_actual_rescored_rescored.json",
   "config": "actual",
   "tiles": {
    "4512": {
@@ -43927,7 +43927,7 @@
   "nota": "refground_in_class = clase de entrada (tras SMRF) de los puntos de suelo CNIG dentro de la mancha; refground_out_class = clase final. MDT de referencia: topo_out/*_dtm_1m.tif"
  },
  "ganadora_arnes_oficial": {
-  "file": "D:\\MICHAEL ROJAS\\Dream\\topo-mcp\\bench\\results\\20261016_190337_montana_axelsson.json",
+  "file": "<DATA>/topo-mcp/bench/results/20261016_190337_montana_axelsson.json",
   "config": "montana_axelsson",
   "commit": {
    "hash": "659d6eabbc3204042f136b57c4555f5598ff0a29",

@@ -13,6 +13,7 @@ from topo_mcp import env  # noqa: E402
 env.configure()
 import numpy as np  # noqa: E402
 import pdal  # noqa: E402
+from benchpaths import resolve  # noqa: E402
 
 
 def classes(p):
@@ -26,7 +27,7 @@ for ta in A["tiles"]:
     tb = next((t for t in B["tiles"] if t["tile"] == ta["tile"]), None)
     if tb is None:  # tesela que solo está en A
         continue
-    ca, cb = classes(ta["outputs"]["cloud"]), classes(tb["outputs"]["cloud"])
+    ca, cb = classes(str(resolve(ta["outputs"]["cloud"]))), classes(str(resolve(tb["outputs"]["cloud"])))
     noise_a, noise_b = np.isin(ca, (7, 18)), np.isin(cb, (7, 18))
     print(json.dumps({"tile": ta["tile"], "points": len(ca), "same_count": len(ca) == len(cb),
                       "ground_diff": int(((ca == 2) != (cb == 2)).sum()),

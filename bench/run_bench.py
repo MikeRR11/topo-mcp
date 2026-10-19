@@ -40,6 +40,8 @@ from rasterio.windows import from_bounds  # noqa: E402
 from topo_mcp import server as s  # noqa: E402
 
 BENCH = Path(__file__).resolve().parent
+sys.path.insert(0, str(BENCH))
+from benchpaths import portable, resolve  # noqa: E402  (rutas «<DATA>/...» en los resultados)
 REF_GROUND, REF_NONGROUND = (2,), (3, 4, 5)       # 1, 7 y 12 (solape sin depurar) no se usan
 BORDER_M = 25
 # H11: el MDT propio y el de referencia deben compartir rejilla (misma transformación y tamaño).
@@ -247,7 +249,7 @@ def run_tile(tile: dict, cfg: dict, cache: Path) -> dict:
     return {"tile": tile["name"], "holdout": bool(tile.get("holdout")), "profile": g.get("profile"), "seconds": round(time.time() - t0, 1), "timings": timings,
             "ground_parameters": g.get("parameters"), "refine": g.get("refine"),
             **score(src, ref_dtm, Path(g["output"]), Path(d["output"])),
-            "outputs": {"cloud": g["output"], "dtm": d["output"], "ref_dtm": str(ref_dtm)}}
+            "outputs": {"cloud": portable(g["output"]), "dtm": portable(d["output"]), "ref_dtm": portable(ref_dtm)}}
 
 
 def score(src: Path, ref_dtm: Path, cloud: Path, dtm: Path) -> dict:
@@ -379,10 +381,10 @@ def rescore(result_json: Path) -> None:
     datasets = {t["name"]: t for t in ds["tiles"]}
     cache = Path(ds.get("cache_dir", BENCH / "cache"))
     for t in res["tiles"]:
-        ref_dtm = Path(t["outputs"].get("ref_dtm") or cache / REF_DTM.format(t["tile"]))
+        ref_dtm = resolve(t["outputs"].get("ref_dtm") or cache / REF_DTM.format(t["tile"]))
         t.update(score(Path(datasets[t["tile"]]["reference_cloud"]), ref_dtm,
-                       Path(t["outputs"]["cloud"]), Path(t["outputs"]["dtm"])))
-        t["outputs"]["ref_dtm"] = str(ref_dtm)
+                       resolve(t["outputs"]["cloud"]), resolve(t["outputs"]["dtm"])))
+        t["outputs"]["ref_dtm"] = portable(ref_dtm)
         _print(t)
     res["rescored"] = datetime.now().isoformat(timespec="seconds")
     res["rescored_commit"] = git_state()
