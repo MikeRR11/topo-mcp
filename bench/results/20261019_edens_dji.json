@@ -1,0 +1,49 @@
+{
+ "edens_cap10": {
+  "tipo_I_pct": 23.85,
+  "tipo_II_5_6_pct": 2.21,
+  "clase1_autores_como_suelo_pct": 54.15,
+  "suelo_smrf": 21877785,
+  "refinado_quita_pct": 41.6,
+  "suelo_final": 12784284,
+  "seed_cap_cells": 5850,
+  "below_removed": null
+ },
+ "edens_cap10_below": {
+  "tipo_I_pct": 23.64,
+  "tipo_II_5_6_pct": 2.23,
+  "clase1_autores_como_suelo_pct": 54.37,
+  "suelo_smrf": 21877785,
+  "refinado_quita_pct": 41.4,
+  "suelo_final": 12829389,
+  "seed_cap_cells": 5850,
+  "below_removed": 37
+ },
+ "referencia_T2_base": {
+  "tipo_I_pct": 62.14,
+  "tipo_II_5_6_pct": 0.1,
+  "refinado_quita_pct": 78.3,
+  "suelo_final": 4741629
+ },
+ "altura_suelo_nuevo_sobre_MDT_autores_2024": {
+  "todo": {
+   "puntos": 8074347,
+   "p50_m": 0.057,
+   "abs_le_0_1_pct": 85.4,
+   "abs_le_0_3_pct": 99.9,
+   "gt_1m_pct": 0.0
+  },
+  "clase1_autores": {
+   "puntos": 4617938,
+   "p50_m": 0.066,
+   "abs_le_0_3_pct": 100.0
+  },
+  "clase5_autores": {
+   "puntos": 418585,
+   "p50_m": 0.125,
+   "abs_le_0_3_pct": 99.0,
+   "gt_0_5m_pct": 0.06
+  }
+ },
+ "nota": "Informativa: recorte de 160 m de StREAM Lab L1 (no es prueba independiente). Referencia: clasificación de los autores."
+}
