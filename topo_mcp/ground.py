@@ -70,6 +70,7 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
         sk = envelope_steep_keep if envelope_steep_keep is not None else ENVELOPE_DEFAULTS["steep_keep"]
         return _refine_envelope(arr, cell, threshold, pit_threshold, steep_keep=sk,
                                 seed_rank=int(ENVELOPE_DEFAULTS.get("seed_rank") or 0),
+                                seed_cap=ENVELOPE_DEFAULTS.get("seed_cap"),
                                 below=dict(ENVELOPE_DEFAULTS) if ENVELOPE_DEFAULTS.get("below_surface") else None)
     if algorithm != "axelsson":
         raise ValueError(f"algoritmo de refinamiento desconocido: {algorithm!r}")
@@ -108,7 +109,25 @@ def refine(arr: np.ndarray, cell: float = 2.0, threshold: float = 0.15,
 # / LP360: por cada semilla, plano por mínimos cuadrados con sus below_k semillas vecinas; se descarta si
 # queda por debajo más de máx(below_limit × media|residuo| de los vecinos, below_ztol); below_passes pasadas.
 ENVELOPE_DEFAULTS: dict[str, Any] = {"steep_keep": None, "seed_rank": 0, "below_surface": False,
-                                     "below_k": 25, "below_limit": 3.0, "below_ztol": 0.05, "below_passes": 2}
+                                     "below_k": 25, "below_limit": 3.0, "below_ztol": 0.05, "below_passes": 2,
+                                     "seed_cap": None}
+# seed_cap (EXPERIMENTAL, E-dens, H32): en celdas con más de seed_cap puntos de suelo, la semilla es el mínimo
+# de una submuestra DETERMINISTA de seed_cap puntos (los de menor hash de GpsTime/X/Y). El mínimo de n puntos se
+# hunde con n (simulación de la DT, σ 3,5 cm: -6,6 cm con n = 20, -11,6 cm con n = 1200); el de 10, ~-5,4 cm.
+
+
+def _point_hash(arr: np.ndarray, idx: np.ndarray) -> np.ndarray:
+    """Hash determinista (splitmix64) de (GpsTime, X, Y) cuantizados; sin estado ni aleatoriedad."""
+    names = arr.dtype.names
+    h = np.zeros(idx.size, dtype=np.uint64)
+    with np.errstate(over="ignore"):
+        for name, q in (("GpsTime", 1e6), ("X", 1e3), ("Y", 1e3)):
+            if name in names:
+                v = np.round(arr[name][idx].astype(np.float64) * q).astype(np.int64).view(np.uint64)
+                h ^= v + np.uint64(0x9E3779B97F4A7C15) + (h << np.uint64(6)) + (h >> np.uint64(2))
+                h ^= h >> np.uint64(30); h *= np.uint64(0xBF58476D1CE4E5B9)
+                h ^= h >> np.uint64(27); h *= np.uint64(0x94D049BB133111EB); h ^= h >> np.uint64(31)
+    return h
 
 
 def _below_surface(x: np.ndarray, y: np.ndarray, z: np.ndarray, k: int, limit: float, ztol: float,
@@ -164,7 +183,7 @@ AXELSSON_DEFAULTS: dict[str, Any] = {
 
 def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_threshold: float,
                      steep_keep: float | None = None, seed_rank: int = 0,
-                     below: dict | None = None) -> dict[str, Any]:
+                     below: dict | None = None, seed_cap: int | None = None) -> dict[str, Any]:
     cls = arr["Classification"]
     g = np.flatnonzero(cls == 2)
     if g.size < 10:
@@ -179,6 +198,20 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     # 1) Semilla = punto más bajo de cada celda (posición real)
     order = np.lexsort((z, key))
     first = np.r_[True, key[order][1:] != key[order][:-1]]
+    capped_cells = 0
+    if seed_cap:
+        # E-dens: en celdas con más de seed_cap puntos, mínimo de los seed_cap de menor hash (determinista)
+        K = int(seed_cap)
+        hsh = _point_hash(arr, g)
+        oh = np.lexsort((hsh, key))
+        fh = np.r_[True, key[oh][1:] != key[oh][:-1]]
+        start_h = np.flatnonzero(fh); cnt = np.diff(np.r_[start_h, oh.size])
+        rank = np.arange(oh.size) - np.repeat(start_h, cnt)
+        sub = oh[rank < K]                                    # submuestra: <= K puntos por celda
+        osub = sub[np.lexsort((z[sub], key[sub]))]
+        fs = np.r_[True, key[osub][1:] != key[osub][:-1]]
+        order, first = osub, fs
+        capped_cells = int((cnt > K).sum())
     if seed_rank > 0:   # el seed_rank-ésimo más bajo de cada celda (o el último si tiene menos puntos)
         start = np.flatnonzero(first)
         count = np.diff(np.r_[start, order.size])
@@ -235,7 +268,9 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     new[g[low]] = 7
     arr["Classification"] = new
     return {"applied": True, "algorithm": "envelope", "cell_m": cell, "threshold_m": threshold,
-            "pit_threshold_m": pit_threshold, "seed_rank": seed_rank, **below_info, **kept,
+            "pit_threshold_m": pit_threshold, "seed_rank": seed_rank,
+            **({"seed_cap": int(seed_cap), "seed_cap_cells": capped_cells} if seed_cap else {}),
+            **below_info, **kept,
             "ground_before": int(g.size), "ground_after": int(g.size - high.sum() - low.sum()),
             "removed_above_envelope": int(high.sum()), "removed_as_pits": int(low.sum()),
             "pit_seeds": int(pit_seed.sum()), "seeds": int(good.size)}

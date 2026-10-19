@@ -259,5 +259,39 @@
     },
     "dtm": {},
     "_nota": "E-seed (H30): envelope con semilla = 2.º punto más bajo de la celda; resto igual"
+  },
+  "edens_cap10": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "seed_cap": 10
+    },
+    "dtm": {},
+    "_nota": "E-dens (H32): semilla = mínimo de una submuestra determinista de 10 puntos por celda"
+  },
+  "eboth_cap10_below": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "seed_cap": 10,
+      "below_surface": true
+    },
+    "dtm": {},
+    "_nota": "E-dens + E-below (informativa)"
+  },
+  "ebelow": {
+    "noise": {},
+    "ground": {
+      "profile": "auto"
+    },
+    "envelope": {
+      "below_surface": true
+    },
+    "dtm": {},
+    "_nota": "E-below (H30): limpieza de semillas Below surface"
   }
 }

@@ -190,3 +190,23 @@ def test_envelope_below_surface_seeds_ebelow():
     lost_b = int(((b["Classification"] != 2) & ~low).sum())
     assert info["below_surface_seeds_removed"] > 0 and lost_b < 0.8 * lost_a, (lost_a, lost_b, info)   # 188 -> 126
     assert info_slope["below_surface_seeds_removed"] < 0.01 * info_slope["seeds"], info_slope
+
+
+def test_envelope_seed_cap_dense_edens():
+    """E-dens (H32): en una nube densa (300 pts/m², ruido 3,5 cm) el mínimo por celda de 2 m se hunde y
+    el refinado de 0,10 m recorta suelo bueno; con seed_cap = 10 se pierde mucho menos. Determinista:
+    dos corridas dan el mismo resultado."""
+    a = ground_array("flat", seed=9, size=30.0, density=300.0)
+    rng = np.random.default_rng(9)
+    a["Z"] += rng.normal(0, 0.035, len(a))
+    b, c = a.copy(), a.copy()
+    ground.refine(a, threshold=0.10)
+    ground.ENVELOPE_DEFAULTS["seed_cap"] = 10
+    try:
+        info = ground.refine(b, threshold=0.10)
+        ground.refine(c, threshold=0.10)
+    finally:
+        ground.ENVELOPE_DEFAULTS["seed_cap"] = None
+    lost_a, lost_b = int((a["Classification"] != 2).sum()), int((b["Classification"] != 2).sum())
+    assert info["seed_cap_cells"] > 0 and lost_b < 0.5 * lost_a, (lost_a, lost_b)
+    assert np.array_equal(b["Classification"], c["Classification"])
