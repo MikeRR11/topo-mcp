@@ -133,3 +133,26 @@ def test_run_pipeline_guards(data):
     assert out.exists() and out.parent == output_dir(data["base"]) and res["points_processed"] == 100
     with pytest.raises(ToolError):                            # no se escapa de topo_out
         s.run_pipeline([{"type": "readers.las", "filename": base}, {"type": "writers.las", "filename": "../fuera.las"}])
+
+
+def test_process_terrain_in_memory_equals_steps(tmp_path):
+    """F3b: process_terrain en memoria da la misma nube y el mismo MDT que el flujo paso a paso,
+    y no deja arrays registrados al terminar."""
+    import laspy
+    import numpy as np
+    import rasterio
+    from topo_mcp import pdal_engine as eng
+    src = make(tmp_path / "f3b.laz", seed=3)
+    r = json.loads(s.process_terrain(str(src), resolution=1.0, contour_interval=2.0)[1])
+    assert r["noise"]["in_memory"] and eng.memory_array(src) is None
+    assert eng.memory_array(r["products"]["cloud_classified"]) is None
+    noise = s.clean_noise(str(src))
+    ground = s.classify_ground(noise["output"], profile=r["terrain"]["profile"])
+    dtm = s.create_surface(ground["output"], kind="dtm", resolution=1.0)
+    a, b = laspy.read(r["products"]["cloud_classified"]), laspy.read(ground["output"])
+    for d in ("X", "Y", "Z", "classification"):
+        assert np.array_equal(np.asarray(getattr(a, d)), np.asarray(getattr(b, d))), d
+    with rasterio.open(r["products"]["dtm"]) as x, rasterio.open(dtm["output"]) as y:
+        assert x.transform == y.transform and x.crs == y.crs and x.crs is not None
+        assert np.array_equal(x.read(1), y.read(1))
+    assert r["ground_classes"] == ground["classes"]

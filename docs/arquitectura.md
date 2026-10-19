@@ -94,6 +94,8 @@ terreno_huecos.laz
             └─ …_dtm_1m_refinado.tif  (+ _refinado_cambios.tif / .png)
 ```
 
+Ese es el flujo paso a paso. `process_terrain` lleva la nube en memoria de ruido a MDT (F3b) y no escribe la nube de ruido, así que su cadena es más corta: `terreno.laz` → `terreno_suelo_smrf.laz` → `terreno_suelo_smrf_dtm_1m.tif`. El ruido detectado queda en el resultado (`noise`) y en `jobs.jsonl`.
+
 | Herramienta | Sufijo | Extensión |
 |---|---|---|
 | `reproject` | `crs_<CRS>`, sin `:` y con `+` como `_` (p. ej. `crs_EPSG9377_11513`) | `.laz` / `.las` / `.copc.laz` |

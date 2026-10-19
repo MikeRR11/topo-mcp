@@ -60,6 +60,10 @@ GROUND_KEYS = ("method", "cell", "slope", "window", "threshold", "scalar", "csf_
 
 
 def _sample(path: Path, target: int = 1_500_000) -> np.ndarray:
+    from .pdal_engine import memory_array
+    mem = memory_array(path)
+    if mem is not None:  # igual que filters.decimation: uno de cada 'step', empezando por el primero
+        return mem[::max(1, int(len(mem) // target))], int(len(mem))
     head = pdal.Pipeline(json.dumps([reader_for(path)])).quickinfo
     n = next(iter(head.values())).get("num_points", target)
     step = max(1, int(n // target))

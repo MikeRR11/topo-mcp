@@ -43,9 +43,12 @@ ACTION_LABELS = {0: "medido", 1: "interpolado", 2: "enmascarado"}
 # --------------------------------------------------------------------------- rejillas
 
 def _points_xy_class(cloud: Path) -> np.ndarray:
-    pipe = pdal.Pipeline(json.dumps([reader_for(cloud)]))
-    pipe.execute()
-    a = pipe.arrays[0]
+    from .pdal_engine import memory_array
+    a = memory_array(cloud)
+    if a is None:
+        pipe = pdal.Pipeline(json.dumps([reader_for(cloud)]))
+        pipe.execute()
+        a = pipe.arrays[0]
     keep = (a["Classification"] != 7) & (a["Classification"] != 18)
     return a[keep]
 

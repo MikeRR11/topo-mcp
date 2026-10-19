@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -162,17 +165,98 @@ def list_stages(contains: str = "") -> list[dict[str, str]]:
             if contains.lower() in d["name"].lower() and d["name"] not in BLOCKED_STAGES]
 
 
+# --------------------------------------------------------------------------- nubes en memoria (F3b)
+# process_terrain encadena ruido -> suelo -> MDT. Dentro de memory_scope(), una nube que un paso
+# acaba de calcular se registra con keep_in_memory(ruta, array) y los pasos siguientes la toman de
+# memoria en lugar de releer el archivo: pipelines que empiezan por un lector de esa ruta,
+# class_counts, la huella y el análisis de huecos, y el muestreo de perfiles. Fuera de un ámbito
+# no cambia nada. El registro es por hilo: un trabajo concurrente nunca ve los arrays de otro.
+_MEM = threading.local()
+
+
+def _mem() -> dict[str, Any]:
+    if not hasattr(_MEM, "arrays"):
+        _MEM.arrays, _MEM.scopes = {}, []
+    return _MEM.arrays
+
+
+def _mem_key(path: Any) -> str:
+    return os.path.normcase(str(Path(path).resolve()))
+
+
+@contextmanager
+def memory_scope():
+    arrays = _mem()
+    _MEM.scopes.append({})
+    try:
+        yield
+    finally:
+        for k, prev in _MEM.scopes.pop().items():
+            if prev is None:
+                arrays.pop(k, None)
+            else:
+                arrays[k] = prev
+
+
+def keep_in_memory(path: Any, arr) -> bool:
+    """Registra el array de la nube 'path' en el ámbito activo (no hace nada sin ámbito)."""
+    arrays = _mem()
+    if not _MEM.scopes:
+        return False
+    k = _mem_key(path)
+    _MEM.scopes[-1].setdefault(k, arrays.get(k))
+    arrays[k] = arr
+    return True
+
+
+def memory_array(path: Any):
+    arrays = _mem()
+    return arrays.get(_mem_key(path)) if arrays else None
+
+
+def _memory_source(stages: list[dict[str, Any]]):
+    """(ruta, array) si el pipeline empieza por el único lector y su archivo está en memoria."""
+    if not stages or not stages[0].get("type", "").startswith("readers.") or "filename" not in stages[0]:
+        return None
+    if any(st.get("type", "").startswith("readers.") for st in stages[1:]) or set(stages[0]) - {"type", "filename"}:
+        return None  # varios lectores u opciones del lector (override_srs, count...): se lee el archivo
+    arr = memory_array(stages[0]["filename"])
+    return (Path(stages[0]["filename"]), arr) if arr is not None else None
+
+
+def _pipeline(stages: list[dict[str, Any]]):
+    src = _memory_source(stages)
+    if src is None:
+        return pdal.Pipeline(json.dumps(stages)), None
+    return pdal.Pipeline(json.dumps(stages[1:]), arrays=[src[1]]), src[0]
+
+
+def _stamp_crs(stages: list[dict[str, Any]], source: Path) -> None:
+    """Con un array como entrada PDAL no conoce el CRS: se lo asigna a los rásteres escritos."""
+    import rasterio
+    crs = srs_of_cloud(source)
+    if crs is None:
+        return
+    for st in stages:
+        if st.get("type") in ("writers.raster", "writers.gdal") and Path(st["filename"]).exists():
+            with rasterio.open(st["filename"], "r+") as ds:
+                if ds.crs is None:
+                    ds.crs = rasterio.crs.CRS.from_wkt(crs.to_wkt())
+
+
 def run(stages: list[dict[str, Any]], allowed_out: Path | None = None,
         keep_arrays: bool = False) -> dict[str, Any]:
     warnings = validate_pipeline(stages, allowed_out)
-    pipe = pdal.Pipeline(json.dumps(stages))
+    pipe, mem_src = _pipeline(stages)
     try:
-        if not keep_arrays and pipe.streamable:
+        if not keep_arrays and mem_src is None and pipe.streamable:
             count = pipe.execute_streaming(chunk_size=1_000_000)
         else:
             count = pipe.execute()
     except RuntimeError as e:
         raise ToolError(f"PDAL falló: {e}") from e
+    if mem_src is not None:
+        _stamp_crs(stages, mem_src)
     return {"points": int(count), "warnings": warnings, "pipeline": pipe,
             "log": pipe.log.strip() if pipe.log else ""}
 
@@ -270,7 +354,16 @@ def summarize_output(path: Path) -> dict[str, Any]:
         return {"file": str(path), "error": str(e)}
 
 
+def class_counts_array(cls) -> dict[str, int]:
+    import numpy as np
+    u, c = np.unique(np.asarray(cls), return_counts=True)
+    return {f"{int(k)} {ASPRS_CLASSES.get(int(k), 'Usuario')}": int(v) for k, v in zip(u, c)}
+
+
 def class_counts(path: Path) -> dict[str, int]:
+    arr = memory_array(path)
+    if arr is not None:
+        return class_counts_array(arr["Classification"])
     stages = [reader_for(path), {"type": "filters.stats", "dimensions": "Classification",
                                  "count": "Classification"}]
     pipe = pdal.Pipeline(json.dumps(stages))
@@ -304,12 +397,14 @@ def read_cloud(path: Path):
 def read_arrays(stages: list[dict[str, Any]]):
     """Ejecuta un pipeline sin escritor y devuelve (array numpy, metadatos)."""
     validate_pipeline(stages)
-    pipe = pdal.Pipeline(json.dumps(stages))
+    pipe, mem_src = _pipeline(stages)
     try:
         pipe.execute()
     except RuntimeError as e:
         raise ToolError(f"PDAL falló: {e}") from e
-    return pipe.arrays[0], pipe.metadata["metadata"]
+    # Con un array de entrada no hay metadatos del lector: se leen de la cabecera (un punto)
+    meta = reader_metadata(mem_src) if mem_src is not None else pipe.metadata["metadata"]
+    return pipe.arrays[0], meta
 
 
 def run_on_array(stages: list[dict[str, Any]], arr) -> Any:

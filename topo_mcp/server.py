@@ -147,7 +147,9 @@ def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
     """Metadatos de una nube de puntos: número de puntos, extensión, CRS, densidad,
     dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por clase ASPRS.
     heights: tipo de altura (elipsoidal, normal_COLGVD2023, geoide_global, otra_gravedad o
-    no_declarado) con su evidencia y un aviso. Solo informa: nunca asigna ni convierte el tipo de
+    no_declarado) con su evidencia y un aviso. Con DJI Terra y sin vertical declarada añade
+    tipo_probable=elipsoidal (Geoid=Default ⇒ elipsoidal, heurístico); si la cabecera declara la
+    vertical, manda la cabecera. Solo informa: nunca asigna ni convierte el tipo de
     altura; si falta, pregúntalo al usuario."""
     p = resolve_input(path)
     qi = eng.quickinfo(p)
@@ -261,14 +263,7 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
         j = progress.current()
         j.step("Leyendo la nube", 0.02)
         arr = eng.read_cloud(p)
-        j.step("Ruido estadístico (paralelo)", 0.25)
-        info = noise.statistical(arr, int(mean_k), float(multiplier))
-        stages = [{"type": "filters.elm"}] if low_points else []
-        if remove:
-            stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
-        if stages:
-            j.step("Puntos bajos (ELM)" if low_points else "Filtrando", 0.55)
-            arr = eng.run_on_array(stages, arr)
+        arr, info, stages = _noise_statistical(arr, mean_k, multiplier, low_points, remove)
         out = _out_cloud(p, "limpia" if remove else "ruido", output_format)
         j.step("Escribiendo la nube", 0.75)
         n = eng.write_array(arr, out, like=p)
@@ -298,6 +293,20 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
     if not remove:
         result["classes"] = eng.class_counts(out)
     return result
+
+
+def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, remove: bool):
+    """Ruido estadístico (+ ELM) sobre un array en memoria: (array, info, etapas PDAL)."""
+    j = progress.current()
+    j.step("Ruido estadístico (paralelo)", 0.25)
+    info = noise.statistical(arr, int(mean_k), float(multiplier))
+    stages = [{"type": "filters.elm"}] if low_points else []
+    if remove:
+        stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
+    if stages:
+        j.step("Puntos bajos (ELM)" if low_points else "Filtrando", 0.55)
+        arr = eng.run_on_array(stages, arr)
+    return arr, info, stages
 
 
 @tool()
@@ -524,9 +533,10 @@ def classify_ground(path: str,
         meta = eng.reader_metadata(p)  # con varios lectores PDAL mezcla los metadatos
     j.step("Escribiendo la nube", 0.85)
     n = eng.write_array(arr, out, meta, like=p)
+    eng.keep_in_memory(out, arr)  # solo dentro de un flujo (process_terrain, F3b)
     j.output(out)
     result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
-              "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts(out),
+              "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts_array(arr["Classification"]),
               "parameters": gp}
     if profile_info:
         result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
@@ -1107,6 +1117,9 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     contour_smooth_px y min_closed_length controlan la generalización de curvas (ver make_contours).
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
     sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
+    La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
+    clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
+    idéntico al flujo paso a paso, y el ruido se informa en noise.
     Devuelve la imagen del MDT con curvas y la lista de productos."""
     params = dict(locals())
     started = time.time()
@@ -1116,7 +1129,21 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     steps: dict[str, Any] = {}
     cloud = str(p)
     j = progress.current()
-    j.step("Analizando el terreno", 0.0)
+    # F3b: la nube se lee una vez y pasa en memoria por ruido -> suelo -> MDT; solo se escribe la
+    # nube clasificada (la de ruido ya no es un producto intermedio en disco).
+    with eng.memory_scope():
+        return _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile,
+                                     ground, remove_noise, ground_method, slope, window, contour_format,
+                                     contour_smooth_px, min_closed_length, allow_unknown_crs, allow_large)
+
+
+def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile, ground,
+                          remove_noise, ground_method, slope, window, contour_format, contour_smooth_px,
+                          min_closed_length, allow_unknown_crs, allow_large) -> list[Any]:
+    j.step("Leyendo la nube", 0.0)
+    arr = eng.read_cloud(p)
+    eng.keep_in_memory(p, arr)
+    j.step("Analizando el terreno", 0.02)
     suggestion = profiles.suggest(p)
     if profile != "auto":
         suggestion["profile"] = profile
@@ -1133,8 +1160,13 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     else:
         if remove_noise:
             j.step("Limpieza de ruido", 0.03, until=0.2)
-            steps["noise"] = clean_noise(cloud, output_format="laz", allow_large=allow_large)
-            cloud = steps["noise"]["output"]
+            # Mismo criterio y valores por defecto que clean_noise (statistical + ELM), en memoria
+            t0 = time.time()
+            arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False)
+            eng.keep_in_memory(p, arr)  # classify_ground lee de memoria la nube con el ruido marcado
+            steps["noise"] = {"in_memory": True, "statistical": info, "pipeline": nstages,
+                              "classes": eng.class_counts_array(arr["Classification"]),
+                              "seconds": round(time.time() - t0, 1)}
         j.step("Clasificación de suelo", 0.2, until=0.45)
         steps["ground"] = classify_ground(cloud, profile=suggestion["profile"], allow_large=allow_large, method=ground_method,
                                           slope=slope, window=window, allow_unknown_crs=allow_unknown_crs)
@@ -1167,6 +1199,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         "folder": str(output_dir(p)),
     }
+    if "noise" in steps:
+        summary["noise"] = {k: v for k, v in steps["noise"].items() if k != "pipeline"}
     log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],
             result=summary, started=started)
     return [img, json.dumps(summary, ensure_ascii=False, default=str)]

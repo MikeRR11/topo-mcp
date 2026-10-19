@@ -447,6 +447,9 @@ análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curva
 contour_smooth_px y min_closed_length controlan la generalización de curvas (ver make_contours).
 No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
 sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
+La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
+clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
+idéntico al flujo paso a paso, y el ruido se informa en noise.
 Devuelve la imagen del MDT con curvas y la lista de productos.
 
 | Parámetro | Tipo | Por defecto |

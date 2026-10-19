@@ -59,6 +59,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
+- `process_terrain` en memoria (F3b): la nube se lee una vez y pasa por ruido → suelo → MDT sin archivos intermedios. Se escribe solo la nube clasificada (`<nombre>_suelo_<método>.laz`; antes `<nombre>_ruido_suelo_<método>.laz` más la nube de ruido). En PNOA 300-4610 pasa de 74,3 a 55,6 s, con nube, MDT, confianza y huecos idénticos al flujo anterior. Registro por hilo y con ámbito (`pdal_engine.memory_scope`): fuera de `process_terrain` nada cambia.
 - `classify_above_ground` (H29): 556 → 111 s en PNOA 4512, con clasificación idéntica punto a punto.
   - Planaridad y normal en una sola consulta k-NN multihilo (`features.py`, cKDTree) en lugar de `filters.covariancefeatures` + `filters.normal`: 145 → 23 s. Planaridad igual a PDAL a < 1e-7. NormalZ difiere > 1e-6 en 192 de 5 M de puntos (máx. 3,5e-5, vecindades casi degeneradas), sin cambio en la máscara planar.
   - Ojo: el `knn = 20` de PDAL usa el punto y 20 vecinas (21 puntos); se replica igual.
