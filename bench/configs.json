@@ -149,5 +149,95 @@
     "above_ground": {},
     "dtm": {},
     "_nota": "como el flujo completo: classify_above_ground antes del MDT (bajo edificios se interpola)"
+  },
+  "llano_s010_r010": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.1,
+      "refine_threshold": 0.1
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano (referencia: llano actual)"
+  },
+  "llano_s010_r015": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.1,
+      "refine_threshold": 0.15
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s010_r025": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.1,
+      "refine_threshold": 0.25
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s015_r010": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.15,
+      "refine_threshold": 0.1
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s015_r015": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.15,
+      "refine_threshold": 0.15
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s015_r025": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.15,
+      "refine_threshold": 0.25
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s020_r010": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.2,
+      "refine_threshold": 0.1
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s020_r015": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.2,
+      "refine_threshold": 0.15
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
+  },
+  "llano_s020_r025": {
+    "noise": {},
+    "ground": {
+      "profile": "llano",
+      "slope": 0.2,
+      "refine_threshold": 0.25
+    },
+    "dtm": {},
+    "_nota": "barrido H26 de llano"
   }
 }
