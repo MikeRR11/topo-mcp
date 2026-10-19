@@ -59,6 +59,10 @@ LGB_PARAMS = {"objective": "binary", "learning_rate": 0.05, "num_leaves": 63, "m
               "feature_fraction": 0.9, "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 1.0,
               "seed": 20261019, "deterministic": True, "force_col_wise": True, "verbose": -1, "num_threads": 0}
 N_ROUNDS = 400
+# τ (declarado por la DT el 2026-10-19, tras la 1.ª corrida vetada): un punto que «actual» NO tenía como suelo
+# solo se PROMUEVE a suelo si su altura sobre la envolvente es <= TAU_M (= refine_threshold del perfil, 0,15 m).
+# Degradar suelo a no suelo no está limitado.
+TAU_M = 0.15
 TRAIN_CAP = 1_500_000  # candidatos por tesela para entrenar (submuestra determinista)
 CFG_ACTUAL = {"ground": {"profile": "auto"}}
 CFG_SMRF = {"ground": {"profile": "auto", "refine_ground": False}}
@@ -100,7 +104,7 @@ def _noise_cloud(tile: dict, cache: Path) -> Path:
     return noise_path
 
 
-def prepare(names: list[str] | None = None) -> None:
+def prepare(names: list[str] | None = None, force: bool = False) -> None:
     ds, tiles, cache = _datasets()
     (cache / "arbitro").mkdir(parents=True, exist_ok=True)
     mp = _manifest_path(cache)
@@ -110,7 +114,7 @@ def prepare(names: list[str] | None = None) -> None:
         t = tiles[name]
         if t.get("_excluida"):
             raise SystemExit(f"{name}: tesela excluida (reservada o prueba independiente)")
-        if name in man and all(resolve(man[name][k]).exists() for k in ("noise", "smrf", "actual")):
+        if not force and name in man and all(resolve(man[name][k]).exists() for k in ("noise", "smrf", "actual")):
             continue
         t0 = time.time()
         noise = _noise_cloud(t, cache)
@@ -329,7 +333,7 @@ def _train_sample(y: np.ndarray, cap: int) -> np.ndarray:
     return ok[np.linspace(0, len(ok) - 1, cap).astype(np.int64)]
 
 
-def cv(threshold: float = 0.5) -> None:
+def cv(threshold: float = 0.5, tau: float | None = TAU_M) -> None:
     import laspy
     import lightgbm as lgb
     ds, tiles, cache = _datasets()
@@ -338,7 +342,8 @@ def cv(threshold: float = 0.5) -> None:
     data = {n: np.load(cache / "arbitro" / f"{n}_rasgos.npz") for f in folds.values() for n in f}
     res = {"date": datetime.now().isoformat(timespec="seconds"), "commit": rb.git_state(), "config": "arbitro_lgbm",
            "config_values": {"band": BAND, "features": FEATURES, "lgb": LGB_PARAMS, "rounds": N_ROUNDS,
-                             "train_cap": TRAIN_CAP, "threshold": threshold, "k_cap": K_CAP, "nb_r": NB_R, "folds": folds},
+                             "train_cap": TRAIN_CAP, "threshold": threshold, "tau_m": tau, "k_cap": K_CAP, "nb_r": NB_R,
+                             "folds": folds},
            "note": "Árbitro LightGBM, validación cruzada dejando un grupo fuera; se puntúa la tesela principal del pliegue.",
            "tiles": [], "importancias": {}}
     imp = np.zeros(len(FEATURES))
@@ -362,7 +367,12 @@ def cv(threshold: float = 0.5) -> None:
         las = laspy.read(str(resolve(man[main]["actual"])))
         cls = np.asarray(las.classification).copy()
         idx = d["idx"]
-        cls[idx] = np.where(p >= threshold, 2, np.where(cls[idx] == 2, 1, cls[idx]))
+        was_ground = cls[idx] == 2
+        to_ground = p >= threshold
+        if tau is not None:   # τ: solo se promueve lo que está cerca de la envolvente
+            h_env = d["X"][:, FEATURES.index("h_env")]
+            to_ground &= was_ground | (h_env <= tau)
+        cls[idx] = np.where(to_ground, 2, np.where(was_ground, 1, cls[idx]))
         las.classification = cls
         out = cache / "arbitro" / f"{main}_arbitro.laz"
         las.write(str(out))
@@ -416,7 +426,7 @@ def main() -> None:
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     if a.step == "prepare":
-        prepare(a.tiles)
+        prepare(a.tiles, a.force)
     elif a.step == "features":
         features(a.tiles, a.force)
     elif a.step == "ceiling":
