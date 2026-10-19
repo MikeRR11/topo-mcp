@@ -302,12 +302,13 @@ def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, re
     j = progress.current()
     j.step("Ruido estadístico (paralelo)", 0.25)
     info = noise.statistical(arr, int(mean_k), float(multiplier), threshold=threshold, origin=origin)
-    stages = [{"type": "filters.elm"}] if low_points else []
+    stages = [{"type": "filters.elm", "cell": 10.0}] if low_points else []
+    if low_points:
+        j.step("Puntos bajos (ELM)", 0.55)
+        arr = eng.run_anchored(stages[0], arr, 10.0)   # H33: rejilla de ELM anclada
     if remove:
         stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
-    if stages:
-        j.step("Puntos bajos (ELM)" if low_points else "Filtrando", 0.55)
-        arr = eng.run_on_array(stages, arr)
+        arr = eng.run_on_array(stages[-1:], arr)
     return arr, info, stages
 
 
@@ -499,19 +500,21 @@ def classify_ground(path: str,
         stages.append({"type": "filters.pmf", "cell_size": cell, "slope": slope,
                        "max_window_size": window, "max_distance": threshold, "where": not_noise})
     out = _out_cloud(p, f"suelo_{method}", output_format)
-    if not refine_ground and not nb_files:
-        stages.append(eng.writer_for(out))
-        result = _execute("classify_ground", params, [p], stages, out, started)
-        result["classes"] = eng.class_counts(out)
-        result["parameters"] = gp
-        if profile_info:
-            result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
-        return result
-
-    _check_positive(refine_cell=refine_cell, refine_threshold=refine_threshold, pit_threshold=pit_threshold)
+    if refine_ground:
+        _check_positive(refine_cell=refine_cell, refine_threshold=refine_threshold, pit_threshold=pit_threshold)
     j.pipeline(stages)
     j.step(f"Filtro de suelo {method.upper()}", 0.05, until=0.7)
-    arr, meta = eng.read_arrays(stages)
+    gstage = stages[-1]
+    arr, meta = eng.read_arrays(stages[:-1])
+    if method in ("smrf", "pmf"):
+        # H33: rejilla de SMRF/PMF anclada a la red de su celda (centinelas; ver eng.run_anchored)
+        c = arr["Classification"]
+        cand = (c != 7) & (c != 18)
+        if last_returns_only and {"NumberOfReturns", "ReturnNumber"} <= set(arr.dtype.names):
+            cand &= (arr["NumberOfReturns"] <= 1) | (arr["ReturnNumber"] == arr["NumberOfReturns"])
+        arr = eng.run_anchored(gstage, arr, float(cell), cand)
+    else:
+        arr = eng.run_on_array([gstage], arr)
     refine_info = None
     before = arr["Classification"].copy() if (refine_ground and nb_files) else None
     if refine_ground:

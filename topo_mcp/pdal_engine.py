@@ -421,6 +421,35 @@ def run_on_array(stages: list[dict[str, Any]], arr) -> Any:
     return pipe.arrays[0]
 
 
+def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
+    """H33: filters.smrf / filters.pmf / filters.elm anclan su rejilla al mínimo (x, y) de los puntos
+    que procesan (con 'where', solo los que lo cumplen): desplazar ese mínimo 0,5 m cambiaba la clase
+    de suelo del ~5 % de los puntos. Se añaden dos centinelas que cumplen el filtro en floor(min/cell)·cell,
+    cada uno en la MISMA celda que el punto más al oeste / más al sur y con Z muy por encima de la nube:
+    fijan el origen en la red de la celda sin cambiar el mínimo de ninguna celda. Nunca pueden ser
+    suelo (se comprueba) y se quitan del resultado. candidates: máscara de los puntos que cumplen
+    el 'where' del filtro (None = todos)."""
+    import numpy as np
+    ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
+    if ci.size == 0:
+        return run_on_array([stage], arr)
+    x, y = arr["X"][ci], arr["Y"][ci]
+    iw, isth = int(np.argmin(x)), int(np.argmin(y))
+    ax, ay = np.floor(x[iw] / cell) * cell, np.floor(y[isth] / cell) * cell
+    ztop = float(np.max(arr["Z"])) + 1000.0
+    s = arr[[ci[iw], ci[isth]]].copy()          # mismos retornos y clase que puntos candidatos
+    s["X"] = [ax, x[isth]]
+    s["Y"] = [y[iw], ay]
+    s["Z"] = ztop
+    out = run_on_array([stage], np.concatenate([arr, s]))
+    sent = out["Z"] >= ztop - 1e-3
+    if int(sent.sum()) != 2:
+        raise ToolError("Anclaje de la rejilla: no se recuperaron los centinelas.")
+    if (out["Classification"][sent] == 2).any():
+        raise ToolError("Anclaje de la rejilla: un centinela quedó como suelo (no debería ocurrir).")
+    return out[~sent]
+
+
 def reader_metadata(path: Path) -> dict[str, Any]:
     """Metadatos del lector de un archivo (escala, formato, CRS) leyendo un solo punto."""
     r = {**reader_for(path), "count": 1}

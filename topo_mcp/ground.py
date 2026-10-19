@@ -189,7 +189,9 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
     if g.size < 10:
         return {"applied": False, "reason": "menos de 10 puntos de suelo"}
     x, y, z = arr["X"][g], arr["Y"][g], arr["Z"][g]
-    x0, y0 = x.min(), y.min()
+    # H33: rejilla anclada a múltiplos de la celda (como H11), no al mínimo de los datos: el resultado
+    # no depende del recorte de la nube y el teselado (F3d) reproduce el procesamiento completo.
+    x0, y0 = np.floor(x.min() / cell) * cell, np.floor(y.min() / cell) * cell
     ix = np.floor((x - x0) / cell).astype(np.int64)
     iy = np.floor((y - y0) / cell).astype(np.int64)
     w, h = int(ix.max()) + 1, int(iy.max()) + 1
@@ -241,11 +243,21 @@ def _refine_envelope(arr: np.ndarray, cell: float, threshold: float, pit_thresho
         return {"applied": False, "reason": "semillas insuficientes"}
 
     # 3) Envolvente TIN de las semillas evaluada en cada punto de suelo
-    tri = Delaunay(np.c_[x[good], y[good]])
-    ez = LinearNDInterpolator(tri, z[good])(x, y)
+    # Coordenadas locales (origen anclado): con UTM, Qhull resolvía los cuadriláteros casi
+    # cocirculares de la rejilla de semillas según el conjunto completo, y quitar 0,5 m del borde
+    # cambiaba ~14 000 puntos en toda la tesela (H33). Centradas, 0 cambios a > 16 m del borde.
+    # Además, perturbación determinista de 1 µm por semilla (hash de sus propias coordenadas): en
+    # rejillas casi regulares hay cuadriláteros EXACTAMENTE cocirculares, cuya diagonal Qhull elige
+    # según el conjunto; con los puntos en posición general la triangulación de Delaunay es única.
+    xl, yl = x - x0, y - y0
+    hs = _point_hash(arr, g[good])
+    jx = ((hs & np.uint64(0xFFFFF)).astype(np.float64) / 0xFFFFF - 0.5) * 2e-6
+    jy = (((hs >> np.uint64(20)) & np.uint64(0xFFFFF)).astype(np.float64) / 0xFFFFF - 0.5) * 2e-6
+    tri = Delaunay(np.c_[xl[good] + jx, yl[good] + jy])
+    ez = LinearNDInterpolator(tri, z[good])(xl, yl)
     out = ~np.isfinite(ez)
     if out.any():  # fuera del casco convexo de las semillas
-        ez[out] = NearestNDInterpolator(np.c_[x[good], y[good]], z[good])(x[out], y[out])
+        ez[out] = NearestNDInterpolator(np.c_[xl[good], yl[good]], z[good])(xl[out], yl[out])
     res = z - ez
 
     low = res < -pit_threshold

@@ -59,7 +59,8 @@ def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: i
         # Superficie inferior local: mínimo de los puntos NO atípicos en celdas de 5 m (3×3 celdas).
         # Ruido bajo = por debajo de esa superficie; el resto (dosel disperso, aves, nubes) es alto.
         cell = 5.0
-        x0, y0 = (xyz[:, 0].min(), xyz[:, 1].min()) if origin is None else origin
+        mx, my = (xyz[:, 0].min(), xyz[:, 1].min()) if origin is None else origin
+        x0, y0 = np.floor(mx / cell) * cell, np.floor(my / cell) * cell   # H33: anclada a la red de 5 m
         ix = ((xyz[:, 0] - x0) // cell).astype(np.int64); iy = ((xyz[:, 1] - y0) // cell).astype(np.int64)
         w, h = int(ix.max()) + 1, int(iy.max()) + 1
         zmin = np.full((h, w), np.inf)
