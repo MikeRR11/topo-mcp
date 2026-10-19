@@ -281,6 +281,31 @@ Desde ahora, en barridos nuevos (no en los ya hechos ni en Lleida), una configur
 
 **Motivo:** en teselas llanas la base es pequeña (56 y 136 puntos por km² en el barrido de llano), y el +5 % equivale a 3–7 puntos, por debajo del ruido de la métrica. El término absoluto de 20 puntos/km² absorbe ese ruido. En montaña, con bases de miles de puntos, apenas cambia nada.
 
+## E-dens (H32) y E-below (H30): EXPERIMENTALES, vetadas (fase de calidad 2, paso 1)
+
+- **E-dens:** semilla de la envolvente = mínimo de una submuestra determinista de 10 puntos por celda (`ENVELOPE_DEFAULTS["seed_cap"] = 10`; hash splitmix64 de GpsTime/X/Y).
+- **E-below:** limpieza de semillas al estilo *Below surface* de TerraScan (`below_surface`: k = 25, limit 3, ztol 0,05 m, 2 pasadas).
+
+Protocolo declarado por la dirección técnica el 2026-10-19:
+- **eficacia** en 300-4610 (calibración de H30, Cataluña 2022, vecina de Lleida);
+- **no regresión** en 4512, 4515, 4614 y 4667;
+- gana la variante que pase el veto (regla nueva, `compare_configs.py --veto-abs 20`) en las 5 teselas y más reduzca el tipo I en 300-4610.
+
+Bases: `20261019_101343_actual` (4512 y 4515), `20261019_103654_actual` (4614 y 4667) y `20261019_125254_actual` (300-4610).
+
+| Variante | Veto (conteo / límite) en 4512 · 4515 · 4667 · 4614 · 300-4610 | 300-4610: tipo I total / en 0–15 % | Quita el refinado | MDT medidas p95 · interpoladas p95 / > 1 m |
+|---|---|---|---|---|
+| actual | 734 · 2601 · 56 · 136 · 159 | 15,72 / 13,66 % | 25,4 % | 0,0836 · 0,528 m / 1,59 % |
+| E-dens (`20261019_114753`, `125410`) | **806/791** · **3093/2751** · 70/79 · 157/163 · 171/187 | 9,93 / 7,72 % | 17,4 % | 0,0791 · 0,558 m / 1,80 % |
+| E-below (`20261019_115339`, `125524`) | 749/791 · 2675/2751 · 64/79 · **168/163** · 159/187 | 14,59 / 12,44 % | 24,2 % | 0,0814 · 0,538 m / 1,68 % |
+| E-dens + E-below (`20261019_131502`) | **833/791** · **3151/2751** · **80/79** · **189/163** · 180/187 | 9,15 / 6,89 % | 16,5 % | 0,0782 · 0,573 m / 1,94 % |
+
+**Veredicto: ninguna gana** (ninguna pasa el veto en las 5).
+
+- E-dens es la más eficaz en 300-4610: reduce el tipo I en llano un 43 %. Pero en las teselas de no regresión añade picos y empeora las celdas interpoladas.
+- **E-below no corrige H30 en 300-4610.** El ruido del CNIG (clase 7) tomado como suelo sigue en unos 14 800–15 100 puntos (17,9–18,2 % del ruido de referencia) en las cuatro corridas. Ese ruido está muy cerca del terreno: p50 de −0,14 m y 13 900 puntos a ≤ 0,3 m del MDT de referencia. *Below surface* (ztol 0,05 m, limit 3) no lo distingue del suelo. Es otra forma de H30, no la de pozos profundos.
+- El sesgo de población del criterio «interpoladas sin empeorar» (aviso de método a la dirección) sigue sin cambios: el criterio declarado no se ha tocado.
+
 ## Verificaciones de equivalencia
 
 - **Optimización F3a** (ruido paralelo + etiquetas 7/18 + E/S con lazrs + GDAL multihilo), comprobada con `compare_runs.py` entre `20261016_152637_actual_rescored.json` y `20261016_153835_actual.json`: 0 puntos de suelo distintos y 0 diferencias en la unión 7∪18, en las dos teselas. La única diferencia es la nueva etiqueta 18 para el ruido alto. Tiempo de ruido + suelo + MDT por tesela: 4512 de 486 a 172 s; 4515 de 559 a 145 s. La línea base se midió con carga concurrente.
