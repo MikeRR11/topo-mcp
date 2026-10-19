@@ -23,7 +23,7 @@ from . import __version__  # noqa: E402
 from . import pdal_engine as eng  # noqa: E402
 import numpy as np  # noqa: E402
 
-from . import batch, ground, noise, profiles, progress, quality, render, terrain, vertical, viewers  # noqa: E402
+from . import batch, features, ground, noise, profiles, progress, quality, render, terrain, vertical, viewers  # noqa: E402
 from .workspace import (RASTER_EXTS, ToolError, new_output, output_dir,  # noqa: E402
                         read_jobs, resolve_input, log_job, sibling_output)
 
@@ -590,8 +590,6 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
     stages: list[dict] = [_reader(p), {"type": "filters.hag_nn"}]
     if detect_buildings:
         stages += [
-            {"type": "filters.covariancefeatures", "knn": 20, "feature_set": "Dimensionality", "where": tall},
-            {"type": "filters.normal", "knn": 20, "where": tall},
             {"type": "filters.cluster", "tolerance": 1.0, "min_points": 30, "where": tall},
         ]
     arr, meta = eng.read_arrays(stages)
@@ -609,18 +607,29 @@ def classify_above_ground(path: str, low_veg_max: float = 0.5, medium_veg_max: f
     buildings = []
     if detect_buildings:
         cid = arr["ClusterID"]
-        planar = (arr["Planarity"] > 0.7) & (np.abs(arr["NormalZ"]) > 0.8)
-        for c in np.unique(cid[(cid > 0) & free_m]):
-            m = (cid == c) & free_m
-            x, y = arr["X"][m], arr["Y"][m]
-            area = float((x.max() - x.min()) * (y.max() - y.min()))
-            frac = float(planar[m].mean())
-            if frac >= building_min_planar and area >= building_min_area:
-                cls[m] = 6
-                buildings.append({"points": int(m.sum()), "bbox_area_m2": round(area, 1),
-                                  "planar_fraction": round(frac, 2),
-                                  "center": [round(float(x.mean()), 2), round(float(y.mean()), 2)],
-                                  "height_m": round(float(np.median(hag[m])), 2)})
+        # Rasgos de covarianza y normal en un solo cálculo multihilo (H29), solo en los puntos altos,
+        # equivalente a filters.covariancefeatures + filters.normal (knn 20) con where=tall
+        tall_m = free_m & (hag > building_min_height)
+        planar = np.zeros(len(arr), dtype=bool)
+        if tall_m.any():
+            pl, nz = features.planarity_normalz(arr["X"][tall_m], arr["Y"][tall_m], arr["Z"][tall_m], k=20)
+            planar[tall_m] = (pl > 0.7) & (nz > 0.8)
+        # Agrupado por orden (H29): una sola pasada en vez de una máscara de toda la nube por objeto
+        sel = np.flatnonzero((cid > 0) & free_m)
+        sel = sel[np.argsort(cid[sel], kind="stable")]
+        if len(sel):
+            _, start, count = np.unique(cid[sel], return_index=True, return_counts=True)
+            xs, ys = arr["X"][sel], arr["Y"][sel]
+            area = ((np.maximum.reduceat(xs, start) - np.minimum.reduceat(xs, start))
+                    * (np.maximum.reduceat(ys, start) - np.minimum.reduceat(ys, start)))
+            frac = np.add.reduceat(planar[sel].astype(np.int64), start) / count
+            for i in np.flatnonzero((frac >= building_min_planar) & (area >= building_min_area)):
+                seg = sel[start[i]:start[i] + count[i]]
+                cls[seg] = 6
+                buildings.append({"points": int(count[i]), "bbox_area_m2": round(float(area[i]), 1),
+                                  "planar_fraction": round(float(frac[i]), 2),
+                                  "center": [round(float(arr["X"][seg].mean()), 2), round(float(arr["Y"][seg].mean()), 2)],
+                                  "height_m": round(float(np.median(hag[seg])), 2)})
     arr["Classification"] = cls
 
     out = _out_cloud(p, "clasificada", output_format)

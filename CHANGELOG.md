@@ -59,6 +59,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
+- `classify_above_ground` (H29): 556 → 111 s en PNOA 4512, con clasificación idéntica punto a punto.
+  - Planaridad y normal en una sola consulta k-NN multihilo (`features.py`, cKDTree) en lugar de `filters.covariancefeatures` + `filters.normal`: 145 → 23 s. Planaridad igual a PDAL a < 1e-7. NormalZ difiere > 1e-6 en 192 de 5 M de puntos (máx. 3,5e-5, vecindades casi degeneradas), sin cambio en la máscara planar.
+  - Ojo: el `knn = 20` de PDAL usa el punto y 20 vecinas (21 puntos); se replica igual.
+  - Agrupación de edificios por orden en una pasada, en lugar de una máscara de toda la nube por objeto: 274 s → < 1 s con 3321 objetos.
 - Ruido + suelo + MDT de una tesela PNOA de 1 km²: 486 → 172 s y 559 → 145 s, con resultados idénticos punto a punto. La línea base anterior se midió con carga concurrente. La medición limpia de referencia (`bench/perf.py`, 3 repeticiones, sin otra carga) da 129–131 s por tesela, con 2,1–2,3 núcleos de 16 en promedio y 4,0–4,6 GB de RAM pico.
 
 ### Documentación
