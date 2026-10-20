@@ -360,6 +360,21 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## Exactitud absoluta con datos abiertos (`opendata.py`, preparado, SIN descargar)
+
+Protocolo de la dirección técnica, declarado antes de descargar (`validacion_datos_abiertos.md`, fuera del repo). Pasos: `stage` copia los puntos al destino, `fetch` descarga ventanas de 250 m, `run` reclasifica desde cero, ejecuta `process_terrain` por defecto y `check_accuracy` con todos los puntos.
+
+| Proyecto | Puntos independientes | Ventanas (unidas las solapadas) | Notas |
+|---|---|---|---|
+| A, Cameron Peak (USGS 3DEP) | 55 NVA + 45 VVA (`va.psv`, pies US → m) | 57 | Referencias LAZz y DEMz del proveedor |
+| B, Grand Teton (USGS 3DEP) | 94 NVA + 71 VVA (`usgs_va.gpkg`) | 128 | Referencias LAZz y DEMz |
+| C, Sander Farm (DJI L2) | 13 (sin la base DRTK2-BS) | 1 | Informativo (n < 30) |
+
+- `fetch` mide las 3 primeras ventanas y PARA si la extrapolación pasa de 3 GB por proyecto.
+- Los archivos GCP / Control / SurveyControl nunca son puntos de chequeo.
+- RMSEV2 se declara «desconocido» mientras no conste en el informe del levantamiento. En ese caso el resultado no es certificable.
+- La prueba con un COPC sintético local está en `tests/test_opendata.py`.
+
 ## F3: rendimiento oficial (2026-10-20): CUMPLE
 
 `process_terrain` (ruido → suelo → MDT 1 m con control de huecos y H31 → curvas → vista), una pasada por tesela, sin otra carga en el equipo, con el código de la base oficial más los arreglos posteriores (`e71deb6`). Resultado: `results/20261020_f3_rendimiento.json`.
