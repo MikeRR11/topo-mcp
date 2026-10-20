@@ -155,3 +155,16 @@ def test_run_canonical_mixed_cloud_matches_reference():
     assert np.array_equal(_sorted(got)["Classification"], _sorted(ref)["Classification"])
     assert np.array_equal(got["Classification"][~cand], a["Classification"][~cand])   # no candidatos: intactos
     assert (got["Classification"][cand] == 2).any()
+
+
+def test_anchored_sentinels_with_preclassified_cloud(tmp_path):
+    """Nube que ya trae suelo (clase 2, p. ej. DJI con la clase de los autores): los centinelas no heredan
+    la clase 2 y ELM/SMRF anclados funcionan."""
+    src = make(tmp_path / "t.laz", seed=9)
+    a = lasio.read(src)
+    a["Classification"] = 2
+    out = eng.run_anchored({"type": "filters.elm", "cell": 10.0}, a, 10.0)
+    assert len(out) == len(a)
+    st = {"type": "filters.smrf", "cell": 1.0, "slope": 0.15, "window": 18.0, "threshold": 0.5, "scalar": 1.25,
+          "where": "Classification != 7 && Classification != 18"}
+    assert len(eng.run_anchored(st, a, 1.0)) == len(a)

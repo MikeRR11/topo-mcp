@@ -469,6 +469,9 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
     small["X"][-2:] = [ax, x[isth]]
     small["Y"][-2:] = [y[iw], ay]
     small["Z"][-2:] = ztop
+    # Clase 1 (no clasificado): cumple el 'where' de ruido de los filtros y no hereda un 2 de la nube de
+    # entrada (nubes ya clasificadas, como las de DJI con la clase de los autores)
+    small["Classification"][-2:] = 1
     out = run_on_array([stage], small)
     idx = out["TopoIdx"].astype(np.int64)
     sent = idx >= len(arr)
