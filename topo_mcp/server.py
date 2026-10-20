@@ -527,7 +527,7 @@ def classify_ground(path: str,
         cand = (c != 7) & (c != 18)
         if last_returns_only and {"NumberOfReturns", "ReturnNumber"} <= set(arr.dtype.names):
             cand &= (arr["NumberOfReturns"] <= 1) | (arr["ReturnNumber"] == arr["NumberOfReturns"])
-        arr = eng.run_anchored(gstage, arr, float(cell), cand)
+        arr = eng.run_canonical(gstage, arr, float(cell), float(window), cand)   # (ii-b): teselas canónicas
     else:
         arr = eng.run_on_array([gstage], arr)
     refine_info = None
@@ -759,11 +759,23 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                        "dimension": dim, "output_type": out_type, "gdaldriver": "GTiff",
                        "gdalopts": gdal_opts, "data_type": "float32", "nodata": -9999,
                        "window_size": 3, **grid})
-    result = _execute("create_surface", params, [p], stages, out, started, log=False)
-    outputs = [out]
     unstable = None
     if kind == "dtm" and method == "tin":
-        unstable, result["tin_stability"] = _tin_h31(p, out, face, resolution)
+        # TIN desde los puntos de suelo con la perturbación determinista de 1 µm (ii-b): triangulación
+        # única. Mismos puntos para el ráster y para la detección de H31.
+        j = progress.current()
+        j.pipeline(stages)
+        j.step("TIN del suelo", 0.1, until=0.85)
+        mem = eng.memory_array(p)
+        allp = mem if mem is not None else eng.read_cloud(p)
+        tp = ground.tin_points(allp[allp["Classification"] == 2])
+        eng.run(stages[2:], allowed_out=output_dir(p), arrays=tp, srs_from=p)
+        result = {"output": str(out), "points_processed": int(len(tp)), "summary": terrain.raster_stats(out)}
+        j.output(out)
+        unstable, result["tin_stability"] = _tin_h31(p, out, face, resolution, tp)
+    else:
+        result = _execute("create_surface", params, [p], stages, out, started, log=False)
+    outputs = [out]
     declare = not (kind == "dtm" and gap_control)
     if declare:
         with rasterio.open(out) as ds:
@@ -799,12 +811,13 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     return result
 
 
-def _tin_h31(cloud: Path, dtm: Path, face: dict, resolution: float):
+def _tin_h31(cloud: Path, dtm: Path, face: dict, resolution: float, gpts=None):
     """H31 (ver _tin_h31_arrays) sobre el MDT recién escrito: corrige el ráster y devuelve
-    (máscara de inestables, estadísticas)."""
-    mem = eng.memory_array(cloud)
-    allp = mem if mem is not None else eng.read_cloud(cloud)
-    gpts = allp[allp["Classification"] == 2]
+    (máscara de inestables, estadísticas). gpts: los mismos puntos (perturbados) del TIN."""
+    if gpts is None:
+        mem = eng.memory_array(cloud)
+        allp = mem if mem is not None else eng.read_cloud(cloud)
+        gpts = ground.tin_points(allp[allp["Classification"] == 2])
     with rasterio.open(dtm) as ds:
         z0 = ds.read(1); T = ds.transform; nod = ds.nodata if ds.nodata is not None else -9999.0
     z_new, unstable, stats = _tin_h31_arrays(gpts, z0, T, face, resolution, nod)
@@ -1331,6 +1344,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     import pdal
     from rasterio.windows import Window
 
+    from . import ground as _ground_mod   # el parámetro «ground» tapa al módulo
     from . import lasio
     j.step("Analizando el terreno (muestra por bloques)", 0.0)
     suggestion = profiles.suggest(p)
@@ -1348,8 +1362,12 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
     if w * h > 400e6:
         raise ToolError(f"Saldrían ~{w * h / 1e6:.0f} millones de celdas; aumenta la resolución.")
+    # (ii-b): las teselas de F3d agrupan teselas canónicas de SMRF y su buffer las cubre enteras
+    gp_c, _ = profiles.resolve(suggestion["profile"], p, {"window": window})
+    window_c = float(gp_c["window"])
+    buffer_m = max(float(buffer_m), eng.canonical_buffer(window_c))
     side = float(tile_size_m) if tile_size_m else _tiling.tile_side(npts, area, buffer_m)
-    tiles = _tiling.plan(b, resolution, side, buffer_m, transform, w, h)
+    tiles = _tiling.plan(b, resolution, side, buffer_m, transform, w, h, lattice_m=eng.CANONICAL["tile_m"])
     method = ground_method or suggestion["ground_params"].get("method", "smrf")
     out_cloud = _out_cloud(p, "suelo_existente" if use_existing else f"suelo_{method}", "laz")
     tdir = output_dir(p) / f"{out_cloud.stem}_teselas_tmp"
@@ -1418,7 +1436,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 for c_, v in zip(*np.unique(cc, return_counts=True)):
                     cls_total[int(c_)] = cls_total.get(int(c_), 0) + int(v)
                 grids = quality.bin_grids(core[(cc != 7) & (cc != 18)], transform, w, h, into=grids)
-                gpts = arr[arr["Classification"] == 2]
+                gpts = _ground_mod.tin_points(arr[arr["Classification"] == 2])
                 if len(gpts) >= 3:
                     tif = tdir / f"t_{t.i}_{t.j}_dtm.tif"
                     face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": t.core[0],

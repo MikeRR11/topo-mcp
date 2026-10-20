@@ -245,8 +245,23 @@ def _stamp_crs(stages: list[dict[str, Any]], source: Path) -> None:
 
 
 def run(stages: list[dict[str, Any]], allowed_out: Path | None = None,
-        keep_arrays: bool = False) -> dict[str, Any]:
-    warnings = validate_pipeline(stages, allowed_out)
+        keep_arrays: bool = False, arrays=None, srs_from: Path | None = None) -> dict[str, Any]:
+    """arrays: array de entrada (el pipeline no lleva lector); srs_from: archivo cuyo CRS se asigna a
+    los rásteres escritos (PDAL no lo conoce con arrays)."""
+    warnings = validate_pipeline(stages, allowed_out) if arrays is None else []
+    if arrays is not None:
+        for i, st in enumerate(stages):
+            t = st.get("type", "")
+            if t in BLOCKED_STAGES or not (t.startswith("filters.") or t in ("writers.raster", "writers.gdal")):
+                raise ToolError(f"Etapa {i}: no permitida con arrays ({t}).")
+        pipe = pdal.Pipeline(json.dumps(stages), arrays=[arrays])
+        try:
+            count = pipe.execute()
+        except RuntimeError as e:
+            raise ToolError(f"PDAL falló: {e}") from e
+        if srs_from is not None:
+            _stamp_crs(stages, Path(srs_from))
+        return {"points": int(count), "warnings": [], "pipeline": pipe, "log": pipe.log.strip() if pipe.log else ""}
     pipe, mem_src = _pipeline(stages)
     try:
         if not keep_arrays and mem_src is None and pipe.streamable:
@@ -464,6 +479,51 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
     res = arr.copy()
     res["Classification"][idx[~sent]] = out["Classification"][~sent]
     return res
+
+
+# (ii-b, L-H33) SMRF de PDAL depende del TAMAÑO de su imagen: con la misma nube, recortar el borde cambia
+# puntos a cientos de metros. Se fija la imagen: el filtro se ejecuta siempre por teselas de una red ABSOLUTA
+# (lado CANONICAL["tile_m"], múltiplos en coordenadas del CRS) con un buffer de contexto, y cada punto toma
+# la clase de la tesela cuyo núcleo lo contiene. Una tesela con los mismos puntos en núcleo + buffer da
+# siempre el mismo resultado, se procese la nube entera, recortada o por teselas (F3d).
+CANONICAL = {"tile_m": 500.0, "buffer_min_m": 50.0, "buffer_window_factor": 2.0}
+
+
+def canonical_buffer(window: float) -> float:
+    return max(CANONICAL["buffer_min_m"], CANONICAL["buffer_window_factor"] * float(window))
+
+
+def canonical_core_index(x, y):
+    import numpy as np
+    t = CANONICAL["tile_m"]
+    return np.floor(x / t).astype(np.int64), np.floor(y / t).astype(np.int64)
+
+
+def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candidates=None):
+    """Ejecuta el filtro (smrf/pmf) por teselas canónicas (ver CANONICAL), cada una anclada con
+    run_anchored. Devuelve el array con la clase de cada candidato tomada de la tesela de su núcleo;
+    los no candidatos conservan su clase (como con el 'where' del filtro)."""
+    import numpy as np
+    ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
+    out = arr.copy()
+    if ci.size == 0:
+        return out
+    t, b = CANONICAL["tile_m"], canonical_buffer(window)
+    x, y = arr["X"][ci], arr["Y"][ci]
+    ti, tj = canonical_core_index(x, y)
+    for i, j in sorted(set(zip(ti.tolist(), tj.tolist()))):
+        inbox = (x >= i * t - b) & (x < (i + 1) * t + b) & (y >= j * t - b) & (y < (j + 1) * t + b)
+        sub_idx = ci[inbox]
+        sub = arr[sub_idx]
+        res = run_anchored(stage, sub, cell)
+        # run_anchored devuelve la clase por índice (TopoIdx), en el orden de la entrada. Se comprueba:
+        # copiar la clase por posición con otro orden la asignaría a otros puntos sin avisar.
+        if len(res) != len(sub) or not all(np.array_equal(res[k], sub[k]) for k in ("X", "Y")) or (
+                "GpsTime" in sub.dtype.names and not np.array_equal(res["GpsTime"], sub["GpsTime"])):
+            raise ToolError("Teselas canónicas: la salida del filtro no conserva el orden de los puntos.")
+        core = (ti[inbox] == i) & (tj[inbox] == j)
+        out["Classification"][sub_idx[core]] = res["Classification"][core]
+    return out
 
 
 def reader_metadata(path: Path) -> dict[str, Any]:

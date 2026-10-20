@@ -134,6 +134,23 @@ def _point_hash(arr: np.ndarray, idx: np.ndarray) -> np.ndarray:
     return h
 
 
+TIN_JITTER_M = 1e-6
+
+
+def tin_points(arr: np.ndarray) -> np.ndarray:
+    """(X, Y, Z) para triangular, con una perturbación determinista de ±1 µm por punto (hash de sus
+    propias coordenadas y GpsTime). Con coordenadas cuantizadas a 1 cm hay cuadriláteros EXACTAMENTE
+    cocirculares, cuya diagonal el Delaunay elige según el orden de inserción, que depende de TODA la
+    nube: quitar puntos a cientos de metros cambiaba celdas del MDT (L-H33, ii-b). Con los puntos en
+    posición general la triangulación es única y solo cambia cerca de lo que cambió."""
+    out = np.zeros(len(arr), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8")])
+    hs = _point_hash(arr, np.arange(len(arr)))
+    out["X"] = arr["X"] + ((hs & np.uint64(0xFFFFF)).astype(np.float64) / 0xFFFFF - 0.5) * 2 * TIN_JITTER_M
+    out["Y"] = arr["Y"] + (((hs >> np.uint64(20)) & np.uint64(0xFFFFF)).astype(np.float64) / 0xFFFFF - 0.5) * 2 * TIN_JITTER_M
+    out["Z"] = arr["Z"]
+    return out
+
+
 def _below_surface(x: np.ndarray, y: np.ndarray, z: np.ndarray, k: int, limit: float, ztol: float,
                    passes: int) -> np.ndarray:
     """Máscara de semillas que se conservan tras la limpieza «Below surface» (E-below)."""

@@ -53,6 +53,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - `clean_noise` separa el ruido en **bajo (7)** y **alto (18)** según ASPRS; antes todo iba a 7. Los filtros siguientes ignoran las dos clases.
 - `BYTES_PER_POINT_PEAK` pasa de 260 a 330 B por punto (medido: 315 en PNOA y 318 en DJI L1); afecta a `process_batch`.
+- **SMRF por teselas canónicas (ii-b, resuelve L-H33):**
+  - SMRF y PMF se ejecutan siempre por teselas de 500 m de una red absoluta, con buffer máx(50 m, 2·window). F3d agrupa esas teselas y queda idéntico a la nube entera;
+  - el TIN del MDT usa una perturbación determinista de 1 µm, que da una triangulación única;
+  - recortar la nube no cambia nada a más de 10 m de las teselas afectadas;
+  - calidad frente al CNIG sin cambios: kappa ±0,0001; `classify_ground` +5 %.
 - **Reproducibilidad ante el recorte (H33):**
   - las rejillas de SMRF, PMF, ELM, la envolvente y el ruido se anclan a una red fija. SMRF, PMF y ELM lo hacen mediante centinelas que nunca se escriben;
   - el TIN de semillas pasa a coordenadas locales y lleva una perturbación determinista de 1 µm. Hallazgo: con coordenadas UTM, Qhull resolvía según el conjunto completo los cuadriláteros casi cocirculares de la rejilla de semillas (precisión numérica), y quitar 0,5 m del borde cambiaba unos 14 000 puntos en toda la tesela; ahora, 0 a más de 4,9 m;

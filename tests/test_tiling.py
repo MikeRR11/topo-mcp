@@ -17,7 +17,7 @@ env.configure()
 import laspy  # noqa: E402
 import rasterio  # noqa: E402
 
-from topo_mcp import batch, quality, server as s, tiling  # noqa: E402
+from topo_mcp import batch, lasio, quality, server as s, tiling  # noqa: E402
 from make_sample import make  # noqa: E402
 
 
@@ -45,13 +45,17 @@ def test_tile_side_respects_memory_budget():
 
 
 def test_tiled_equals_full(tmp_path):
+    """F3d (ii-b): con teselas alineadas a la red canónica de SMRF, el resultado es IDÉNTICO al de la
+    nube entera: misma clase en todos los puntos y mismo MDT. La nube cruza una frontera canónica."""
     (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
-    src = make(tmp_path / "a" / "t.laz", seed=4)
+    src0 = make(tmp_path / "t0.laz", seed=4)
+    a0 = lasio.read(src0); a0["X"] += 400.0           # 4880400-4880600: cruza la frontera de 500 m
+    src = tmp_path / "a" / "t.laz"; lasio.write_like(a0, src, src0)
     src_b = tmp_path / "b" / "t.laz"; src_b.write_bytes(src.read_bytes())
     ra = json.loads(s.process_terrain(str(src), resolution=1.0, contour_interval=2.0)[1])
-    rt = json.loads(s.process_terrain(str(src_b), resolution=1.0, contour_interval=2.0, tile_size_m=100,
+    rt = json.loads(s.process_terrain(str(src_b), resolution=1.0, contour_interval=2.0, tile_size_m=500,
                                       tile_buffer_m=30)[1])
-    assert rt["tiling"]["tiles"] == 4
+    assert rt["tiling"]["tiles"] == 2 and rt["tiling"]["buffer_m"] >= 50
     assert not any(p.name.endswith("_teselas_tmp") for p in (tmp_path / "b" / "topo_out").iterdir())
     A, B = laspy.read(ra["products"]["cloud_classified"]), laspy.read(rt["products"]["cloud_classified"])
     oa = np.lexsort((np.asarray(A.Y), np.asarray(A.X), np.asarray(A.gps_time)))
@@ -59,11 +63,9 @@ def test_tiled_equals_full(tmp_path):
     for d in ("X", "Y", "Z"):   # mismos puntos, con los mismos enteros (sin recuantizar, H28)
         assert np.array_equal(np.asarray(getattr(A, d))[oa], np.asarray(getattr(B, d))[ob])
     assert B.header.scales.tolist() == A.header.scales.tolist() and B.header.offsets.tolist() == A.header.offsets.tolist()
-    disc = (np.asarray(A.classification)[oa] != np.asarray(B.classification)[ob]).mean()
-    assert disc < 0.005, disc
+    ca, cb = np.asarray(A.classification)[oa], np.asarray(B.classification)[ob]
+    assert np.array_equal(ca, cb), int((ca != cb).sum())
     with rasterio.open(ra["products"]["dtm"]) as x, rasterio.open(rt["products"]["dtm"]) as y:
         assert x.transform == y.transform and x.crs == y.crs and y.crs is not None
         za, zb = x.read(1), y.read(1)
-    assert ((za == -9999) == (zb == -9999)).mean() > 0.999
-    ok = (za != -9999) & (zb != -9999)
-    assert (np.abs(za[ok] - zb[ok]) > 0.01).mean() < 0.01
+    assert np.array_equal(za, zb), int((za != zb).sum())

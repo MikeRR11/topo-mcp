@@ -110,3 +110,48 @@ def test_edens_auto_activates_only_on_dense_ground():
     assert not sparse["seed_cap_auto"]["activated"] and "seed_cap" not in sparse
     assert dense["seed_cap_auto"]["activated"] and dense["seed_cap"] == 10
     assert ground.ENVELOPE_DEFAULTS["seed_cap"] is None   # desactivado por defecto
+
+
+def test_canonical_buffer_core_partition_and_determinism(tmp_path):
+    """(ii-b): B = máx(50 m, 2·window); cada punto en exactamente un núcleo canónico; determinismo."""
+    assert eng.canonical_buffer(16.0) == 50.0 and eng.canonical_buffer(40.0) == 80.0
+    rng = np.random.default_rng(2)
+    x = rng.uniform(259700, 261300, 20000); y = rng.uniform(4510700, 4512300, 20000)
+    x[:4] = [260000.0, 260500.0, 260499.999, 261000.0]
+    ti, tj = eng.canonical_core_index(x, y)
+    t = eng.CANONICAL["tile_m"]
+    owners = sum(((ti == i) & (tj == j)).astype(int) for i in set(ti.tolist()) for j in set(tj.tolist()))
+    assert (owners == 1).all()
+    assert ((x >= ti * t) & (x < (ti + 1) * t)).all()
+    src = make(tmp_path / "t.laz", seed=8)
+    a = lasio.read(src); a["X"] += 400.0
+    f = tmp_path / "c.laz"; lasio.write_like(a, f, src)
+    r1 = lasio.read(Path(s.classify_ground(str(f))["output"]))
+    r2 = lasio.read(Path(s.classify_ground(str(f))["output"]))
+    assert np.array_equal(_sorted(r1)["Classification"], _sorted(r2)["Classification"])
+
+
+def test_run_canonical_mixed_cloud_matches_reference():
+    """(ii-b): con candidatos y no candidatos (clases 7 y 18, retornos intermedios), cada punto recibe la
+    misma clase que en la ejecución de referencia anclada sobre la nube completa (emparejados por
+    GpsTime, X, Y). La nube cabe en una tesela canónica con su buffer: misma imagen en ambas."""
+    rng = np.random.default_rng(21)
+    n = 30000
+    a = np.zeros(n, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1"),
+                           ("ReturnNumber", "u1"), ("NumberOfReturns", "u1"), ("GpsTime", "f8")])
+    a["X"], a["Y"] = 260100 + rng.uniform(0, 200, n), 4510100 + rng.uniform(0, 200, n)
+    a["Z"] = 500 + 0.1 * (a["X"] - 260100) + rng.normal(0, 0.05, n) + np.where(rng.uniform(size=n) < 0.3, rng.uniform(1, 15, n), 0)
+    a["Classification"] = rng.choice([1, 1, 1, 7, 18], n)
+    a["NumberOfReturns"] = rng.choice([1, 2, 3], n)
+    a["ReturnNumber"] = np.minimum(rng.integers(1, 4, n), a["NumberOfReturns"])
+    a["GpsTime"] = rng.permutation(n).astype(float)
+    where = ("Classification != 7 && Classification != 18 && "
+             "(NumberOfReturns <= 1 || ReturnNumber == NumberOfReturns)")
+    st = {"type": "filters.smrf", "cell": 1.0, "slope": 0.15, "window": 18.0, "threshold": 0.5, "scalar": 1.25, "where": where}
+    c = a["Classification"]
+    cand = (c != 7) & (c != 18) & ((a["NumberOfReturns"] <= 1) | (a["ReturnNumber"] == a["NumberOfReturns"]))
+    got = eng.run_canonical(st, a, 1.0, 18.0, cand)
+    ref = eng.run_anchored(st, a, 1.0, cand)
+    assert np.array_equal(_sorted(got)["Classification"], _sorted(ref)["Classification"])
+    assert np.array_equal(got["Classification"][~cand], a["Classification"][~cand])   # no candidatos: intactos
+    assert (got["Classification"][cand] == 2).any()

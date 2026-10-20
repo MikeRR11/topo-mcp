@@ -360,6 +360,24 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## (ii-b): SMRF por teselas canónicas y TIN con posición general (resuelve L-H33)
+
+- **SMRF y PMF:** siempre por teselas de una red ABSOLUTA de 500 m (múltiplos en el CRS), con buffer B = máx(50 m, 2·window). Cada punto toma la clase de la tesela cuyo núcleo lo contiene (`eng.run_canonical`).
+- **F3d:** agrupa teselas canónicas. Lado múltiplo de 500 m, bordes en múltiplos absolutos y buffer ≥ B.
+- **TIN del MDT** (y su detección de H31): perturbación determinista de ±1 µm por punto (`ground.tin_points`). Con coordenadas cuantizadas a 1 cm hay cuadriláteros exactamente cocirculares, y el Delaunay de PDAL los resolvía según el orden de inserción: quitar puntos cambiaba celdas a cientos de metros.
+- **Criterios de la dirección técnica** (declarados antes de medir):
+  1. **Invariancia en 4512** (recortes W y S de 0,25, 0,5 y 1,3 m; perfiles montaña y fotogrametría; teselas cuyo núcleo + buffer no toca el recorte):
+     - **fuera de una franja de 10 m junto a las teselas tocadas, 0 puntos con clase distinta y 0 mm de ΔMDT en los 9 recortes;**
+     - dentro de esa franja, como mucho 3 puntos y 14 celdas (máx. 0,46 m). Es el alcance del refinado y del TIN globales desde la tesela que el recorte sí cambió. No depende del buffer de SMRF.
+     - Al pie de la letra («0 en toda tesela no tocada»), **no se cumple**; lo decide la dirección técnica.
+     - F3d frente a la nube entera: **idénticos** (clase y MDT), con prueba automática y una nube que cruza una frontera canónica.
+  2. **Calidad frente al CNIG, en las 5 teselas de la base: cumple.**
+     - kappa ±0,0001; tipo I y II ±0,01 pp; pasa el veto; p95 medido ±0,1 mm;
+     - interpoladas en las mismas celdas: p95 de −0,5 a +5,5 mm.
+  3. **Costuras: cumple.** Tasa de celdas medidas con más de 0,15 m de diferencia en la franja de ±5 m de las fronteras canónicas, frente al interior: cociente de 0 a 1,76 (máximo admitido, 2). Sin costura visible en el MDT sombreado de 4512 (`iib_costura_4512.png`, fuera del repositorio).
+  4. **Tiempo: cumple.** `classify_ground` en 4512 pasa de 24,2 a 25,5 s (+5 %). `create_surface` baja de 36,2 a 32,2 s.
+  5. **Pruebas: cumple.** B según la ventana del perfil; cada punto en un único núcleo; determinismo; nube mixta (candidatos, 7 y 18) idéntica a la referencia; orden comprobado tras cada tesela.
+
 ## H31: TIN inestable marcado (commit propio, tras H33)
 
 **Criterio de la dirección técnica:** con una perturbación de 0,5 mm, el MDT cambia menos de 0,1 m en las celdas NO marcadas. La base no empeora más de 1 mm en los agregados.

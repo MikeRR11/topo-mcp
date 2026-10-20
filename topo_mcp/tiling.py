@@ -47,19 +47,30 @@ def tile_side(points: int, area_m2: float, buffer_m: float, avail_bytes: int | N
 
 
 def plan(bounds: dict, resolution: float, side_m: float, buffer_m: float, transform, width: int,
-         height: int) -> list[Tile]:
-    """Teselas que cubren la rejilla global (transform, width, height) del MDT."""
+         height: int, lattice_m: float | None = None) -> list[Tile]:
+    """Teselas que cubren la rejilla global (transform, width, height) del MDT. Con lattice_m (red
+    canónica de SMRF, ii-b), el lado se redondea a un múltiplo de lattice_m y los bordes caen en
+    múltiplos ABSOLUTOS de lattice_m: cada tesela canónica queda entera en una sola tesela de F3d."""
     res = abs(transform.a)
-    step = max(1, int(round(math.ceil(side_m / res))))      # celdas por lado
     x0 = transform.c
     y_bottom = transform.f - height * res
-    nx, ny = math.ceil(width / step), math.ceil(height / step)
+    if lattice_m:
+        side = max(lattice_m, round(side_m / lattice_m) * lattice_m)
+        xs = list(np.arange(math.floor(x0 / side) * side, x0 + width * res, side))
+        ys = list(np.arange(math.floor(y_bottom / side) * side, y_bottom + height * res, side))
+        cols = [max(0, int(round((v - x0) / res))) for v in xs] + [width]
+        rows_b = [max(0, int(round((v - y_bottom) / res))) for v in ys] + [height]
+    else:
+        step = max(1, int(round(math.ceil(side_m / res))))      # celdas por lado
+        cols = list(range(0, width, step)) + [width]
+        rows_b = list(range(0, height, step)) + [height]
     tiles = []
-    for j in range(ny):
-        for i in range(nx):
-            c0, r_from_bottom = i * step, j * step
-            ncols = min(step, width - c0)
-            nrows = min(step, height - r_from_bottom)
+    for j in range(len(rows_b) - 1):
+        for i in range(len(cols) - 1):
+            c0, r_from_bottom = cols[i], rows_b[j]
+            ncols, nrows = cols[i + 1] - c0, rows_b[j + 1] - r_from_bottom
+            if ncols <= 0 or nrows <= 0:
+                continue
             minx, miny = x0 + c0 * res, y_bottom + r_from_bottom * res
             maxx, maxy = minx + ncols * res, miny + nrows * res
             tiles.append(Tile(i, j, (minx, miny, maxx, maxy),

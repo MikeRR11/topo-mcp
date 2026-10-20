@@ -204,7 +204,10 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
 - **Limitación L-H33 (topo-mcp, 2026-10-19):** «SMRF de PDAL depende del tamaño de la imagen: ≤ 0,23 % de puntos cambia a más de 100 m del borde con recortes de 0,25–1,3 m; F3d tiene un núcleo al 0,23 %».
   - Nuestras rejillas (envolvente, ruido; SMRF, PMF y ELM mediante centinelas) están ancladas a una red fija, y nuestro código da 0 cambios a más de 4,9 m del borde.
   - El residuo viene de SMRF de PDAL. Las pruebas: trasladar la nube un múltiplo de la celda da clasificación idéntica, y una caja fija de centinelas da los mismos conteos.
-  - En el MDT de PNOA 4512, el 0,15–0,16 % de las celdas medidas del núcleo cambia más de 0,15 m, con p99 ≤ 2 cm. Eso supera el disparador del 0,1 %, así que la reimplementación de SMRF en numpy queda pendiente de que la dirección técnica la ponga en la cola.
+  - En el MDT de PNOA 4512, el 0,15–0,16 % de las celdas medidas del núcleo cambia más de 0,15 m, con p99 ≤ 2 cm. Eso supera el disparador del 0,1 %.
+  - **Corrección (ii-b):** SMRF se ejecuta siempre por teselas canónicas de 500 m (red absoluta, buffer máx(50 m, 2·window)) y el TIN usa una perturbación determinista de 1 µm.
+    - Fuera de una franja de 10 m junto a las teselas que cambian, el resultado es exacto: 0 puntos y 0 mm.
+    - F3d es idéntico a procesar la nube entera.
 
 ---
 
