@@ -60,11 +60,17 @@ PROJECTS: dict[str, dict] = {
           "sources": [{"type": "ept", "url": f"https://s3-us-west-2.amazonaws.com/usgs-lidar-public/WY_GrandTetonNP_{k}_D22/ept.json"}
                       for k in (1, 2, 3)],
           "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB"},
-    "C": {"name": "Sander Farm DJI L2", "points": ["Sander-2024-12-09.csv"], "points_crs": "EPSG:25832+5941",
+    "C": {"name": "Sander Farm DJI L2 2024-12-09", "points": ["Sander-2024-12-09.csv"], "points_crs": "EPSG:25832+5941",
           "z_factor_refs": 1.0, "target_crs": "EPSG:25832+5941", "source_in_srs": "EPSG:25832+5941",
           "sources": [{"type": "copc", "url": "https://ns11042k.web.sigma2.no/Sander_Farm_DataSamples/OUTPUTS/Sander_2024-12-09_L2_Nadir.copc.laz"}],
           "resolution": 0.25, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "C",
-          "nota": "el CSV de Emlid trae Elevation RMS por punto (1,0-1,4 cm); usarlo como RMSEV2 lo decide la DT"},
+          "cover_declared": False, "independencia": "independencia declarada por DroneLab; para la nube nadir no verificada [NV]", "sigma_sensitivity": True},
+    "C2": {"name": "Sander Farm DJI L2 2025-06-25", "dir": "C", "points": ["2025-06_Sander_UTM32N_NN2000_EmlidRS3.csv"],
+           "points_crs": "EPSG:25832+5941", "z_factor_refs": 1.0, "target_crs": "EPSG:25832+5941",
+           "source_in_srs": "EPSG:25832+5941",
+           "sources": [{"type": "copc", "url": "https://ns11042k.web.sigma2.no/Sander_Farm_DataSamples/OUTPUTS/Sander_2025-06-25_L2_Nadir.copc.laz"}],
+           "resolution": 0.25, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "C",
+           "cover_declared": False, "independencia": "independencia declarada por DroneLab; para la nube nadir no verificada [NV]", "sigma_sensitivity": True},
 }
 
 
@@ -188,7 +194,7 @@ def _fetch_window(proj: dict, win: dict, out: Path) -> dict:
 
 
 def project_dir(key: str) -> Path:
-    return DATA_ROOT / key
+    return DATA_ROOT / PROJECTS[key].get("dir", key)
 
 
 def stage_points(key: str, src_dir: Path) -> None:
@@ -325,6 +331,27 @@ def localize(key: str) -> dict:
 
 # --------------------------------------------------------------------------- evaluación
 
+def _rgb_context(pts: list[dict], cloud: Path, radius: float = 0.5) -> None:
+    """Contexto de cobertura cuando no está declarada (C): índice ExG = 2G − R − B normalizado de los puntos de
+    la nube a menos de 'radius' m en planta de cada punto de chequeo. Solo informativo."""
+    from scipy.spatial import cKDTree
+
+    from topo_mcp import lasio
+    a = lasio.read(cloud)
+    if not {"Red", "Green", "Blue"} <= set(a.dtype.names):
+        return
+    tree = cKDTree(np.c_[a["X"], a["Y"]])
+    for p in pts:
+        idx = tree.query_ball_point([p["x"], p["y"]], radius)
+        if not idx:
+            continue
+        r, g, b = (a[c][idx].astype(float) for c in ("Red", "Green", "Blue"))
+        tot = r + g + b
+        with np.errstate(invalid="ignore", divide="ignore"):
+            exg = np.nanmean(np.where(tot > 0, (2 * g - r - b) / tot, np.nan))
+        p["ExG"] = round(float(exg), 3) if np.isfinite(exg) else None
+
+
 def _reset_classes(src: Path) -> Path:
     from topo_mcp import lasio
     a = lasio.read(src)
@@ -353,6 +380,8 @@ def run(key: str) -> dict:
     by_id = {p["id"]: p for p in pts}
     sampled, windows_out = [], []
     for w in fetched:
+        if not any(i in by_id for i in w["ids"]):
+            continue                      # ventana de otro subproyecto (p. ej. la otra fecha de C)
         laz = pdir / "nube" / w["file"]
         raw = _reset_classes(laz)
         info = s.inspect_cloud(str(raw))
@@ -362,6 +391,8 @@ def run(key: str) -> dict:
         conf = dtm.with_name(dtm.stem + "_confianza.tif")
         wp = [by_id[i] for i in w["ids"] if i in by_id]
         accuracy.sample_dtm(wp, dtm, conf if conf.exists() else None)
+        if proj.get("cover_declared") is False:
+            _rgb_context(wp, Path(r["products"]["cloud_classified"]))
         sampled += wp
         windows_out.append({"file": w["file"], "perfil": prof.get("profile"), "motivo": prof.get("reasons"),
                             "heights": info.get("heights"), "dtm": str(dtm), "puntos": w["ids"]})
@@ -369,6 +400,19 @@ def run(key: str) -> dict:
     res.update({"proyecto": proj["name"], "transformacion": tinfo, "ventanas": windows_out,
                 "referencias_caja_negra": {"LAZz": _ref_stats(sampled, "LAZz_m", proj["rmsev2_cm"]),
                                            "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"])}})
+    if proj.get("cover_declared") is False:
+        res["cobertura"] = "NVA (cobertura no declarada): se evalúan como NVA; el índice ExG del RGB es solo contexto"
+    if proj.get("independencia"):
+        res["independencia_puntos"] = proj["independencia"]
+    if proj.get("sigma_sensitivity"):
+        sz = np.array([p["sigma_z"] for p in sampled if p.get("sigma_z") is not None and np.isfinite(p.get("error_m", np.nan))])
+        u = res.get("NVA", {}).get("usados", {})
+        if sz.size and u.get("RMSEV1_cm") is not None:
+            rms_sz = float(np.sqrt(np.mean(sz ** 2))) * 100
+            res["sensibilidad_RMSEV2"] = {
+                "rotulo": "solo sensibilidad, σZ interna del receptor (no es el error informado por el topógrafo, §7.11.2)",
+                "RMS_sigmaZ_cm": round(rms_sz, 2),
+                "RMSEV_cm_con_esa_sigma": round(math.hypot(u["RMSEV1_cm"], rms_sz), 2)}
     res["criterios_protocolo"] = criteria(res, proj)
     base = pdir / f"exactitud_{key}_{datetime.now():%Y%m%d_%H%M%S}"
     res["archivos"] = accuracy.write_outputs(sampled, res, base)
@@ -402,7 +446,7 @@ def criteria(res: dict, proj: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=["stage", "fetch", "geodcheck", "localize", "run"])
-    ap.add_argument("--project", required=True, choices=sorted(PROJECTS))
+    ap.add_argument("--project", required=True, choices=sorted(k for k in PROJECTS if k != "T"))
     ap.add_argument("--from", dest="src", type=Path)
     ap.add_argument("--max-gb", type=float, default=MAX_GB)
     a = ap.parse_args()

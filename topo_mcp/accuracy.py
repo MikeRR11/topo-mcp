@@ -324,7 +324,7 @@ def write_outputs(pts: list[dict], res: dict, base: Path) -> dict[str, str]:
     import json
     csv_p, json_p, txt_p = base.with_suffix(".csv"), base.with_suffix(".json"), base.with_suffix(".txt")
     keys = ["id", "cover", "x", "y", "z", "z_dtm", "error_m", "slope_pct", "aviso_pendiente", "cell", "fuera_de_norma", "grosero",
-            "excluido", "sigma_z", "x_src", "y_src", "z_src"]
+            "excluido", "sigma_z", "x_src", "y_src", "z_src", "LAZz_m", "DEMz_m", "ExG"]
     with open(csv_p, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         w.writeheader()
