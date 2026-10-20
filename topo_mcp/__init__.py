@@ -1,3 +1,3 @@
 """topo-mcp: procesamiento topográfico de nubes de puntos con lenguaje natural vía MCP."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

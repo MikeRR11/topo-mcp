@@ -360,6 +360,43 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## F3: rendimiento oficial (2026-10-20): CUMPLE
+
+`process_terrain` (ruido → suelo → MDT 1 m con control de huecos y H31 → curvas → vista), una pasada por tesela, sin otra carga en el equipo, con el código de la base oficial más los arreglos posteriores (`e71deb6`). Resultado: `results/20261020_f3_rendimiento.json`.
+
+| Tesela | Puntos | s/km² | Ruido | Suelo | MDT | Curvas + vista | Resto |
+|---|---|---|---|---|---|---|---|
+| 4512 (montaña) | 12,7 M | **61,8** | 16,1 | 21,4 | 18,2 | 1,5 | 4,6 |
+| 4515 (montaña) | 14,6 M | **67,7** | 18,7 | 21,3 | 21,5 | 1,2 | 5,0 |
+| 4667 (llano) | 7,8 M | **60,8** | 7,4 | 19,3 | 27,4 | 3,9 | 2,8 |
+| 4614 (llano) | 6,0 M | **44,2** | 5,7 | 16,0 | 15,9 | 3,5 | 3,1 |
+| 300-4610 (llano) | 9,0 M | **60,3** | 10,3 | 21,1 | 22,9 | 2,5 | 3,5 |
+
+- **Meta F3, ≤ 90 s/km² con métricas idénticas: CUMPLE** (44–68 s/km²).
+- La referencia anterior (`20261016_195932_perf.json`, solo ruido + suelo + MDT) era de 129–131 s.
+- Las métricas son las de la base oficial: mismo código y flujo; `process_terrain` en memoria es idéntico al flujo paso a paso (prueba de F3b).
+
+## Estado de F2 al cerrar la fase de calidad 2 (2026-10-20)
+
+Metas de F2 (criterios internos del proyecto para 4515, montaña con bosque a densidad PNOA; no son una norma), frente a la base oficial `20261020_120850`, MDT interior:
+
+| Meta F2 (4515) | Valor | ¿Se alcanza? |
+|---|---|---|
+| \|sesgo\| ≤ 0,05 m | −0,075 m | NO |
+| NMAD ≤ 0,15 m | 0,021 m | SÍ |
+| p95 ≤ 0,30 m | 0,368 m | NO |
+| Área con \|dz\| > 1 m ≤ 0,1 % | 1,75 % | NO |
+| máx. ≤ 3 m fuera de escarpes documentados | 30,7 m (en paredones de `escarpe_revision`) | parcial |
+| **kappa ≥ 0,90** | **0,867** | **NO** |
+
+- **La meta F2 no se alcanza con ningún método seguro por defecto.** Lo que se probó y quedó vetado:
+  - Axelsson, E0, E-seed, E-below y E-dens, por el veto de picos o por empeorar el MDT;
+  - el árbitro LightGBM (kappa 0,91 en validación cruzada y 0,92 en la prueba 3), por el veto y el tipo II en la prueba independiente 3.
+- **Los errores que quedan son**, sobre todo:
+  - suelo perdido en paredones (H15: techo de candidatos < 99 % en montaña, señalado con `escarpe_revision`);
+  - celdas interpoladas bajo bosque denso.
+- 4512 no empeora respecto a las bases anteriores.
+
 ## Prueba independiente 3: Mollerussa, PNOA Cataluña 2022, tesela 324-4611 (GASTADA el 2026-10-20)
 
 **Una sola corrida**, código `d957b29` con el árbol limpio.
@@ -407,7 +444,10 @@ Resultado: `results/20261020_edens_stream2026.json`.
 
 - **Veredicto: no aprobado.** `seed_cap` sigue en None por defecto. El modo «auto» queda disponible como opción EXPERIMENTAL.
 - El tipo II, que pasa del 6 al 51 %, no es un error: los autores dejaron como clase 1 unos 20 M de puntos a ras de suelo.
-- El p95 medido empeora porque el suelo recuperado, real, añade dispersión de unos centímetros dentro de cada celda.
+- **Diagnóstico a posteriori, INFORMATIVO (no cambia el veredicto):**
+  - El criterio 4 comparó conjuntos de celdas distintos. En las MISMAS 82 908 celdas que ya eran medidas en «actual», el p95 pasa de 0,0855 a 0,1031 m, y el **sesgo con signo, de −0,4 cm a +4,3 cm** (mediana de +0,2 a +4,1 cm). Las 6 878 celdas nuevas tienen un p95 de 0,116 m y un sesgo de −0,7 cm.
+  - El empeoramiento NO es un efecto de población: el suelo extra que acepta E-dens queda, de media, ~4 cm por encima de la superficie de los autores (hojarasca o vegetación rasante).
+  - Volver a E-dens solo tendría sentido con otra nube DJI clasificada y un criterio y una prueba nuevos, por ejemplo con una corrección de ese sesgo.
 
 ## Árbitro LightGBM con τ = 0,15 m (2.ª y ÚLTIMA corrida, 2026-10-20): VETADO por un criterio
 

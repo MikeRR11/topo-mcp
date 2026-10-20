@@ -6,6 +6,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.3.0] - 2026-10-20
+
+Fase de calidad 2 cerrada. Nueva línea base oficial `bench/results/20261020_120850_actual.json`. Validación en el README (concordancia, no exactitud).
+Rendimiento oficial (F3): `process_terrain` completo en 44–68 s/km² en las 5 teselas PNOA de calibración (meta ≤ 90).
+
 ### Añadido
 
 - **Perfiles de terreno** (`profiles.py`, `suggest_profile`, `profile="auto"` en `classify_ground` y `process_terrain`):
@@ -72,7 +77,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Detección estadística de ruido con `cKDTree` multihilo: los mismos puntos que PDAL `filters.outlier`, en 12 s frente a 223 s.
 - Lectura y escritura LAS/LAZ con laspy + lazrs en paralelo: datos idénticos, lectura 1,7 veces y escritura 2,7 veces más rápidas.
 - GDAL multihilo (`GDAL_NUM_THREADS=ALL_CPUS`).
-- **E-dens «auto»** (EXPERIMENTAL, desactivado por defecto): `ENVELOPE_DEFAULTS["seed_cap"] = "auto"` activa la semilla por submuestra de 10 puntos solo si el suelo de SMRF supera 50 pts/m² (nubes densas de dron; en PNOA nunca se activa). Falta validarlo en una segunda nube DJI con referencia. Configuración del arnés: `edens_auto`.
+- **E-dens «auto»** (EXPERIMENTAL, desactivado por defecto): `ENVELOPE_DEFAULTS["seed_cap"] = "auto"` activa la semilla por submuestra de 10 puntos solo si el suelo de SMRF supera 50 pts/m² (nubes densas de dron; en PNOA nunca se activa). Validado en StREAM Lab 2026 (sin hojas): reduce el tipo I del 58 al 6 %, pero sube el MDT unos 4 cm en las celdas medidas (p95 +1,8 cm), así que **no se aprueba** y sigue desactivado. Configuración del arnés: `edens_auto`.
+- **Arnés (`bench/`):**
+  - árbitro LightGBM de suelo (`bench/arbiter.py`, EXPERIMENTAL, solo arnés): validación cruzada por pliegues de teselas adyacentes y modelo congelado con su SHA256. **Vetado definitivamente en PNOA:** en la prueba independiente 3 (324-4611) sube el kappa de 0,79 a 0,92, pero falla el veto de picos y el tipo II. No se publica ningún modelo;
+  - pruebas independientes 2 (Lleida 299-4610) y 3 (Mollerussa 324-4611), una corrida cada una con variantes declaradas;
+  - `compare_configs.py` con la regla de veto base × 1,05 + 20/km²; el desglose por clase de referencia incluye la clase 6.
 - **TIN inestable marcado en el MDT (H31):**
   - las celdas cuyo valor cambia más de 0,1 m si una perturbación de 0,5 mm invierte la diagonal de un cuadrilátero casi cocircular se marcan en la banda 2 de `*_confianza.tif` y como `tipo = tin_inestable` en `escarpe_revision`;
   - la detección es exhaustiva sobre la triangulación de PDAL: prueba del círculo con margen k·δ·L³, con k = 4 fijado en 4515;

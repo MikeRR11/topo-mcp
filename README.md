@@ -107,25 +107,66 @@ topo-mcp/
 └── pyproject.toml       # Paquete y comandos (topo-mcp, topo-mcp-setup)
 ```
 
+## Validación
+
+> **Concordancia con la clasificación del CNIG o de los autores, NO exactitud absoluta.** Sin certificación ASPRS hasta tener ≥ 30 puntos GNSS de chequeo independientes.
+
+Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por defecto (`clean_noise` → `classify_ground` → `create_surface`). Detalle y método en [`bench/README.md`](bench/README.md).
+
+**Calibración** (línea base oficial `bench/results/20261020_120850_actual.json`):
+
+| Tesela PNOA | Terreno (perfil) | Kappa | Tipo I | Tipo II | MDT, celdas medidas p95 | MDT, celdas interpoladas p95 |
+|---|---|---|---|---|---|---|
+| 260-4512 (Cataluña 2021) | montaña con bosque (`montana`) | 0,833 | 16,1 % | 2,8 % | 0,170 m | 0,619 m |
+| 260-4515 (Cataluña 2021) | montaña con bosque (`montana`) | 0,867 | 13,5 % | 2,0 % | 0,167 m | 1,306 m |
+| 714-4667 (Aragón 2023) | periurbano llano (`llano`) | 0,768 | 5,4 % | 1,1 % | 0,032 m | 0,538 m |
+| 671-4614 (Aragón 2023) | periurbano llano (`llano`) | 0,787 | 10,6 % | 1,0 % | 0,044 m | 0,638 m |
+| 300-4610 (Cataluña 2022) | llano (`llano`) | 0,766 | 15,7 % | 1,0 % | 0,084 m | 0,533 m |
+
+**Pruebas independientes** (cada una se corrió una sola vez, con variantes declaradas de antemano; V1 = flujo por defecto):
+
+| Tesela | Terreno | Kappa | Tipo I | Tipo II | Medidas p95 | Interpoladas p95 |
+|---|---|---|---|---|---|---|
+| 671-4614, Zaragoza (2026-10-16) | periurbano llano | 0,787 | 10,6 % | 1,0 % | 0,044 m | 0,638 m |
+| 299-4610, Lleida (2026-10-19) | llano agrícola | 0,666 | 18,0 % | 1,6 % | 0,091 m | 0,638 m |
+| 324-4611, Mollerussa (2026-10-20) | urbano (24,7 % de edificios) | 0,792 | 13,0 % | 0,4 % | 0,107 m | 0,833 m |
+
+*Zaragoza pasó después a ser tesela de calibración de llano.*
+
+**Datos de dron DJI** (OpenTopography; concordancia con la clasificación y los MDT de los autores, sin GNSS independiente):
+
+| Prueba | Resultado |
+|---|---|
+| T1, StREAM Lab L1 2024 (escala) | La guardia de RAM se niega en 0,1 s con la nube completa (134 M de puntos); un recorte de 39 M de puntos se procesa con 318 B/punto |
+| T2, clasificación frente a los autores | Tipo I del 62 % (el mínimo por celda se hunde con ~1500 pts/m², H32); el suelo extra está al 99,9 % a ≤ 0,3 m de su MDT |
+| T3, MDT 2024 (con hojas) frente al MDT 2026 de los autores (sin hojas) | Celdas medidas: sesgo −0,8 mm, NMAD 3,9 cm, p95 8,0 cm |
+| T4, Eaton L2 (ladera quemada) | Perfil `montana`; 77 % de celdas medidas, 46 zonas `escarpe_revision` |
+| StREAM Lab L1 2026 (sin hojas) | Tipo I del 58 %; celdas medidas p95 8,6 cm frente al MDT 2026 de los autores |
+
 ## Limitaciones conocidas
 
 - **Memoria:** la limpieza, la clasificación y el MDT cargan la nube completa (unos 330 B por punto: 1 km² de PNOA son 4–5 GB, pero una nube de dron a 200 pts/m² serían unos 60 GB). Antes de leer, estas herramientas estiman la RAM con la cabecera y, si no cabe en la disponible, se niegan con las cifras y un tamaño de tesela sugerido: recorta (`clip`), reduce (`thin`) o usa `process_terrain`, que procesa **el mismo archivo por teselas automáticamente** cuando no cabe (`tiling='auto'`; el plan se decide al principio, con 50 m de buffer de contexto; `tile_size_m` fija el lado). Entrega una nube y un MDT continuos, como sin teselar. `allow_large=True` salta la comprobación.
 - **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
 - **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
 - **Vistas PNG:** muestrean hasta 1,5 M puntos. Para inspección detallada usa `open_in_viewer`.
-- **Concordancia, no exactitud.** Las cifras del arnés (`bench/`) miden la concordancia con la clasificación del CNIG en 2 teselas PNOA de montaña con bosque; no son exactitud según ASPRS, que exige al menos 30 puntos de control GNSS independientes. Que el levantamiento sea RTK/PPK no valida el MDT.
+- **Concordancia, no exactitud.** Las cifras de [Validación](#validación) miden la concordancia con la clasificación del CNIG o de los autores; no son exactitud según ASPRS, que exige al menos 30 puntos de control GNSS independientes. Que el levantamiento sea RTK/PPK no valida el MDT.
 - **Escarpes:** con pendiente > 100 % el MDT pierde suelo: el tipo I es del 43–74 % en PNOA, el error horizontal equivalente p95 es de 1,1–1,8 m y en algunos paredones el error llega a 30 m. Ni SMRF ni el refinado, ni las alternativas probadas (Axelsson, salvaguarda de escarpes, NDVI), separan ahí el suelo de la vegetación. Estas zonas se marcan como `escarpe_revision` en el GPKG de huecos, con un aviso en el resultado: revísalas a mano en CloudCompare o con líneas de quiebre. Es un indicador de revisión, no una métrica de exactitud: sus umbrales se eligieron con las tres teselas PNOA (4512, 4515 y Zaragoza). Cubre el 48 % (4512) y el 71 % (4515) de las celdas con error > 2 m, en el 0,5 % y el 3 % del área. **No marca todos los errores grandes:** el resto son vegetación tomada como suelo o huecos interpolados, y esos los declara `*_confianza.tif`.
-- **Llano con taludes:** con el perfil `llano` se pierde suelo en taludes y terraplenes (tipo I del 35–40 % con pendiente 15–100 %). `refine_threshold=0.15` recupera la mitad, a cambio de más vegetación y peores celdas interpoladas ([parámetros](docs/parametros.md)).
-- **Perfiles:** solo `montana` está calibrado (PNOA). Los demás (`llano`, `ondulado`, `alta_montana`, `selva_densa`, `urbano`, `fotogrametria`) son valores de partida no validados. `urbano` solo se elige automáticamente si la nube ya trae edificios clasificados (> 3 % de clase 6).
-- **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal` (con Geoid=Default, Terra exporta alturas elipsoidales). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
+- **Paredones y techo en montaña (H15):** en montaña, el 1,5–2,6 % del suelo del CNIG queda fuera del alcance de la clasificación (paredones por encima de la superficie de SMRF); ningún método probado lo recupera sin añadir picos.
+- **Llano no validado (H26):** con el perfil `llano` se pierde suelo en taludes y terraplenes (tipo I del 35–40 % con pendiente 15–100 %; en Lleida, 15,8 % incluso por debajo del 15 %). `refine_threshold=0.15` recupera la mitad, a cambio de más vegetación y peores celdas interpoladas ([parámetros](docs/parametros.md)).
+- **Ruido bajo somero (H30):** el ruido del CNIG a pocos centímetros bajo el terreno (p50 −0,14 m) se toma como suelo y hunde la envolvente; la limpieza tipo *Below surface* no lo distingue.
+- **Reproducibilidad ante el recorte (L-H33, resuelto):** SMRF se ejecuta por teselas canónicas de 500 m y el TIN usa una perturbación determinista de 1 µm. Recortar la nube no cambia nada fuera de un radio de contexto de 10 m alrededor de lo que cambió. **CSF no es invariante al recorte.**
+- **TIN inestable (H31):** en paredones, unas pocas celdas (< 0,2 % del MDT) tienen una cota arbitraria entre dos triangulaciones igual de válidas, hasta varios metros. La banda 2 de `*_confianza.tif` y la capa `escarpe_revision` las marcan.
+- **Perfiles:** `montana` está calibrado con PNOA y `llano` se probó con PNOA pero no está validado (H26). Los demás (`ondulado`, `alta_montana`, `selva_densa`, `urbano` y **`fotogrametria`, NO VALIDADO**) son valores de partida. `urbano` solo se elige automáticamente si la nube ya trae edificios clasificados (> 3 % de clase 6).
+- **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
+- **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la validación automática usa datos sintéticos y 2 teselas PNOA. Falta validación con levantamientos reales y puntos de control.
+- **Pruebas:** la batería automática (122 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
 
 ## Hoja de ruta
 
 - [ ] `auto_ground`: prueba automática de configuraciones de suelo en una muestra, con puntuación y elección de la mejor
 - [ ] Validación contra puntos de control GNSS (RMSE y percentil 95, según la norma ASPRS)
-- [ ] Teselado y procesamiento por bloques para nubes grandes
+- [x] Teselado automático para nubes grandes (`process_terrain`, F3d)
 - [ ] Informe HTML/PDF del trabajo a partir de `jobs.jsonl`
 - [ ] Simplificación de vértices de las curvas (`simplify` en `make_contours`, Douglas-Peucker con conservación de topología) para reducir el tamaño del DXF y el GPKG
 - [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT

@@ -1,0 +1,79 @@
+{
+ "commit": {
+  "hash": "e71deb6e1a4fdfdfa890b22d3d6c86e6627c8b16",
+  "dirty": false,
+  "dirty_files": []
+ },
+ "tiles": [
+  {
+   "tile": "4512",
+   "puntos": 12683830,
+   "km2": 1.0,
+   "total_s": 61.8,
+   "s_km2": 61.8,
+   "ruido_s": 16.1,
+   "classify_ground": 21.4,
+   "create_surface": 18.2,
+   "make_contours": 0.5,
+   "view": 1.0,
+   "perfil": "montana",
+   "otros_s": 4.6
+  },
+  {
+   "tile": "4515",
+   "puntos": 14602693,
+   "km2": 1.0,
+   "total_s": 67.7,
+   "s_km2": 67.7,
+   "ruido_s": 18.7,
+   "classify_ground": 21.3,
+   "create_surface": 21.5,
+   "make_contours": 0.3,
+   "view": 0.9,
+   "perfil": "montana",
+   "otros_s": 5.0
+  },
+  {
+   "tile": "4667",
+   "puntos": 7848897,
+   "km2": 1.0,
+   "total_s": 60.8,
+   "s_km2": 60.8,
+   "ruido_s": 7.4,
+   "classify_ground": 19.3,
+   "create_surface": 27.4,
+   "make_contours": 2.4,
+   "view": 1.5,
+   "perfil": "llano",
+   "otros_s": 2.8
+  },
+  {
+   "tile": "4614",
+   "puntos": 5961520,
+   "km2": 1.0,
+   "total_s": 44.2,
+   "s_km2": 44.2,
+   "ruido_s": 5.7,
+   "classify_ground": 16.0,
+   "create_surface": 15.9,
+   "make_contours": 2.1,
+   "view": 1.4,
+   "perfil": "llano",
+   "otros_s": 3.1
+  },
+  {
+   "tile": "300-4610",
+   "puntos": 8995897,
+   "km2": 1.0,
+   "total_s": 60.3,
+   "s_km2": 60.3,
+   "ruido_s": 10.3,
+   "classify_ground": 21.1,
+   "create_surface": 22.9,
+   "make_contours": 1.4,
+   "view": 1.1,
+   "perfil": "llano",
+   "otros_s": 3.5
+  }
+ ]
+}

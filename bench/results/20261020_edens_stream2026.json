@@ -82,5 +82,18 @@
    "3": true,
    "4": false
   }
+ },
+ "diagnostico_a_posteriori_DT": {
+  "mismas_celdas_medidas": 82908,
+  "p95_mismas_actual": 0.0855,
+  "p95_mismas_edens": 0.1031,
+  "sesgo_mismas_actual_m": -0.0042,
+  "sesgo_mismas_edens_m": 0.0432,
+  "mediana_mismas_actual_m": 0.0017,
+  "mediana_mismas_edens_m": 0.041,
+  "celdas_nuevas_medidas": 6878,
+  "p95_celdas_nuevas_edens": 0.1158,
+  "sesgo_celdas_nuevas_m": -0.0074,
+  "nota": "INFORMATIVO, a posteriori: no cambia el veredicto (criterio 4 NO)."
  }
 }
