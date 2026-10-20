@@ -66,6 +66,13 @@ def check_transform(src: Any, dst: Any) -> dict[str, Any]:
 
 GLOBAL_GEOIDS = {5773: "EGM96", 3855: "EGM2008", 5798: "EGM84"}
 COLGVD2023 = 11513
+COLGVD2023_CODES = {11513, 11895}   # nombre de EPSG para el marco de QGeoidCOL2023 (la resolución IGAC no lo usa)
+# H34: transición de alturas en Colombia. QGeoidCOL2023 es oficial desde la Res. IGAC 0515 (5 de mayo de
+# 2026), con un año en que GEOCOL2004 sigue siendo válido; la nivelación y los MDT oficiales del IGAC están
+# en datum Buenaventura (instructivo IGAC IN-CAR-PC03-03). En Chía y Sopó (indicativo, una zona) h − ζ2023
+# queda +0,3 a +0,4 m por encima de la H nivelada en Buenaventura.
+H34_WARNING = ("H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las "
+               "cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle.")
 
 
 def describe_heights(crs: Any, bounds: dict | None = None, software: str | None = None) -> dict[str, Any]:
@@ -92,8 +99,9 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
         code = v.to_epsg()
         out["vertical_epsg"] = code
         out["vertical_nombre"] = v.name
-        if code == COLGVD2023:
-            out.update(tipo="normal_COLGVD2023", oficial_colombia=True)
+        if code in COLGVD2023_CODES:
+            out.update(tipo="normal_COLGVD2023", oficial_colombia=True, aviso=H34_WARNING,
+                       marco="QGeoidCOL2023 (Res. IGAC 0515/2026; EPSG lo llama COLGVD2023)")
         elif code in GLOBAL_GEOIDS:
             out["tipo"] = "geoide_global"
             out["aviso"] = f"Alturas sobre {GLOBAL_GEOIDS[code]} (geoide global): no es el datum vertical oficial de Colombia (COLGVD2023)."

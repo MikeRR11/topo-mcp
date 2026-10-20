@@ -238,6 +238,12 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
         out.unlink(missing_ok=True)
         raise ToolError(f"La transformación vertical {vinfo['source_heights']} -> {vinfo['target_heights']} "
                         "dejó Z sin cambiar (PROJ usó una operación aproximada). Se borró la salida.")
+    from pyproj import CRS as _CRS
+    tv = next((c for c in _CRS.from_user_input(target_crs).sub_crs_list if c.is_vertical), None) \
+        if _CRS.from_user_input(target_crs).is_compound else None
+    if tv is not None and tv.to_epsg() in vertical.COLGVD2023_CODES:
+        vinfo["aviso"] = vertical.H34_WARNING   # H34: alturas obtenidas con QGeoidCOL2023
+        result.setdefault("warnings", []).append(vertical.H34_WARNING)
     result["vertical"] = vinfo
     log_job("reproject", params, [p], [out], pipeline=stages, result=result, started=started)
     return result

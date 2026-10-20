@@ -256,6 +256,15 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
 
 Normativa nacional: las especificaciones de referencia para los MDT oficiales son las **Resoluciones IGAC 471 y 529 de 2020** [N3]. Hay que consultarlas para la exactitud exigida a cada escala.
 
+**Alturas en Colombia durante la transición (H34):**
+- **Marco oficial:** QGeoidCOL2023, adoptado por la **Resolución IGAC 0515 del 5 de mayo de 2026**, con un año de transición en que GEOCOL2004 sigue siendo válido. «COLGVD2023» es el nombre que le da EPSG (11513 / 11895); la resolución no lo usa.
+- **Datos oficiales del IGAC:** la red de nivelación y los MDT oficiales están en **datum Buenaventura**; el instructivo **IGAC IN-CAR-PC03-03** lo fija como sistema vertical.
+- **Diferencia entre marcos:** en Chía y Sopó (dato indicativo, una sola zona), h − ζ(QGeoidCOL2023) queda **+0,3 a +0,4 m** por encima de la H nivelada en Buenaventura. Una «altura sobre el nivel del mar» puede diferir varios decímetros según el marco.
+- **Cómo lo trata topo-mcp:**
+  - cuando una nube o un MDT tienen H en QGeoidCOL2023, `inspect_cloud` y `reproject` avisan: «H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle»;
+  - el informe de exactitud declara siempre el marco vertical.
+- **NUNCA se calcula H = h − `Ondula` con el campo de la red pasiva GNSS del IGAC.** Ese campo no es una ondulación absoluta: difiere −2,96 ± 0,11 m de QGeoidCOL2023 en Chía y Sopó, lo que es compatible con un GEOCOL2004 relativo. La ondulación sale de la rejilla `co_igac_QGeoidCOL2023.tif`, mediante PROJ.
+
 ---
 
 ## 8. Parámetros por perfil de terreno (*presets*)

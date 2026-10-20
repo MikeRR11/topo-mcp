@@ -8,6 +8,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Alturas en Colombia en transición (H34):**
+  - `inspect_cloud` (bloque `heights`) y `reproject` avisan cuando H está en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026): «puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle»;
+  - documentado en `docs/fundamentos.md` §7: transición con GEOCOL2004, +0,3 a +0,4 m indicativos en Chía y Sopó, instructivo IGAC IN-CAR-PC03-03; y que NUNCA se usa H = h − `Ondula` de la red pasiva (difiere −2,96 m de QGeoidCOL2023).
+
 - **`check_accuracy`** (y `bench/checkpoints.py`): exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS, según ASPRS Positional Accuracy Standards, 2.ª ed., v1.0.0 (2023), con las secciones verificadas en el texto oficial.
   - **Geodesia:** CRS horizontal y vertical declarados; transformación explícita con pyproj y su pipeline en el informe. ToolError si falta el vertical o falta la rejilla (H17).
   - **Extracción:** cota bilineal (H16); por punto, celda medida, interpolada o `tin_inestable` y pendiente local (plano en 5 m).

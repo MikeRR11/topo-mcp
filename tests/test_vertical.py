@@ -99,6 +99,7 @@ def test_ellipsoidal_to_colgvd2023_with_grid(tmp_path):
     pts = [(lon, lat, 2600.0) for lon, lat, _ in CITIES.values()]
     src = _cloud(tmp_path / "dji_elipsoidal.las", "EPSG:4979", pts)
     out = s.reproject(str(src), target_crs="EPSG:9377+11513")
+    assert out["vertical"]["aviso"] == vertical.H34_WARNING   # H34: H en el marco de QGeoidCOL2023
     z = _z(out["output"])
     # ζ independiente: rejilla leída con GDAL e interpolada en bilineal entre centros de celda
     with rasterio.open(_grid_path()) as g:
@@ -129,7 +130,8 @@ def test_heights_report_h7(tmp_path):
     assert h["tipo"] == "elipsoidal" and h["en_area_colombia"] and "COLGVD2023" in h["aviso"] and "DJI" in h["evidencia"]
     # Compuestos
     assert vertical.describe_heights("EPSG:9377+11513")["tipo"] == "normal_COLGVD2023"
-    assert vertical.describe_heights("EPSG:9377+11513")["oficial_colombia"] and "aviso" not in vertical.describe_heights("EPSG:9377+11513")
+    h34 = vertical.describe_heights("EPSG:9377+11513")
+    assert h34["oficial_colombia"] and "Buenaventura" in h34["aviso"] and "0515/2026" in h34["aviso"]   # H34
     g = vertical.describe_heights("EPSG:9377+5773")
     assert g["tipo"] == "geoide_global" and "no es el datum vertical oficial" in g["aviso"]
     assert vertical.describe_heights("EPSG:25830+5782")["tipo"] == "otra_gravedad"
@@ -149,7 +151,7 @@ def test_heights_dji_terra(tmp_path):
     assert h["tipo"] == "elipsoidal" and "tipo_probable" not in h and "DJI TERRA" in h["evidencia"]
     # Compuesto declarado: manda la cabecera, sin aviso ni tipo_probable
     h = vertical.describe_heights("EPSG:9377+11513", software=sw)
-    assert h["tipo"] == "normal_COLGVD2023" and "aviso" not in h and "tipo_probable" not in h
+    assert h["tipo"] == "normal_COLGVD2023" and "tipo_probable" not in h and h["aviso"] == vertical.H34_WARNING
     assert "manda" in h["evidencia"]
     # Otro software DJI (no Terra): heurística genérica, sin tipo_probable
     h = vertical.describe_heights("EPSG:9377", software="DJI Pilot")
