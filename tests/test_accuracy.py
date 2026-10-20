@@ -150,3 +150,20 @@ def test_cell_status_from_confidence_raster(tmp_path):
     assert r["confianza"] and r["confianza"].endswith("_confianza.tif")
     cells = {p["cell"] for p in csv.DictReader(open(r["archivos"]["csv"], encoding="utf-8"))}
     assert "medida" in cells and "desconocido" not in cells
+
+
+def test_rmsev2_unknown_must_be_explicit(tmp_path):
+    """RMSEV2 «desconocido» declarado: solo RMSEV1, NVA no certificable, sin frase. Sin declarar: ToolError."""
+    d = _dtm(tmp_path / "mdt.tif")
+    c = _csv(tmp_path / "p.csv", _points(40, 0.03))
+    with pytest.raises(ToolError, match="desconocido"):
+        s.check_accuracy(str(d), str(c), CRS3D, 10, None, dtm_crs=CRS3D)
+    with pytest.raises(ToolError):
+        s.check_accuracy(str(d), str(c), CRS3D, 10, "no sé", dtm_crs=CRS3D)
+    r = s.check_accuracy(str(d), str(c), CRS3D, 10, "desconocido", dtm_crs=CRS3D)
+    u = r["NVA"]["usados"]
+    assert u["RMSEV1_cm"] > 0 and u["RMSEV_cm"] is None
+    assert r["NVA"]["veredicto"] == "no certificable (RMSEV2 desconocido)" and r["frase_informe"] is None
+    assert r["RMSEV2_cm"] == "desconocido" and any("DESCONOCIDO" in a for a in r["avisos"])
+    txt = Path(r["archivos"]["informe"]).read_text(encoding="utf-8")
+    assert "no calculable" in txt and "no certificable" in txt

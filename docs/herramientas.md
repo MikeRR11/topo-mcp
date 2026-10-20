@@ -526,7 +526,9 @@ Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
   «EPSG:9377+11513» para MAGNA-SIRGAS 2018 / Origen Nacional + COLGVD2023). Si el MDT no declara su
   vertical, indícalo en dtm_crs. Nunca se supone el tipo de altura; sin la rejilla del geoide se detiene (H17).
 - accuracy_class_cm: clase objetivo X (RMSEV en cm). rmsev2_cm (OBLIGATORIO): error vertical del
-  levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4).
+  levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4). Solo si
+  no consta, decláralo explícitamente como "desconocido": se informa RMSEV1, la NVA queda «no
+  certificable» y no se emite la frase de cumplimiento (nunca se supone un valor).
 - Cota del MDT por interpolación bilineal; por punto: celda medida / interpolada / tin_inestable
   (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local (plano en 5 m). La estadística
   PRINCIPAL usa todos los puntos salvo los que marca el topógrafo (la §7.12 es diseño del levantamiento);
@@ -544,7 +546,7 @@ Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
 | `checkpoints_csv` | texto | **obligatorio** |
 | `points_crs` | texto | **obligatorio** |
 | `accuracy_class_cm` | número | **obligatorio** |
-| `rmsev2_cm` | número (opcional) | — |
+| `rmsev2_cm` | número o texto (opcional) | — |
 | `confidence` | texto (opcional) | `auto` |
 | `dtm_crs` | texto (opcional) | — |
 | `exclude_ids` | objeto (opcional) | — |

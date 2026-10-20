@@ -18,6 +18,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - **§7.12, la decide el topógrafo:** la estadística principal usa todos los puntos, salvo los que el CSV marca `fuera_de_norma`. La pendiente > 10 % según el MDT evaluado solo da un aviso y una estadística secundaria informativa. Excluir por ella sería optimista, porque un artefacto del MDT crea pendiente justo donde está el error. Si esos puntos tienen más error que el resto, se avisa de que puede ser un error del MDT.
   - **Estadística:** NVA con aprobado o rechazo frente a la clase X y RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4). VVA tal como resulta (§7.4). Aviso de sesgo (≥ 25 % de X) y errores groseros (> 3·X) listados y nunca eliminados solos (§7.2); `exclude_ids` con motivo obligatorio. Con menos de 30 puntos, frase especial (§7.13). NMAD, p95, asimetría y curtosis, también por tipo de celda.
   - **Salida:** JSON, CSV por punto e informe con la frase literal de la §7.15.1.
+  - **RMSEV2 desconocido:** solo como opción explícita (`rmsev2_cm="desconocido"`). Se informa RMSEV1, la NVA queda «no certificable (RMSEV2 desconocido)» y no se emite la frase de cumplimiento. Si no se indica nada, sigue siendo obligatorio.
 
 ## [0.3.0] - 2026-10-20
 

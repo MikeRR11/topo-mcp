@@ -1064,7 +1064,8 @@ def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.
 
 @tool()
 def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_class_cm: float,
-                   rmsev2_cm: float | None = None, confidence: str | None = "auto", dtm_crs: str | None = None,
+                   rmsev2_cm: float | Literal["desconocido"] | None = None, confidence: str | None = "auto",
+                   dtm_crs: str | None = None,
                    exclude_ids: dict[str, str] | None = None) -> dict[str, Any]:
     """Exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS independientes, según ASPRS
     Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
@@ -1073,7 +1074,9 @@ def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_cla
       «EPSG:9377+11513» para MAGNA-SIRGAS 2018 / Origen Nacional + COLGVD2023). Si el MDT no declara su
       vertical, indícalo en dtm_crs. Nunca se supone el tipo de altura; sin la rejilla del geoide se detiene (H17).
     - accuracy_class_cm: clase objetivo X (RMSEV en cm). rmsev2_cm (OBLIGATORIO): error vertical del
-      levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4).
+      levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4). Solo si
+      no consta, decláralo explícitamente como "desconocido": se informa RMSEV1, la NVA queda «no
+      certificable» y no se emite la frase de cumplimiento (nunca se supone un valor).
     - Cota del MDT por interpolación bilineal; por punto: celda medida / interpolada / tin_inestable
       (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local (plano en 5 m). La estadística
       PRINCIPAL usa todos los puntos salvo los que marca el topógrafo (la §7.12 es diseño del levantamiento);

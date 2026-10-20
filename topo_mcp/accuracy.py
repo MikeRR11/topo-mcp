@@ -194,7 +194,11 @@ def sample_dtm(pts: list[dict], dtm: Path, confidence: Path | None) -> None:
         p["aviso_pendiente"] = bool(np.isfinite(p["slope_pct"]) and p["slope_pct"] > SLOPE_MAX_PCT)
 
 
-def _stats(e: np.ndarray, rmsev2_m: float) -> dict[str, Any]:
+UNKNOWN_RMSEV2 = "desconocido"
+
+
+def _stats(e: np.ndarray, rmsev2_m: float | None) -> dict[str, Any]:
+    """rmsev2_m None = RMSEV2 declarado desconocido: solo RMSEV1 (RMSEV no se calcula)."""
     if e.size == 0:
         return {"n": 0}
     rmse1 = float(np.sqrt(np.mean(e ** 2)))
@@ -204,18 +208,26 @@ def _stats(e: np.ndarray, rmsev2_m: float) -> dict[str, Any]:
     m4 = float(np.mean((e - e.mean()) ** 4))
     return {"n": int(e.size), "error_medio_cm": round(100 * float(e.mean()), 2), "desv_tipica_cm": round(100 * sd, 2),
             "mediana_cm": round(100 * med, 2), "RMSEV1_cm": round(100 * rmse1, 2),
-            "RMSEV_cm": round(100 * math.sqrt(rmse1 ** 2 + rmsev2_m ** 2), 2),
+            "RMSEV_cm": round(100 * math.sqrt(rmse1 ** 2 + rmsev2_m ** 2), 2) if rmsev2_m is not None else None,
             "nmad_cm": round(100 * 1.4826 * float(np.median(np.abs(e - med))), 2),
             "p95_abs_cm": round(100 * float(np.percentile(np.abs(e), 95)), 2),
             "asimetria": round(m3 / m2 ** 1.5, 3) if m2 > 0 else None,
             "curtosis_exceso": round(m4 / m2 ** 2 - 3, 3) if m2 > 0 else None}
 
 
-def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float, exclude: dict[str, str] | None = None) -> dict[str, Any]:
-    """Estadística ASPRS. exclude: {id: motivo}; el motivo es obligatorio y queda en el informe."""
+def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float | str | None,
+             exclude: dict[str, str] | None = None) -> dict[str, Any]:
+    """Estadística ASPRS. exclude: {id: motivo}; el motivo es obligatorio y queda en el informe.
+    rmsev2_cm: obligatorio. Solo si se declara explícitamente "desconocido" se informa RMSEV1, la NVA queda
+    «no certificable» y no se emite la frase de cumplimiento (nunca se supone un valor)."""
     if rmsev2_cm is None:
         raise ToolError("Falta rmsev2_cm: el RMSE vertical del levantamiento de los puntos de chequeo (§7.11.4). "
-                        "Lo da el informe del topógrafo (p. ej. 2 cm en RTK); sin él no se puede calcular RMSEV.")
+                        "Lo da el informe del topógrafo (p. ej. 2 cm en RTK); sin él no se puede calcular RMSEV. "
+                        f"Si de verdad no consta, decláralo explícitamente con rmsev2_cm=\"{UNKNOWN_RMSEV2}\": se "
+                        "informará solo RMSEV1 y el resultado no será certificable.")
+    unknown_v2 = isinstance(rmsev2_cm, str)
+    if unknown_v2 and rmsev2_cm.strip().lower() != UNKNOWN_RMSEV2:
+        raise ToolError(f"rmsev2_cm debe ser un número en cm o \"{UNKNOWN_RMSEV2}\" (declarado explícitamente).")
     if class_cm is None or class_cm <= 0:
         raise ToolError("Indica la clase de exactitud vertical objetivo en cm (p. ej. 10).")
     exclude = exclude or {}
@@ -225,15 +237,18 @@ def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float, exclude: dict[s
     unknown = sorted(set(exclude) - {p["id"] for p in pts})
     if unknown:
         raise ToolError(f"exclude_ids con puntos que no están en el CSV: {unknown}")
-    X, V2 = class_cm / 100.0, rmsev2_cm / 100.0
+    X, V2 = class_cm / 100.0, (None if unknown_v2 else float(rmsev2_cm) / 100.0)
     for p in pts:
         p["excluido"] = exclude.get(p["id"])
         p["grosero"] = bool(np.isfinite(p["error_m"]) and abs(p["error_m"]) > BLUNDER_FACTOR * X)
     warnings = []
-    if V2 > X / CHECKPOINT_ACCURACY_RATIO:
+    if unknown_v2:
+        warnings.append("RMSEV2 declarado DESCONOCIDO: solo se informa RMSEV1 (ajuste del MDT a los puntos); sin el "
+                        "error del levantamiento no hay RMSEV (§7.11.4) y el resultado no es certificable.")
+    elif V2 > X / CHECKPOINT_ACCURACY_RATIO:
         warnings.append(f"§7.12: los puntos de chequeo deben ser al menos dos veces más exactos que el producto "
                         f"(RMSEV2 = {rmsev2_cm} cm > {class_cm / CHECKPOINT_ACCURACY_RATIO:g} cm).")
-    out: dict[str, Any] = {"clase_cm": class_cm, "RMSEV2_cm": rmsev2_cm, "avisos": warnings}
+    out: dict[str, Any] = {"clase_cm": class_cm, "RMSEV2_cm": UNKNOWN_RMSEV2 if unknown_v2 else rmsev2_cm, "avisos": warnings}
     for cover in ("NVA", "VVA"):
         sel = [p for p in pts if p["cover"] == cover]
         # Principal: todos los puntos del levantamiento, salvo los que el topógrafo marca (§7.12) o excluye
@@ -276,7 +291,9 @@ def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float, exclude: dict[s
             warnings.append(f"§7.2 ({cover}): {len(blunders)} errores groseros (> {BLUNDER_FACTOR:g} × {class_cm} cm). "
                             "Se LISTAN, no se eliminan: hay que investigarlos; para excluirlos, exclude_ids con motivo.")
         if cover == "NVA" and st.get("n"):
-            if blunders:
+            if unknown_v2:
+                block["veredicto"] = "no certificable (RMSEV2 desconocido)"
+            elif blunders:
                 block["veredicto"] = "PENDIENTE: hay errores groseros sin investigar (§7.2)"
             else:
                 block["veredicto"] = "APROBADO" if st["RMSEV_cm"] <= class_cm else "RECHAZADO"
@@ -319,7 +336,7 @@ def write_outputs(pts: list[dict], res: dict, base: Path) -> dict[str, str]:
         b = res.get(cover, {}); u = b.get("usados", {})
         if not u.get("n"):
             lines.append(f"{cover}: sin puntos usables ({b.get('puntos_en_csv', 0)} en el CSV)."); continue
-        lines.append(f"{cover}: n = {u['n']}, RMSEV1 = {u['RMSEV1_cm']} cm, RMSEV = {u['RMSEV_cm']} cm "
+        lines.append(f"{cover}: n = {u['n']}, RMSEV1 = {u['RMSEV1_cm']} cm, RMSEV = {u['RMSEV_cm'] if u['RMSEV_cm'] is not None else 'no calculable'} cm "
                      f"(RMSEV2 = {res['RMSEV2_cm']} cm), error medio = {u['error_medio_cm']} cm, "
                      f"desv. típica = {u['desv_tipica_cm']} cm -> {b.get('veredicto')}")
     lines += ["", "Avisos:"] + [f"- {a}" for a in res["avisos"]] if res["avisos"] else ["", "Avisos: ninguno."]
