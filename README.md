@@ -27,10 +27,11 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Clasificación** | Suelo con SMRF, CSF o PMF; vegetación baja, media y alta por altura sobre el terreno; edificaciones por planaridad y agrupamiento de objetos |
 | **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad |
 | **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical |
+| **Exactitud** | `check_accuracy`: exactitud vertical absoluta del MDT contra puntos de chequeo GNSS según ASPRS 2.ª ed. (2023): NVA con aprobado o rechazo, VVA tal como resulta, RMSEV con el error del levantamiento, sesgo, errores groseros listados (no eliminados), pendiente ≤ 10 % y frase de informe de la §7.15.1 |
 | **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP), perfiles longitudinales, volúmenes de corte y relleno, diferencias entre superficies |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-Hay 26 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
+Hay 27 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
 ## Principios
 
@@ -81,7 +82,7 @@ El flujo guiado recomendado, con los puntos en que el usuario decide, está en [
 | [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
 | [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
 | [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
-| [Referencia de herramientas](docs/herramientas.md) | Las 26 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Referencia de herramientas](docs/herramientas.md) | Las 27 herramientas con sus parámetros y valores por defecto (generada desde el código) |
 | [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
 | [Cambios](CHANGELOG.md) | Historial de versiones |
 
@@ -109,7 +110,7 @@ topo-mcp/
 
 ## Validación
 
-> **Concordancia con la clasificación del CNIG o de los autores, NO exactitud absoluta.** Sin certificación ASPRS hasta tener ≥ 30 puntos GNSS de chequeo independientes.
+> **Concordancia con la clasificación del CNIG o de los autores, NO exactitud absoluta.** Sin certificación ASPRS hasta tener ≥ 30 puntos GNSS de chequeo independientes. La herramienta para medirla, `check_accuracy`, ya está disponible y probada con datos sintéticos.
 
 Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por defecto (`clean_noise` → `classify_ground` → `create_surface`). Detalle y método en [`bench/README.md`](bench/README.md).
 

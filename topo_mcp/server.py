@@ -1057,6 +1057,56 @@ def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.
 
 
 @tool()
+def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_class_cm: float,
+                   rmsev2_cm: float | None = None, confidence: str | None = "auto", dtm_crs: str | None = None,
+                   exclude_ids: dict[str, str] | None = None) -> dict[str, Any]:
+    """Exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS independientes, según ASPRS
+    Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
+    - checkpoints_csv: columnas id, X/E, Y/N, Z, cobertura (NVA = terreno abierto, VVA = vegetación) y
+      sigma_z opcional. points_crs: CRS de los puntos con su VERTICAL declarado (compuesto, p. ej.
+      «EPSG:9377+11513» para MAGNA-SIRGAS 2018 / Origen Nacional + COLGVD2023). Si el MDT no declara su
+      vertical, indícalo en dtm_crs. Nunca se supone el tipo de altura; sin la rejilla del geoide se detiene (H17).
+    - accuracy_class_cm: clase objetivo X (RMSEV en cm). rmsev2_cm (OBLIGATORIO): error vertical del
+      levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4).
+    - Cota del MDT por interpolación bilineal; por punto: celda medida / interpolada / tin_inestable
+      (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local. Con pendiente > 10 % el
+      punto queda «fuera de norma» (§7.12): se informa aparte y no entra en la prueba.
+    - NVA: aprobado o rechazado frente a X; VVA: «tal como resulta» (§7.4). Sesgo si |error medio| ≥ 25 % de X;
+      errores groseros si |e| > 3·X (§7.2): se LISTAN y nunca se eliminan solos. Para excluir alguno,
+      exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA
+      o VVA se usa la frase especial de la §7.15.1 (§7.13).
+    Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1."""
+    params = dict(locals())
+    started = time.time()
+    from . import accuracy
+    d = resolve_input(dtm)
+    c = resolve_input(checkpoints_csv)
+    conf = None
+    if confidence == "auto":
+        cand = d.with_name(d.stem + "_confianza.tif")
+        conf = cand if cand.exists() else None
+    elif confidence:
+        conf = resolve_input(confidence)
+    if rmsev2_cm is None:
+        accuracy.evaluate([], accuracy_class_cm, None)   # ToolError con la explicación
+    with rasterio.open(d) as ds:
+        raster_crs = ds.crs
+    dst = dtm_crs or (raster_crs.to_wkt() if raster_crs else None)
+    if dst is None:
+        raise ToolError("El MDT no tiene CRS. Declara dtm_crs (con su vertical).")
+    pts = accuracy.read_checkpoints(c)
+    tinfo = accuracy.transform_points(pts, points_crs, dst)
+    accuracy.sample_dtm(pts, d, conf)
+    res = accuracy.evaluate(pts, accuracy_class_cm, rmsev2_cm, exclude_ids)
+    res.update({"mdt": str(d), "confianza": str(conf) if conf else None, "puntos": str(c), "transformacion": tinfo})
+    base = new_output(d, "exactitud", ".json").with_suffix("")
+    files = accuracy.write_outputs(pts, res, base)
+    res["archivos"] = files
+    log_job("check_accuracy", params, [d, c], [Path(f) for f in files.values()], result=res, started=started)
+    return res
+
+
+@tool()
 def compute_volume(surface: str, base_elevation: float | None = None, base_surface: str | None = None,
                    polygon_wkt: str | None = None, allow_partial: bool = False,
                    fill_nodata: bool = False, allow_unknown_crs: bool = False) -> dict[str, Any]:

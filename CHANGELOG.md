@@ -6,6 +6,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Añadido
+
+- **`check_accuracy`** (y `bench/checkpoints.py`): exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS, según ASPRS Positional Accuracy Standards, 2.ª ed., v1.0.0 (2023), con las secciones verificadas en el texto oficial.
+  - **Geodesia:** CRS horizontal y vertical declarados; transformación explícita con pyproj y su pipeline en el informe. ToolError si falta el vertical o falta la rejilla (H17).
+  - **Extracción:** cota bilineal (H16); por punto, celda medida, interpolada o `tin_inestable` y pendiente local. Con más del 10 % queda «fuera de norma» (§7.12): se informa y no entra en la prueba.
+  - **Estadística:** NVA con aprobado o rechazo frente a la clase X y RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4). VVA tal como resulta (§7.4). Aviso de sesgo (≥ 25 % de X) y errores groseros (> 3·X) listados y nunca eliminados solos (§7.2); `exclude_ids` con motivo obligatorio. Con menos de 30 puntos, frase especial (§7.13). NMAD, p95, asimetría y curtosis, también por tipo de celda.
+  - **Salida:** JSON, CSV por punto e informe con la frase literal de la §7.15.1.
+
 ## [0.3.0] - 2026-10-20
 
 Fase de calidad 2 cerrada. Nueva línea base oficial `bench/results/20261020_120850_actual.json`. Validación en el README (concordancia, no exactitud).

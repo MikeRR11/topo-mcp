@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **26 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **27 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
 
 ## Inspección
 
@@ -516,6 +516,36 @@ Lista las etapas PDAL disponibles (filtra por texto, p. ej. 'filters.' o 'hag').
 | `last` | entero | `20` |
 
 ## Otras
+
+### `check_accuracy`
+
+Exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS independientes, según ASPRS
+Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
+- checkpoints_csv: columnas id, X/E, Y/N, Z, cobertura (NVA = terreno abierto, VVA = vegetación) y
+  sigma_z opcional. points_crs: CRS de los puntos con su VERTICAL declarado (compuesto, p. ej.
+  «EPSG:9377+11513» para MAGNA-SIRGAS 2018 / Origen Nacional + COLGVD2023). Si el MDT no declara su
+  vertical, indícalo en dtm_crs. Nunca se supone el tipo de altura; sin la rejilla del geoide se detiene (H17).
+- accuracy_class_cm: clase objetivo X (RMSEV en cm). rmsev2_cm (OBLIGATORIO): error vertical del
+  levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4).
+- Cota del MDT por interpolación bilineal; por punto: celda medida / interpolada / tin_inestable
+  (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local. Con pendiente > 10 % el
+  punto queda «fuera de norma» (§7.12): se informa aparte y no entra en la prueba.
+- NVA: aprobado o rechazado frente a X; VVA: «tal como resulta» (§7.4). Sesgo si |error medio| ≥ 25 % de X;
+  errores groseros si |e| > 3·X (§7.2): se LISTAN y nunca se eliminan solos. Para excluir alguno,
+  exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA
+  o VVA se usa la frase especial de la §7.15.1 (§7.13).
+Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `checkpoints_csv` | texto | **obligatorio** |
+| `points_crs` | texto | **obligatorio** |
+| `accuracy_class_cm` | número | **obligatorio** |
+| `rmsev2_cm` | número (opcional) | — |
+| `confidence` | texto (opcional) | `auto` |
+| `dtm_crs` | texto (opcional) | — |
+| `exclude_ids` | objeto (opcional) | — |
 
 ### `open_dashboard`
 
