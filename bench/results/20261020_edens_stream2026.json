@@ -23,8 +23,8 @@
     "seeds": 5876
    },
    "classify_ground_s": 84.0,
-   "output": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf.laz",
-   "dtm": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_dtm_0.5m.tif"
+   "output": "<DATA>/dji_validacion/streamlab/topo_out/SL_Spring2026_T2_ventana_ruido_2_suelo_smrf.laz",
+   "dtm": "<DATA>/dji_validacion/streamlab/topo_out/SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_dtm_0.5m.tif"
   },
   "edens_auto": {
    "tipo_I_pct": 6.2,
@@ -54,8 +54,8 @@
     "seeds": 5875
    },
    "classify_ground_s": 104.1,
-   "output": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2.laz",
-   "dtm": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2_dtm_0.5m.tif"
+   "output": "<DATA>/dji_validacion/streamlab/topo_out/SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2.laz",
+   "dtm": "<DATA>/dji_validacion/streamlab/topo_out/SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2_dtm_0.5m.tif"
   }
  },
  "criterios": {
