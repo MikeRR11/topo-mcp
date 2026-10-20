@@ -460,6 +460,14 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
         small[n][:-2] = arr[n]
         small[n][-2:] = arr[n][[ci[0], ci[0]]]
     small["TopoIdx"] = np.arange(len(small), dtype="f8")
+    # H35: algunas nubes publicadas (USGS 3DEP) traen unos pocos puntos con ReturnNumber o NumberOfReturns = 0
+    # entre puntos válidos, y SMRF de PDAL se niega a procesarlas. En la copia que va al filtro se tratan como 1,
+    # igual que la máscara de candidatos (NumberOfReturns <= 1); los datos de la nube no se modifican.
+    for dim in ("ReturnNumber", "NumberOfReturns"):
+        if dim in used:
+            zero = small[dim] == 0
+            if zero.any() and not zero.all():
+                small[dim][zero] = 1
     x, y = arr["X"][ci], arr["Y"][ci]
     iw, isth = int(np.argmin(x)), int(np.argmin(y))
     ax, ay = np.floor(x[iw] / cell) * cell, np.floor(y[isth] / cell) * cell

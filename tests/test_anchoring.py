@@ -168,3 +168,15 @@ def test_anchored_sentinels_with_preclassified_cloud(tmp_path):
     st = {"type": "filters.smrf", "cell": 1.0, "slope": 0.15, "window": 18.0, "threshold": 0.5, "scalar": 1.25,
           "where": "Classification != 7 && Classification != 18"}
     assert len(eng.run_anchored(st, a, 1.0)) == len(a)
+
+
+def test_smrf_tolerates_some_zero_return_numbers(tmp_path):
+    """H35: unos pocos puntos con ReturnNumber/NumberOfReturns = 0 (USGS 3DEP) no deben tumbar SMRF; los
+    datos escritos conservan sus valores."""
+    src = make(tmp_path / "t.laz", seed=13)
+    a = lasio.read(src)
+    a["ReturnNumber"][:5] = 0; a["NumberOfReturns"][5:10] = 0
+    f = tmp_path / "ceros.laz"; lasio.write_like(a, f, src)
+    g = s.classify_ground(str(f))
+    b = lasio.read(Path(g["output"]))
+    assert len(b) == len(a) and int((b["ReturnNumber"] == 0).sum()) == 5 and int((b["NumberOfReturns"] == 0).sum()) == 5

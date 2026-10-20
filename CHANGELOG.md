@@ -8,6 +8,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Robustez ante retornos inválidos (H35):** algunas nubes publicadas (USGS 3DEP Cameron Peak: 20 de 24,6 M de puntos) traen ReturnNumber o NumberOfReturns = 0 entre puntos válidos, y SMRF de PDAL se negaba a procesarlas. En la copia que va al filtro se tratan como 1, igual que la máscara de candidatos; los datos de la nube no se modifican.
+- `bench/opendata.py`: pasos `geodcheck`, que comprueba la ida y vuelta 3857 ↔ NAD83(2011) frente a la Z de la nube del proveedor y bloquea la evaluación si falla, y `localize`, que pasa las ventanas descargadas al CRS de destino con la transformación validada.
+
 - **Alturas en Colombia en transición (H34):**
   - `inspect_cloud` (bloque `heights`) y `reproject` avisan cuando H está en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026): «puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle»;
   - documentado en `docs/fundamentos.md` §7: transición con GEOCOL2004, +0,3 a +0,4 m indicativos en Chía y Sopó, instructivo IGAC IN-CAR-PC03-03; y que NUNCA se usa H = h − `Ondula` de la red pasiva (difiere −2,96 m de QGeoidCOL2023).

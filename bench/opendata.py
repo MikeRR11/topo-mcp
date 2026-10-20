@@ -2,6 +2,8 @@
 
     python bench/opendata.py stage --project A --from <carpeta con los puntos>   # copia los puntos al destino
     python bench/opendata.py fetch --project A [--max-gb 3]                     # ventanas de 250 m (DESCARGA)
+    python bench/opendata.py geodcheck --project A                              # ida y vuelta 3857 <-> NAD83(2011)
+    python bench/opendata.py localize  --project A                              # ventanas de la DT -> CRS de destino
     python bench/opendata.py run   --project A                                  # reclasificar + MDT + exactitud
 
 Proyectos (sección 1 del protocolo):
@@ -226,6 +228,101 @@ def fetch(key: str, max_gb: float = MAX_GB) -> dict:
     return log
 
 
+# --------------------------------------------------------------------------- ventanas descargadas por la DT
+
+GEOD_MEDIAN_MAX_M = 0.02      # criterio de la DT para la ida y vuelta 3857 <-> NAD83(2011)
+
+
+def _dt_log(pdir: Path) -> list[dict]:
+    return [json.loads(l) for l in (pdir / "fetch_log.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def geodcheck(key: str) -> dict:
+    """Ida y vuelta 3857 <-> NAD83(2011) ANTES de evaluar (DT). USGS pasó la nube a 3857 con alguna
+    transformación NAD83(2011) -> WGS84 (quizá nula); hay que volver con la MISMA o aparece un desplazamiento
+    de ~1 m que en ladera es error vertical. Prueba: TIN de la clase 2 ORIGINAL del contratista interpolado
+    en los puntos NVA (llevados a 3857 con la transformación por defecto de PROJ) frente a la Z de la nube
+    que publica USGS (LAZz). Criterio: mediana |Δ| <= 2 cm y sin tendencia con la pendiente."""
+    import laspy
+    from pyproj import Transformer
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.spatial import Delaunay
+    proj, pdir = PROJECTS[key], project_dir(key)
+    pts = {p["id"]: p for f in proj["points"] for p in read_points(pdir / "puntos" / f, proj["z_factor_refs"])}
+    src2d = proj["source_in_srs"].split("+")[0]
+    pts_h = proj["points_crs"].split("+")[0]
+    fwd = Transformer.from_crs(pts_h, src2d, always_xy=True)
+    inv = Transformer.from_crs(proj["source_in_srs"], proj["target_crs"], always_xy=True)
+    rows = []
+    for w in _dt_log(pdir):
+        las = laspy.read(str(pdir / f"win_{w['k']:03d}.laz"))
+        g = np.asarray(las.classification) == 2
+        X, Y, Z = np.asarray(las.x)[g], np.asarray(las.y)[g], np.asarray(las.z)[g]
+        if g.sum() < 3:
+            continue
+        mx, my = X.mean(), Y.mean()
+        f = LinearNDInterpolator(Delaunay(np.c_[X - mx, Y - my]), Z)
+        for pid in w["ids"]:
+            p = pts.get(pid)
+            if p is None or p["cover"] != "NVA" or p["LAZz_m"] is None:
+                continue
+            x, y = fwd.transform(p["x"], p["y"])
+            k = 1.0 / math.cos(math.radians(Transformer.from_crs(src2d, "EPSG:4326", always_xy=True).transform(x, y)[1]))
+            z0 = float(f(x - mx, y - my))
+            sx = (float(f(x + k - mx, y - my)) - float(f(x - k - mx, y - my))) / 2
+            sy = (float(f(x - mx, y + k - my)) - float(f(x - mx, y - k - my))) / 2
+            rows.append({"id": pid, "dz_m": z0 - p["LAZz_m"], "pendiente_pct": 100 * math.hypot(sx, sy)})
+    d = np.array([r["dz_m"] for r in rows if np.isfinite(r["dz_m"])])
+    sl = np.array([r["pendiente_pct"] for r in rows if np.isfinite(r["dz_m"])])
+    corr = float(np.corrcoef(np.abs(d), sl)[0, 1]) if d.size > 2 else None
+    out = {"project": key, "n": int(d.size), "mediana_abs_cm": round(100 * float(np.median(np.abs(d))), 2),
+           "sesgo_cm": round(100 * float(d.mean()), 2), "p95_abs_cm": round(100 * float(np.percentile(np.abs(d), 95)), 2),
+           "correlacion_abs_dz_pendiente": round(corr, 3) if corr is not None else None,
+           "pipeline_ida_puntos_a_fuente": {"descripcion": fwd.description, "definicion": fwd.definition},
+           "pipeline_vuelta_fuente_a_destino": {"descripcion": inv.description, "definicion": inv.definition},
+           "puntos": rows}
+    out["ok"] = bool(d.size and out["mediana_abs_cm"] <= 100 * GEOD_MEDIAN_MAX_M and (corr is None or abs(corr) < 0.3))
+    (pdir / "geodcheck.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({k_: v for k_, v in out.items() if k_ != "puntos"}, indent=1, ensure_ascii=False))
+    return out
+
+
+def localize(key: str) -> dict:
+    """Ventanas de la DT (win_###.laz en el CRS de la fuente) -> CRS de destino, con la MISMA familia de
+    transformación validada en geodcheck (XY por pyproj; Z sin cambios: mismo datum vertical)."""
+    import laspy
+    from pyproj import CRS, Transformer
+    proj, pdir = PROJECTS[key], project_dir(key)
+    if proj.get("source_in_srs") and proj["source_in_srs"] != proj["target_crs"]:
+        gc = json.loads((pdir / "geodcheck.json").read_text(encoding="utf-8")) if (pdir / "geodcheck.json").exists() else {}
+        if not gc.get("ok"):
+            raise SystemExit(f"{key}: la comprobación geodésica no ha pasado (geodcheck). PARADA: informar a la DT.")
+    src, dst = CRS.from_user_input(proj["source_in_srs"] or proj["target_crs"]), CRS.from_user_input(proj["target_crs"])
+    t = Transformer.from_crs(src, dst, always_xy=True)
+    out_dir = pdir / "nube"; out_dir.mkdir(exist_ok=True)
+    fetched = []
+    for w in _dt_log(pdir):
+        f_in, f_out = pdir / f"win_{w['k']:03d}.laz", out_dir / f"ventana_{w['k']:03d}.laz"
+        if not f_out.exists():
+            las = laspy.read(str(f_in))
+            x, y, z = t.transform(np.asarray(las.x), np.asarray(las.y), np.asarray(las.z))
+            hdr = laspy.LasHeader(point_format=las.header.point_format, version=las.header.version)
+            hdr.scales = np.array([0.001, 0.001, 0.001]); hdr.offsets = np.array([np.floor(x.min()), np.floor(y.min()), 0.0])
+            hdr.add_crs(dst)
+            new = laspy.LasData(hdr)
+            new.points = laspy.ScaleAwarePointRecord.zeros(len(x), header=hdr)
+            for dim in las.point_format.dimension_names:
+                if dim not in ("X", "Y", "Z"):
+                    new[dim] = las[dim]
+            new.x, new.y, new.z = x, y, z
+            new.write(str(f_out))
+        fetched.append({"file": f_out.name, "ids": w["ids"]})
+    log = {"project": key, "fetched": fetched, "transform": {"descripcion": t.description, "definicion": t.definition}}
+    (pdir / "fetch.json").write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"{key}: {len(fetched)} ventanas en {proj['target_crs']} | {t.description}")
+    return log
+
+
 # --------------------------------------------------------------------------- evaluación
 
 def _reset_classes(src: Path) -> Path:
@@ -304,7 +401,7 @@ def criteria(res: dict, proj: dict) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["stage", "fetch", "run"])
+    ap.add_argument("step", choices=["stage", "fetch", "geodcheck", "localize", "run"])
     ap.add_argument("--project", required=True, choices=sorted(PROJECTS))
     ap.add_argument("--from", dest="src", type=Path)
     ap.add_argument("--max-gb", type=float, default=MAX_GB)
@@ -313,6 +410,10 @@ def main() -> None:
         stage_points(a.project, a.src)
     elif a.step == "fetch":
         fetch(a.project, a.max_gb)
+    elif a.step == "geodcheck":
+        geodcheck(a.project)
+    elif a.step == "localize":
+        localize(a.project)
     else:
         run(a.project)
 
