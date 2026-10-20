@@ -396,6 +396,152 @@ def cv(threshold: float = 0.5, tau: float | None = TAU_M) -> None:
     print("resultado:", out)
 
 
+def _model_paths(cache: Path) -> tuple[Path, Path]:
+    return cache / "arbitro" / "modelo_final.txt", cache / "arbitro" / "modelo_final.json"
+
+
+def freeze() -> None:
+    """Modelo FINAL congelado para la prueba independiente 3 (DT, 2026-10-20): entrenado con las 10 teselas de
+    los pliegues (calibración + entrenamiento ya usadas; NUNCA con 324-4611), mismos hiperparámetros y τ."""
+    import hashlib
+
+    import lightgbm as lgb
+    ds, tiles, cache = _datasets()
+    names = [n for f in _folds(ds).values() for n in f]
+    assert "324-4611" not in names
+    Xs, ys, dens = [], [], {}
+    for n in names:
+        d = np.load(cache / "arbitro" / f"{n}_rasgos.npz")
+        sel = _train_sample(d["y"], TRAIN_CAP)
+        Xs.append(d["X"][sel]); ys.append(d["y"][sel])
+        qi = s.eng.quickinfo(Path(tiles[n]["reference_cloud"]))
+        b = qi["bounds"]
+        dens[n] = round(qi["num_points"] / ((b["maxx"] - b["minx"]) * (b["maxy"] - b["miny"])), 2)
+    booster = lgb.train(LGB_PARAMS, lgb.Dataset(np.concatenate(Xs), np.concatenate(ys), feature_name=list(FEATURES)),
+                        num_boost_round=N_ROUNDS)
+    mtxt, mjson = _model_paths(cache)
+    booster.save_model(str(mtxt))
+    sha = hashlib.sha256(mtxt.read_bytes()).hexdigest()
+    meta = {"date": datetime.now().isoformat(timespec="seconds"), "commit": rb.git_state(), "sha256": sha,
+            "train_tiles": names, "features": FEATURES, "lgb": LGB_PARAMS, "rounds": N_ROUNDS, "train_cap": TRAIN_CAP,
+            "tau_m": TAU_M, "threshold": 0.5, "band": BAND, "densidad_entrenamiento_pts_m2": dens,
+            "rango_densidad_pts_m2": [min(dens.values()), max(dens.values())],
+            "licencia_datos": ("Obra derivada de PNOA-LiDAR (CNIG/IGN, 3.a cobertura: Cataluña 2021-2022 y Aragón 2023), "
+                               "licencia compatible CC-BY 4.0 (Orden FOM/2807/2015), www.scne.es. Pendiente de confirmar "
+                               "con consulta@cnig.es la atribución exigida para modelos entrenados."),
+            "nota": "Hereda el criterio de etiquetado del CNIG. No aplica a DJI (fuera de dominio)."}
+    mjson.write_text(json.dumps(meta, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    print(f"modelo congelado: {mtxt} | SHA256 {sha} | densidad de entrenamiento {meta['rango_densidad_pts_m2']} pts/m2")
+
+
+def _apply_model(booster, d, actual_cloud: Path, out: Path, threshold: float = 0.5, tau: float | None = TAU_M) -> dict:
+    import laspy
+    t0 = time.time()
+    p = booster.predict(d["X"], num_threads=0)
+    pred_s = time.time() - t0
+    las = laspy.read(str(actual_cloud))
+    cls = np.asarray(las.classification).copy()
+    idx = d["idx"]
+    was_ground = cls[idx] == 2
+    to_ground = p >= threshold
+    if tau is not None:
+        to_ground &= was_ground | (d["X"][:, FEATURES.index("h_env")] <= tau)
+    cls[idx] = np.where(to_ground, 2, np.where(was_ground, 1, cls[idx]))
+    las.classification = cls
+    las.write(str(out))
+    return {"predict_s": round(pred_s, 1)}
+
+
+def _interp_same_cells(tv1: dict, tv2: dict, ref_dtm: Path):
+    import rasterio
+    from topo_mcp import lasio, quality
+    with rasterio.open(resolve(tv1["outputs"]["dtm"])) as A, rasterio.open(resolve(tv2["outputs"]["dtm"])) as B, \
+            rasterio.open(ref_dtm) as R:
+        za, zb = A.read(1).astype(float), B.read(1).astype(float); T = A.transform
+        zr = R.read(1, window=rasterio.windows.from_bounds(*A.bounds, transform=R.transform), boundless=True,
+                    fill_value=-9999).astype(float)
+    h, w = za.shape
+    g = lasio.read(resolve(tv1["outputs"]["cloud"]))
+    meas = quality.bin_grids(g[g["Classification"] == 2], T, w, h)["ground"] > 0
+    inner = np.zeros_like(meas); inner[25:h - 25, 25:w - 25] = True
+    ic = (za != -9999) & (zb != -9999) & (zr != -9999) & inner & ~meas
+    p95 = lambda v: round(float(np.percentile(np.abs(v), 95)), 4)  # noqa: E731
+    return p95(za[ic] - zr[ic]), p95(zb[ic] - zr[ic]), int(ic.sum())
+
+
+def _steep_tI(t: dict):
+    pp = t["classification"]["por_pendiente"]; num = den = 0.0
+    for k in ("pendiente_100_150", "pendiente_150_mas"):
+        if k in pp:
+            num += pp[k]["tipo_I_pct"] * pp[k]["ref_ground_pts"]; den += pp[k]["ref_ground_pts"]
+    return round(num / den, 2) if den else None
+
+
+def prueba3() -> None:
+    """Prueba independiente 3 (324-4611), UNA sola corrida: V1 = actual, V2 = árbitro (modelo congelado, modo
+    calidad), V1-ag y V2-ag informativas. Criterios a-f declarados por la DT el 2026-10-20."""
+    import hashlib
+
+    import lightgbm as lgb
+    from compare_configs import row as crow
+    ds = rb.load_datasets(holdout=True)
+    tile = next(t for t in ds["tiles"] if t["name"] == "324-4611")
+    cache = Path(ds.get("cache_dir", BENCH / "cache"))
+    mtxt, mjson = _model_paths(cache)
+    meta = json.loads(mjson.read_text(encoding="utf-8"))
+    sha = hashlib.sha256(mtxt.read_bytes()).hexdigest()
+    if sha != meta["sha256"]:
+        raise SystemExit("El modelo no coincide con el SHA256 congelado.")
+    configs = json.loads((BENCH / "configs.json").read_text(encoding="utf-8"))
+    res = {"date": datetime.now().isoformat(timespec="seconds"), "commit": rb.git_state(), "tile": "324-4611",
+           "modelo_sha256": sha, "variantes": {}}
+    print("== V1 (actual)", flush=True)
+    v1 = rb.run_tile({**tile, "holdout": True}, configs["actual"], cache)
+    print("== V1-ag", flush=True)
+    v1ag = rb.run_tile({**tile, "holdout": True}, configs["actual_con_above_ground"], cache)
+    print("== V2 (árbitro, modo calidad)", flush=True)
+    noise = _noise_cloud(tile, cache)
+    t0 = time.time()
+    smrf = s.classify_ground(str(noise), **CFG_SMRF["ground"])["output"]
+    f = tile_features("324-4611", {"actual": v1["outputs"]["cloud"], "smrf": portable(smrf)}, tile)
+    booster = lgb.Booster(model_file=str(mtxt))
+    out = cache / "arbitro" / "324-4611_arbitro.laz"
+    ap = _apply_model(booster, f, resolve(v1["outputs"]["cloud"]), out)
+    inf_s = time.time() - t0
+    ref_dtm = cache / rb.REF_DTM.format("324-4611")
+    src = Path(tile["reference_cloud"])
+    dtm = s.create_surface(str(out), kind="dtm", resolution=1.0)["output"]
+    v2 = {"tile": "324-4611", "holdout": True,
+          "timings": {"inferencia_total_s": round(inf_s, 1), "features_s": round(f["feature_s"], 1), **ap},
+          "ceiling_pct": f["ceiling_pct"], **rb.score(src, ref_dtm, out, Path(dtm)),
+          "outputs": {"cloud": portable(out), "dtm": portable(dtm), "ref_dtm": portable(ref_dtm)}}
+    print("== V2-ag", flush=True)
+    ag = s.classify_above_ground(str(out))["output"]
+    dtm_ag = s.create_surface(ag, kind="dtm", resolution=1.0)["output"]
+    v2ag = {"tile": "324-4611", "holdout": True, **rb.score(src, ref_dtm, Path(ag), Path(dtm_ag)),
+            "outputs": {"cloud": portable(ag), "dtm": portable(dtm_ag), "ref_dtm": portable(ref_dtm)}}
+    res["variantes"] = {"V1": v1, "V1-ag": v1ag, "V2": v2, "V2-ag": v2ag}
+    a, b = crow(v1), crow(v2)
+    i1, i2, ncells = _interp_same_cells(v1, v2, ref_dtm)
+    c6 = lambda t: t["classification"]["pct_marked_ground_by_ref_class"].get(6, 0.0)  # noqa: E731
+    lim = 1.05 * a["veto"] + 20 * 1.0
+    crit = {"a_veto": {"V1": a["veto"], "V2": b["veto"], "limite": round(lim, 1), "ok": b["veto"] <= lim},
+            "b_kappa": {"V1": a["kappa"], "V2": b["kappa"], "ok": b["kappa"] >= a["kappa"] + 0.03},
+            "c_tipos": {"tI": [a["tI"], b["tI"]], "tII": [a["tII"], b["tII"]],
+                        "ok": b["tI"] <= a["tI"] - 3 and b["tII"] <= a["tII"] + 0.5},
+            "d_tI_pendiente_100_mas": {"V1": _steep_tI(v1), "V2": _steep_tI(v2), "ok": _steep_tI(v2) <= _steep_tI(v1) + 2},
+            "e_mdt": {"medidas_p95": [a["med_p95"], b["med_p95"]], "interpoladas_mismas_celdas_p95": [i1, i2],
+                      "celdas_interpoladas": ncells, "ok": b["med_p95"] <= a["med_p95"] + 0.005 and i2 <= i1 + 0.01},
+            "f_clase6_como_suelo_pct": {"V1": c6(v1), "V2": c6(v2), "ok": c6(v2) <= c6(v1) + 0.2},
+            "tiempo_inferencia_s": v2["timings"]["inferencia_total_s"], "techo_pct": f["ceiling_pct"]}
+    crit["CUMPLE_TODO"] = all(v["ok"] for v in crit.values() if isinstance(v, dict) and "ok" in v)
+    res["criterios"] = crit
+    outj = BENCH / "results" / f"{datetime.now():%Y%m%d_%H%M%S}_prueba3_324-4611.json"
+    outj.write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    print(json.dumps(crit, indent=1, ensure_ascii=False, default=str))
+    print("resultado:", outj)
+
+
 def _disagreement(name: str, tile: dict, ours: Path, cache: Path, cell: float = 5.0) -> None:
     """Mapa de desacuerdo con el CNIG (GeoTIFF de 5 m): % de puntos de suelo de uno y no del otro."""
     import rasterio
@@ -421,7 +567,7 @@ def _disagreement(name: str, tile: dict, ours: Path, cache: Path, cell: float = 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["prepare", "features", "ceiling", "cv"])
+    ap.add_argument("step", choices=["prepare", "features", "ceiling", "cv", "freeze", "prueba3"])
     ap.add_argument("--tiles", nargs="*")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
@@ -431,6 +577,10 @@ def main() -> None:
         features(a.tiles, a.force)
     elif a.step == "ceiling":
         ceiling()
+    elif a.step == "freeze":
+        freeze()
+    elif a.step == "prueba3":
+        prueba3()
     else:
         cv()
 
