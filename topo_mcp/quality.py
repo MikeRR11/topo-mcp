@@ -421,25 +421,39 @@ def tin_ambiguous_cells(x: np.ndarray, y: np.ndarray, z: np.ndarray, transform, 
     pipe = pdal.Pipeline(_json.dumps([{"type": "filters.delaunay"}]), arrays=[arr])
     pipe.execute()
     m = pipe.meshes[0]
-    S = np.c_[m["A"], m["B"], m["C"]].astype(np.int64)
+    del pipe, arr
+    idt = np.int32 if len(x) < 2 ** 31 - 1 else np.int64   # índices de 32 bits: nubes densas de dron (H31)
+    S = np.c_[m["A"], m["B"], m["C"]].astype(idt)
+    del m
     # Aristas interiores: cada arista (con su vértice opuesto) aparece en dos triángulos
     e_a = np.concatenate([S[:, 1], S[:, 2], S[:, 0]]); e_b = np.concatenate([S[:, 2], S[:, 0], S[:, 1]])
     opp = np.concatenate([S[:, 0], S[:, 1], S[:, 2]])
+    del S
     lo, hi = np.minimum(e_a, e_b), np.maximum(e_a, e_b)
-    key = lo * np.int64(len(x)) + hi
+    del e_a, e_b
+    key = lo.astype(np.int64) * np.int64(len(x)) + hi
     o = np.argsort(key, kind="stable")
     ks = key[o]
+    del key
     pair = np.flatnonzero(ks[1:] == ks[:-1])
+    del ks
     i1, i2 = o[pair], o[pair + 1]
+    del o, pair
     a, b, p, q = lo[i1], hi[i1], opp[i1], opp[i2]
-    A, B, Q = P[a] - P[p], P[b] - P[p], P[q] - P[p]
-    la, lb, lq = (A ** 2).sum(1), (B ** 2).sum(1), (Q ** 2).sum(1)
-    D = (A[:, 0] * (B[:, 1] * lq - Q[:, 1] * lb) - A[:, 1] * (B[:, 0] * lq - Q[:, 0] * lb)
-         + la * (B[:, 0] * Q[:, 1] - Q[:, 0] * B[:, 1]))
-    L = np.sqrt(np.maximum.reduce([la, lb, lq]))
-    amb = np.abs(D) < k * delta * L ** 3
+    del lo, hi, opp, i1, i2
+    n_edges = int(a.size)
+    amb = np.zeros(n_edges, bool)
+    for s0 in range(0, n_edges, 10_000_000):          # por bloques: memoria acotada en nubes densas
+        sl = slice(s0, s0 + 10_000_000)
+        Pp_ = P[p[sl]]
+        A, B, Q = P[a[sl]] - Pp_, P[b[sl]] - Pp_, P[q[sl]] - Pp_
+        la, lb, lq = (A ** 2).sum(1), (B ** 2).sum(1), (Q ** 2).sum(1)
+        D = (A[:, 0] * (B[:, 1] * lq - Q[:, 1] * lb) - A[:, 1] * (B[:, 0] * lq - Q[:, 0] * lb)
+             + la * (B[:, 0] * Q[:, 1] - Q[:, 0] * B[:, 1]))
+        L = np.sqrt(np.maximum.reduce([la, lb, lq]))
+        amb[sl] = np.abs(D) < k * delta * L ** 3
     n_amb = int(amb.sum())
-    p, a, b, q = p[amb], a[amb], b[amb], q[amb]
+    p, a, b, q = p[amb].astype(np.int64), a[amb].astype(np.int64), b[amb].astype(np.int64), q[amb].astype(np.int64)
     Pa, Pb, Pp, Pq = P[a], P[b], P[p], P[q]
     # Diferencia máxima entre las dos diagonales: en el cruce de ab con pq (convexo: se puede invertir)
     d1, d2, w0 = Pb - Pa, Pq - Pp, Pp - Pa
@@ -473,7 +487,7 @@ def tin_ambiguous_cells(x: np.ndarray, y: np.ndarray, z: np.ndarray, transform, 
         z2 = _two_tri_z(pt, P[aa], P[bb], P[pp], P[qq], z[aa], z[bb], z[pp], z[qq], False)
         hit = np.isfinite(z1) & np.isfinite(z2) & (np.abs(z1 - z2) > dz_max)
         mask[rr[hit], cc[hit]] = True
-    return mask, {"aristas": int(len(D)), "cuadrilateros_ambiguos": n_amb, "con_diferencia_mayor": int(a.size)}
+    return mask, {"aristas": n_edges, "cuadrilateros_ambiguos": n_amb, "con_diferencia_mayor": int(a.size)}
 
 
 def _bary_z(pt, v0, v1, v2, z0, z1, z2):
