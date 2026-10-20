@@ -521,15 +521,17 @@ Lista las etapas PDAL disponibles (filtra por texto, p. ej. 'filters.' o 'hag').
 
 Exactitud vertical ABSOLUTA de un MDT contra puntos de chequeo GNSS independientes, según ASPRS
 Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
-- checkpoints_csv: columnas id, X/E, Y/N, Z, cobertura (NVA = terreno abierto, VVA = vegetación) y
-  sigma_z opcional. points_crs: CRS de los puntos con su VERTICAL declarado (compuesto, p. ej.
+- checkpoints_csv: columnas id, X/E, Y/N, Z, cobertura (NVA = terreno abierto, VVA = vegetación),
+  sigma_z opcional y fuera_de_norma opcional (el topógrafo marca los puntos que no cumplen la §7.12). points_crs: CRS de los puntos con su VERTICAL declarado (compuesto, p. ej.
   «EPSG:9377+11513» para MAGNA-SIRGAS 2018 / Origen Nacional + COLGVD2023). Si el MDT no declara su
   vertical, indícalo en dtm_crs. Nunca se supone el tipo de altura; sin la rejilla del geoide se detiene (H17).
 - accuracy_class_cm: clase objetivo X (RMSEV en cm). rmsev2_cm (OBLIGATORIO): error vertical del
   levantamiento de los puntos (informe del topógrafo); RMSEV = √(RMSEV1² + RMSEV2²) (§7.11.4).
 - Cota del MDT por interpolación bilineal; por punto: celda medida / interpolada / tin_inestable
-  (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local. Con pendiente > 10 % el
-  punto queda «fuera de norma» (§7.12): se informa aparte y no entra en la prueba.
+  (con *_confianza.tif; «auto» lo busca junto al MDT) y pendiente local (plano en 5 m). La estadística
+  PRINCIPAL usa todos los puntos salvo los que marca el topógrafo (la §7.12 es diseño del levantamiento);
+  una pendiente > 10 % según el MDT evaluado solo da un AVISO y una estadística secundaria informativa
+  (excluir por ella sería optimista: un artefacto del MDT crea pendiente justo donde está el error).
 - NVA: aprobado o rechazado frente a X; VVA: «tal como resulta» (§7.4). Sesgo si |error medio| ≥ 25 % de X;
   errores groseros si |e| > 3·X (§7.2): se LISTAN y nunca se eliminan solos. Para excluir alguno,
   exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA

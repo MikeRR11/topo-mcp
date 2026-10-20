@@ -9,7 +9,10 @@ Data», Edition 2, Version 1.0.0, febrero de 2023):
 - §7.11.4: exactitud vertical del producto a partir de sus dos componentes:
   RMSEV = √(RMSEV1² + RMSEV2²), con RMSEV1 el ajuste a los puntos y RMSEV2 el error del levantamiento.
 - §7.12: puntos de chequeo al menos dos veces más exactos que el producto; los verticales, en terreno
-  abierto con pendiente ≤ 10 % (5,71°), lejos de cambios bruscos de cota.
+  abierto con pendiente ≤ 10 % (5,71°), lejos de cambios bruscos de cota. Es un requisito de DISEÑO
+  del levantamiento: lo decide el topógrafo (columna fuera_de_norma del CSV), no el MDT evaluado. La
+  pendiente medida en NUESTRO MDT solo da un aviso y una estadística secundaria informativa: excluir
+  por ella sería optimista, porque un artefacto del MDT crea pendiente justo donde está el error.
 - §7.13: NVA y VVA, cada una con al menos 30 puntos; con menos, la frase especial de la §7.15.1.
 - §7.15.1: frases de informe (se reproducen LITERALMENTE, en inglés, con su notación RMSEZ).
 
@@ -29,6 +32,7 @@ import numpy as np
 from .workspace import ToolError
 
 SLOPE_MAX_PCT = 10.0          # §7.12
+SLOPE_RADIUS_M = 5.0          # pendiente del aviso: plano ajustado a las celdas del MDT en este radio
 BIAS_FRACTION = 0.25          # §7.2
 BLUNDER_FACTOR = 3.0          # §7.2
 MIN_POINTS = 30               # §7.13
@@ -55,12 +59,15 @@ _ALIASES = {
     "z": ("z", "h", "cota", "elev", "elevacion", "elevation", "altura"),
     "sigma_z": ("sigma_z", "sz", "sigma", "std_z"),
     "cover": ("cobertura", "cover", "coverage", "tipo", "landcover", "clase"),
+    "out_of_norm": ("fuera_de_norma", "fuera_norma", "out_of_norm", "no_norma"),
 }
+_TRUE = {"1", "si", "sí", "s", "true", "verdadero", "x", "yes", "y"}
 
 
 def read_checkpoints(path: Path) -> list[dict[str, Any]]:
     """CSV de puntos de chequeo. Columnas (nombres alternativos aceptados): id, X/E, Y/N, Z,
-    sigma_z (opcional), cobertura (NVA o VVA)."""
+    sigma_z (opcional), cobertura (NVA o VVA) y fuera_de_norma (opcional: el topógrafo marca los puntos
+que no cumplen la §7.12; salen de la estadística principal y quedan en el informe)."""
     with open(path, newline="", encoding="utf-8-sig") as f:
         sample = f.read(4096); f.seek(0)
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t") if sample else csv.excel
@@ -71,7 +78,7 @@ def read_checkpoints(path: Path) -> list[dict[str, Any]]:
     pick = {}
     for key, names in _ALIASES.items():
         hit = next((cols[n] for n in names if n in cols), None)
-        if hit is None and key not in ("sigma_z",):
+        if hit is None and key not in ("sigma_z", "out_of_norm"):
             raise ToolError(f"{path.name}: falta la columna «{key}» (acepta: {', '.join(names)}).")
         pick[key] = hit
     pts = []
@@ -82,7 +89,8 @@ def read_checkpoints(path: Path) -> list[dict[str, Any]]:
         try:
             pts.append({"id": str(r[pick["id"]]).strip(), "x": float(r[pick["x"]]), "y": float(r[pick["y"]]),
                         "z": float(r[pick["z"]]), "cover": cover,
-                        "sigma_z": float(r[pick["sigma_z"]]) if pick["sigma_z"] and str(r[pick["sigma_z"]]).strip() else None})
+                        "sigma_z": float(r[pick["sigma_z"]]) if pick["sigma_z"] and str(r[pick["sigma_z"]]).strip() else None,
+                        "fuera_de_norma": bool(pick["out_of_norm"]) and str(r[pick["out_of_norm"]]).strip().lower() in _TRUE})
         except ValueError as e:
             raise ToolError(f"{path.name}, fila {i}: valor no numérico ({e}).") from e
     ids = [p["id"] for p in pts]
@@ -133,6 +141,27 @@ def _bilinear(grid: np.ndarray, T, x: float, y: float) -> float:
     return float(v[0, 0] * (1 - fc) * (1 - fr) + v[0, 1] * fc * (1 - fr) + v[1, 0] * (1 - fc) * fr + v[1, 1] * fc * fr)
 
 
+def _plane_slope_pct(z: np.ndarray, T, x: float, y: float, radius: float) -> float:
+    """Pendiente (%) del plano ajustado por mínimos cuadrados a las celdas con dato en un radio."""
+    res = abs(T.a)
+    k = int(np.ceil(radius / res))
+    cc, rr = int(np.floor((x - T.c) / T.a)), int(np.floor((y - T.f) / T.e))
+    h, w = z.shape
+    r0, r1, c0, c1 = max(rr - k, 0), min(rr + k + 1, h), max(cc - k, 0), min(cc + k + 1, w)
+    if r0 >= r1 or c0 >= c1:
+        return float("nan")
+    rows, cols = np.mgrid[r0:r1, c0:c1]
+    dx = T.c + (cols + 0.5) * T.a - x
+    dy = T.f + (rows + 0.5) * T.e - y
+    win = z[r0:r1, c0:c1]
+    m = np.isfinite(win) & (dx ** 2 + dy ** 2 <= radius ** 2)
+    if m.sum() < 3:
+        return float("nan")
+    A = np.c_[np.ones(m.sum()), dx[m], dy[m]]
+    coef, *_ = np.linalg.lstsq(A, win[m], rcond=None)
+    return float(np.hypot(coef[1], coef[2]) * 100.0)
+
+
 def sample_dtm(pts: list[dict], dtm: Path, confidence: Path | None) -> None:
     """Cota del MDT (bilineal, H16), pendiente local (%), y estado de la celda: medida, interpolada,
     tin_inestable o sin dato (desconocido sin *_confianza.tif)."""
@@ -140,11 +169,6 @@ def sample_dtm(pts: list[dict], dtm: Path, confidence: Path | None) -> None:
     with rasterio.open(dtm) as ds:
         z = ds.read(1).astype(float); T = ds.transform; nod = ds.nodata
     z[(z == nod) | ~np.isfinite(z)] = np.nan
-    res = abs(T.a)
-    zf = np.where(np.isfinite(z), z, np.nanmean(z) if np.isfinite(z).any() else 0.0)
-    gy, gx = np.gradient(zf, res)
-    slope = np.hypot(gx, gy) * 100.0
-    slope[~np.isfinite(z)] = np.nan
     dist = unst = None
     if confidence is not None:
         with rasterio.open(confidence) as ds:
@@ -155,7 +179,7 @@ def sample_dtm(pts: list[dict], dtm: Path, confidence: Path | None) -> None:
     h, w = z.shape
     for p in pts:
         p["z_dtm"] = _bilinear(z, T, p["x"], p["y"])
-        p["slope_pct"] = _bilinear(slope, T, p["x"], p["y"])
+        p["slope_pct"] = _plane_slope_pct(z, T, p["x"], p["y"], SLOPE_RADIUS_M)
         cc, rr = int(np.floor((p["x"] - T.c) / T.a)), int(np.floor((p["y"] - T.f) / T.e))
         inside = 0 <= rr < h and 0 <= cc < w
         if not inside or not np.isfinite(p["z_dtm"]):
@@ -167,7 +191,7 @@ def sample_dtm(pts: list[dict], dtm: Path, confidence: Path | None) -> None:
         else:
             p["cell"] = "medida" if dist[rr, cc] == 0 else "interpolada"
         p["error_m"] = p["z_dtm"] - p["z"] if np.isfinite(p["z_dtm"]) else float("nan")   # producto − chequeo
-        p["fuera_de_norma"] = bool(np.isfinite(p["slope_pct"]) and p["slope_pct"] > SLOPE_MAX_PCT)
+        p["aviso_pendiente"] = bool(np.isfinite(p["slope_pct"]) and p["slope_pct"] > SLOPE_MAX_PCT)
 
 
 def _stats(e: np.ndarray, rmsev2_m: float) -> dict[str, Any]:
@@ -212,14 +236,21 @@ def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float, exclude: dict[s
     out: dict[str, Any] = {"clase_cm": class_cm, "RMSEV2_cm": rmsev2_cm, "avisos": warnings}
     for cover in ("NVA", "VVA"):
         sel = [p for p in pts if p["cover"] == cover]
+        # Principal: todos los puntos del levantamiento, salvo los que el topógrafo marca (§7.12) o excluye
         ok = [p for p in sel if np.isfinite(p["error_m"]) and not p["excluido"] and not p["fuera_de_norma"]]
         e = np.array([p["error_m"] for p in ok])
         st = _stats(e, V2)
         blunders = [{"id": p["id"], "error_cm": round(100 * p["error_m"], 2)} for p in ok if p["grosero"]]
+        steep = [p for p in ok if p["aviso_pendiente"]]
+        flat = [p for p in ok if not p["aviso_pendiente"]]
         block = {"puntos_en_csv": len(sel), "usados": st, "groseros": blunders,
-                 "fuera_de_norma_pendiente": [{"id": p["id"], "pendiente_pct": round(p["slope_pct"], 1),
-                                               "error_cm": round(100 * p["error_m"], 2) if np.isfinite(p["error_m"]) else None}
-                                              for p in sel if p["fuera_de_norma"]],
+                 "fuera_de_norma_topografo": [p["id"] for p in sel if p["fuera_de_norma"]],
+                 "aviso_pendiente_mdt": [{"id": p["id"], "pendiente_pct": round(p["slope_pct"], 1),
+                                          "error_cm": round(100 * p["error_m"], 2)} for p in steep],
+                 "secundaria_informativa": {
+                     "rotulo": ("informativa, excluye puntos con pendiente > 10 % según el MDT evaluado "
+                                f"(plano en {SLOPE_RADIUS_M:g} m); NO decide el veredicto"),
+                     **_stats(np.array([p["error_m"] for p in flat]), V2)},
                  "sin_dato": [p["id"] for p in sel if not np.isfinite(p["error_m"])],
                  "excluidos": [{"id": p["id"], "motivo": p["excluido"]} for p in sel if p["excluido"]],
                  "por_celda": {c: _stats(np.array([p["error_m"] for p in ok if p["cell"] == c]), V2)
@@ -231,6 +262,16 @@ def evaluate(pts: list[dict], class_cm: float, rmsev2_cm: float, exclude: dict[s
                                 f"({BIAS_FRACTION * class_cm:g} cm): sesgo que hay que investigar e informar.")
             if st["n"] < MIN_POINTS:
                 warnings.append(f"§7.13 ({cover}): {st['n']} puntos < 30: se usa la frase especial de la §7.15.1.")
+        if steep:
+            warnings.append(f"§7.12 ({cover}): {len(steep)} puntos con pendiente > 10 % según el MDT evaluado "
+                            f"(plano en {SLOPE_RADIUS_M:g} m). Siguen en la estadística principal: la §7.12 la decide el "
+                            "topógrafo (columna fuera_de_norma).")
+            me_s = float(np.mean(np.abs([p["error_m"] for p in steep])))
+            me_f = float(np.mean(np.abs([p["error_m"] for p in flat]))) if flat else float("nan")
+            if np.isfinite(me_f) and me_s > me_f:
+                warnings.append(f"({cover}) los puntos con aviso de pendiente tienen |e| medio {100 * me_s:.1f} cm frente a "
+                                f"{100 * me_f:.1f} cm del resto: la pendiente puede ser un ERROR DEL MDT (pico, escalón de "
+                                "clasificación), no del terreno. Revísalos antes de descartarlos.")
         if blunders:
             warnings.append(f"§7.2 ({cover}): {len(blunders)} errores groseros (> {BLUNDER_FACTOR:g} × {class_cm} cm). "
                             "Se LISTAN, no se eliminan: hay que investigarlos; para excluirlos, exclude_ids con motivo.")
@@ -265,7 +306,7 @@ def statement(res: dict) -> str | None:
 def write_outputs(pts: list[dict], res: dict, base: Path) -> dict[str, str]:
     import json
     csv_p, json_p, txt_p = base.with_suffix(".csv"), base.with_suffix(".json"), base.with_suffix(".txt")
-    keys = ["id", "cover", "x", "y", "z", "z_dtm", "error_m", "slope_pct", "cell", "fuera_de_norma", "grosero",
+    keys = ["id", "cover", "x", "y", "z", "z_dtm", "error_m", "slope_pct", "aviso_pendiente", "cell", "fuera_de_norma", "grosero",
             "excluido", "sigma_z", "x_src", "y_src", "z_src"]
     with open(csv_p, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")

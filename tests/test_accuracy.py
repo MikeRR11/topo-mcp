@@ -103,21 +103,34 @@ def test_missing_vertical_or_rmsev2_is_an_error(tmp_path):
         s.check_accuracy(str(d), str(c), CRS3D, 10, None, dtm_crs=CRS3D)
 
 
-def test_steep_points_flagged_out_of_norm_and_few_points_statement(tmp_path):
+def test_steep_points_only_warn_unless_surveyor_marks_them(tmp_path):
+    """§7.12 la decide el topógrafo: un punto en pendiente > 10 % según NUESTRO MDT entra en la estadística
+    principal con un aviso; sale solo si el CSV lo marca fuera_de_norma."""
     d = _dtm(tmp_path / "mdt.tif", ramp=True)
     rows = _points(12, 0.02, seed=5) + _points(3, 0.02, seed=6, xr=(230, 280))
+    for i, r_ in enumerate(rows):
+        r_["fuera_de_norma"] = ""
     for i, r_ in enumerate(rows[12:]):
         r_["id"] = f"S{i}"
-        r_["cota"] = 2600.0 + 0.2 * (r_["este"] - X0 - 200)   # sobre la rampa, sin error
+        r_["cota"] = 2600.0 + 0.2 * (r_["este"] - X0 - 200) - 0.30   # sobre la rampa, con 30 cm de error del MDT
     c = _csv(tmp_path / "p.csv", rows)
     r = s.check_accuracy(str(d), str(c), CRS3D, 10, 2, dtm_crs=CRS3D)
-    assert sorted(p["id"] for p in r["NVA"]["fuera_de_norma_pendiente"]) == ["S0", "S1", "S2"]
-    assert r["NVA"]["usados"]["n"] == 12                         # no entran en la prueba, pero se informan
-    assert "ONLY 12 checkpoints" in r["frase_informe"]           # §7.13 / §7.15.1
-    assert any("§7.13" in a for a in r["avisos"])
-    pts = list(csv.DictReader(open(r["archivos"]["csv"], encoding="utf-8")))
+    assert sorted(p["id"] for p in r["NVA"]["aviso_pendiente_mdt"]) == ["S0", "S1", "S2"]
+    assert all(abs(p["pendiente_pct"] - 20) < 1 for p in r["NVA"]["aviso_pendiente_mdt"])   # plano en 5 m
+    assert r["NVA"]["usados"]["n"] == 15                          # entran en la principal
+    assert r["NVA"]["secundaria_informativa"]["n"] == 12 and "NO decide" in r["NVA"]["secundaria_informativa"]["rotulo"]
+    assert any("§7.12" in a for a in r["avisos"]) and any("ERROR DEL MDT" in a for a in r["avisos"])
+    assert "ONLY 15 checkpoints" in (r["frase_informe"] or "") or r["NVA"]["veredicto"] != "APROBADO"
+    # El topógrafo marca los tres: salen de la principal y quedan en el informe
+    for r_ in rows[12:]:
+        r_["fuera_de_norma"] = "si"
+    c2 = _csv(tmp_path / "p2.csv", rows)
+    r2 = s.check_accuracy(str(d), str(c2), CRS3D, 10, 2, dtm_crs=CRS3D)
+    assert r2["NVA"]["usados"]["n"] == 12 and sorted(r2["NVA"]["fuera_de_norma_topografo"]) == ["S0", "S1", "S2"]
+    assert "ONLY 12 checkpoints" in r2["frase_informe"] and any("§7.13" in a for a in r2["avisos"])
+    pts = list(csv.DictReader(open(r2["archivos"]["csv"], encoding="utf-8")))
     assert sum(p["fuera_de_norma"] == "True" for p in pts) == 3
-    info = json.loads(Path(r["archivos"]["json"]).read_text(encoding="utf-8"))
+    info = json.loads(Path(r2["archivos"]["json"]).read_text(encoding="utf-8"))
     assert info["NVA"]["puntos_en_csv"] == 15
 
 
