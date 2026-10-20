@@ -1,0 +1,86 @@
+{
+ "protocolo": "DT 2026-10-19; recorte = ventana XY de T2 (160 m) sobre la nube 2026",
+ "puntos": 43220263,
+ "area_km2": 0.0256,
+ "variantes": {
+  "actual": {
+   "tipo_I_pct": 58.38,
+   "tipo_II_pct": 6.42,
+   "kappa": 0.4045,
+   "veto_h_gt_1m": 0,
+   "refine": {
+    "applied": true,
+    "algorithm": "envelope",
+    "cell_m": 2.0,
+    "threshold_m": 0.1,
+    "pit_threshold_m": 0.8,
+    "seed_rank": 0,
+    "ground_before": 34241955,
+    "ground_after": 6808333,
+    "removed_above_envelope": 27433622,
+    "removed_as_pits": 0,
+    "pit_seeds": 1,
+    "seeds": 5876
+   },
+   "classify_ground_s": 84.0,
+   "output": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf.laz",
+   "dtm": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_dtm_0.5m.tif"
+  },
+  "edens_auto": {
+   "tipo_I_pct": 6.2,
+   "tipo_II_pct": 51.17,
+   "kappa": 0.2974,
+   "veto_h_gt_1m": 0,
+   "refine": {
+    "applied": true,
+    "algorithm": "envelope",
+    "cell_m": 2.0,
+    "threshold_m": 0.1,
+    "pit_threshold_m": 0.8,
+    "seed_rank": 0,
+    "seed_cap": 10,
+    "seed_cap_cells": 5873,
+    "seed_cap_auto": {
+     "ground_density_pts_m2": 1456.6,
+     "activated": true,
+     "k": 10,
+     "min_density": 50.0
+    },
+    "ground_before": 34241955,
+    "ground_after": 26999673,
+    "removed_above_envelope": 7238447,
+    "removed_as_pits": 3835,
+    "pit_seeds": 2,
+    "seeds": 5875
+   },
+   "classify_ground_s": 104.1,
+   "output": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2.laz",
+   "dtm": "D:\\MICHAEL ROJAS\\Dream\\dji_validacion\\streamlab\\topo_out\\SL_Spring2026_T2_ventana_ruido_2_suelo_smrf_2_dtm_0.5m.tif"
+  }
+ },
+ "criterios": {
+  "1_tipo_I_reduccion_relativa_pct": 89.4,
+  "2_veto": {
+   "edens": 0,
+   "limite": 0.5
+  },
+  "3_suelo_nuevo": {
+   "puntos": 20246512,
+   "pct_a_0_3m": 99.98,
+   "pct_mas_1m": 0.0
+  },
+  "4_mdt": {
+   "medidas_p95_actual": 0.0855,
+   "medidas_p95_edens": 0.1035,
+   "interpoladas_mismas_celdas_p95_actual": 0.3908,
+   "interpoladas_mismas_celdas_p95_edens": 0.236,
+   "celdas_interpoladas_actual": 9017
+  },
+  "veredicto": {
+   "1": true,
+   "2": true,
+   "3": true,
+   "4": false
+  }
+ }
+}

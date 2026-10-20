@@ -360,6 +360,55 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## Prueba independiente 3: Mollerussa, PNOA Cataluña 2022, tesela 324-4611 (GASTADA el 2026-10-20)
+
+**Una sola corrida**, código `d957b29` con el árbol limpio.
+- **V2:** árbitro LightGBM en «modo calidad», con modelo congelado antes de abrir la tesela (SHA256 `e442ff18…5e35`), entrenado con las 10 teselas de los pliegues y τ = 0,15 m.
+- **Criterios a–f** declarados por la dirección técnica antes de la prueba.
+- Resultado: `results/20261020_134345_prueba3_324-4611.json`.
+
+| Variante | Kappa | Tipo I | Tipo II | Veto | Medidas p95 | Clase 6 como suelo |
+|---|---|---|---|---|---|---|
+| V1 (actual, perfil llano) | 0,792 | 12,95 % | 0,39 % | 190 | 0,107 m | 1,777 % |
+| V2 (árbitro) | **0,920** | **4,20 %** | 1,34 % | 224 | **0,085 m** | 1,764 % |
+
+| Criterio | Resultado |
+|---|---|
+| a) Veto ≤ 219,5 | **NO** (224) |
+| b) Kappa ≥ V1 + 0,03 | SÍ |
+| c) Tipo I ≤ V1 − 3 pp | SÍ |
+| c) Tipo II ≤ V1 + 0,5 pp | **NO** (+0,95 pp) |
+| d) Tipo I en > 100 % ≤ V1 + 2 pp | SÍ (60,4 → 56,8 %) |
+| e) Medidas p95 ≤ V1 + 0,5 cm | SÍ |
+| e) Interpoladas en las mismas celdas ≤ V1 + 1 cm | SÍ (0,833 → 0,798 m) |
+| f) Clase 6 como suelo ≤ V1 + 0,2 pp | SÍ |
+
+- **Veredicto: el árbitro queda VETADO DEFINITIVAMENTE en PNOA** (regla de la dirección técnica). No habrá más intentos sin una prueba independiente nueva y un criterio nuevo declarado antes.
+- **Datos de la prueba:** techo de candidatos 98,8 %; inferencia 96 s.
+- V1-ag y V2-ag (informativas): la clasificación de suelo es la misma; la cobertura del MDT pasa del 67 al 98 %, porque bajo los edificios se interpola.
+- **Corrección de medición:** el desglose `pct_marked_ground_by_ref_class` del arnés no incluía la clase 6, así que el criterio f se recalculó sobre las nubes; desde ahora el arnés la incluye.
+
+## E-dens «auto» en DJI StREAM Lab 2026 (sin hojas): NO APROBADO, queda desactivado
+
+**Protocolo de la dirección técnica** (declarado antes de procesar), con validación «débil» porque es el mismo sitio, sensor y autores:
+- recorte de la misma ventana de 160 m de T2 sobre la nube 2026: 43,2 M de puntos, 1 688 pts/m²;
+- «actual» frente a E-dens auto;
+- referencia: la clasificación 2026 de los autores y su `SL_Spring2026_DTM_final.tif`.
+
+Resultado: `results/20261020_edens_stream2026.json`.
+
+| Criterio | «actual» | E-dens auto | ¿Cumple? |
+|---|---|---|---|
+| 1. Tipo I reducido ≥ 50 % relativo | 58,4 % | 6,2 % (−89 %) | SÍ |
+| 2. Veto (h > 1 m sobre el MDT de los autores) | 0 | 0 (límite 0,5) | SÍ |
+| 3. Suelo nuevo a ±0,3 m del MDT 2026 | — | 99,98 % (20,2 M de puntos), 0 % a > 1 m | SÍ |
+| 4. p95 de celdas medidas ≤ +1 cm | 0,0855 m | 0,1035 m (+1,8 cm) | **NO** |
+| Informativo: interpoladas en las mismas celdas | 0,391 m | 0,236 m | — |
+
+- **Veredicto: no aprobado.** `seed_cap` sigue en None por defecto. El modo «auto» queda disponible como opción EXPERIMENTAL.
+- El tipo II, que pasa del 6 al 51 %, no es un error: los autores dejaron como clase 1 unos 20 M de puntos a ras de suelo.
+- El p95 medido empeora porque el suelo recuperado, real, añade dispersión de unos centímetros dentro de cada celda.
+
 ## Árbitro LightGBM con τ = 0,15 m (2.ª y ÚLTIMA corrida, 2026-10-20): VETADO por un criterio
 
 Declarado por la dirección técnica: τ = refine_threshold del perfil (0,15 m); un punto que «actual» no tenía como suelo solo se promueve si h_env ≤ τ. Una sola validación cruzada con el código anclado (`647bfce` + `df83108`), frente a la base `20261020_120850`, sin segunda oportunidad. Resultado: `results/20261020_125716_arbitro_lgbm.json`.

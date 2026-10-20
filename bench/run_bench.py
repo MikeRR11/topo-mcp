@@ -113,7 +113,7 @@ def classification_metrics(ref: np.ndarray, ours: np.ndarray) -> dict:
     po = (tp + tn) / n
     pe = ((tp + fn) * (tp + fp) + (fp + tn) * (fn + tn)) / n ** 2
     mcc_den = np.sqrt(float(tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)) or 1.0
-    by_class = {int(k): round(100 * float(og[ref == k].mean()), 2) for k in (3, 4, 5, 7, 12, 18) if (ref == k).any()}
+    by_class = {int(k): round(100 * float(og[ref == k].mean()), 2) for k in (3, 4, 5, 6, 7, 12, 18) if (ref == k).any()}
     return {"tipo_I_pct": round(100 * fn / max(tp + fn, 1), 2), "tipo_II_pct": round(100 * fp / max(fp + tn, 1), 2),
             "error_total_pct": round(100 * (fn + fp) / n, 2), "kappa": round((po - pe) / (1 - pe), 4),
             "mcc": round((tp * tn - fp * fn) / mcc_den, 4), "ground_pts": int(og.sum()),
