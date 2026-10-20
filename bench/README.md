@@ -360,6 +360,35 @@ Criterios declarados:
   El modelo se apoya casi por completo en las alturas sobre las dos superficies. Hay que vigilar el riesgo de que aprenda el estilo de etiquetado del CNIG.
 - **Mapas de desacuerdo:** `<caché>/arbitro/<tesela>_desacuerdo.tif`, a 5 m, con dos bandas: tipo I y tipo II en %.
 
+## Árbitro LightGBM con τ = 0,15 m (2.ª y ÚLTIMA corrida, 2026-10-20): VETADO por un criterio
+
+Declarado por la dirección técnica: τ = refine_threshold del perfil (0,15 m); un punto que «actual» no tenía como suelo solo se promueve si h_env ≤ τ. Una sola validación cruzada con el código anclado (`647bfce` + `df83108`), frente a la base `20261020_120850`, sin segunda oportunidad. Resultado: `results/20261020_125716_arbitro_lgbm.json`.
+
+| Tesela | Kappa | Tipo I | Tipo I en 0–15 % | Tipo I en 100–150 % | Veto (límite) | Medidas p95 | Interpoladas p95 (mismas celdas) |
+|---|---|---|---|---|---|---|---|
+| 4512 | 0,833 → 0,898 | 16,1 → 9,3 % | 14,2 → 6,1 % | 44,3 → 43,8 % | 315 (789) | 0,170 → 0,144 m | 0,618 → 0,547 m |
+| 4515 | 0,867 → 0,910 | 13,5 → 9,3 % | 8,8 → 3,2 % | 42,1 → 42,4 % | 1702 (2760) | 0,167 → 0,141 m | 1,305 → 1,288 m |
+| 4614 | 0,787 → 0,909 | 10,6 → 3,7 % | 8,3 → 1,7 % | 50,4 → 51,6 % | 100 (152) | 0,044 → 0,043 m | 0,638 → 0,617 m |
+| 4667 | 0,768 → 0,879 | 5,4 → 2,3 % | 4,0 → 1,3 % | 55,3 → 56,8 % | 57 (81) | 0,032 → 0,030 m | 0,538 → 0,503 m |
+| 300-4610 | 0,766 → 0,904 | 15,7 → 4,5 % | 13,6 → 2,6 % | 41,2 → 38,4 % | 143 (192) | 0,084 → 0,081 m | 0,533 → 0,496 m |
+
+Criterios declarados:
+
+| Criterio | Resultado |
+|---|---|
+| Veto en todas | **SÍ** (además reduce los picos entre −2 y −57 %) |
+| Llano de 300-4610 reducido ≥ 50 % | **SÍ** (−81 %) |
+| MDT medidas sin empeorar | **SÍ** (mejora en las 5) |
+| MDT interpoladas en las mismas celdas sin empeorar | **SÍ** (mejora en las 5) |
+| Desviación entre pliegues < 5 pp | **SÍ** |
+| **Tipo I en > 100 % de pendiente ≤ 15 % o −20 pp** | **NO** (−2,7…+1,5 pp) |
+| Inferencia < 60 s | **NO** (73–108 s, casi todo en los rasgos) |
+
+**Veredicto, según la regla declarada: VETADO.**
+
+- El criterio que falla está ligado por construcción a la limitación H15, ya aceptada: en montaña el techo de candidatos es del 97,4–98,5 %. El suelo de los paredones queda fuera de la banda −0,5…+1,5 m sobre SMRF, y ningún árbitro de esa banda puede recuperarlo.
+- Importancias: h_env 0,58, h_smrf 0,23, rugosidad 0,06.
+
 ## (ii-b): SMRF por teselas canónicas y TIN con posición general (resuelve L-H33)
 
 **Línea base OFICIAL:** `results/20261020_120850_actual.json`, código `647bfce` con el árbol limpio, SHA256 `61a6b3b7c03925b14feeec4adb71d72c2c4240016bf88986fa5bc11e45918257`. Deltas frente a `153724` (el criterio 2 se reevaluó sobre esta base y CUMPLE):
