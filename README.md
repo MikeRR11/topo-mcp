@@ -165,7 +165,11 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 ## Hoja de ruta
 
 - [ ] `auto_ground`: prueba automática de configuraciones de suelo en una muestra, con puntuación y elección de la mejor
-- [ ] Validación contra puntos de control GNSS (RMSE y percentil 95, según la norma ASPRS)
+- [ ] Validación contra puntos de chequeo GNSS según ASPRS, 2.ª edición (2023):
+  - RMSEV de la NVA, en terreno abierto, con aprobación o rechazo;
+  - RMSEV de la VVA, en terreno con vegetación, informada «tal como resulta»;
+  - ≥ 30 puntos en cada una, con el error del propio levantamiento de chequeo incluido en el RMSEV (§7.4, §7.11.4 y §7.13).
+  - El protocolo de campo para Colombia (MAGNA-SIRGAS 2018, COLGVD2023) es un documento de la dirección técnica que está fuera de este repositorio: `protocolo_campo_F4_colombia.md`.
 - [x] Teselado automático para nubes grandes (`process_terrain`, F3d)
 - [ ] Informe HTML/PDF del trabajo a partir de `jobs.jsonl`
 - [ ] Simplificación de vértices de las curvas (`simplify` en `make_contours`, Douglas-Peucker con conservación de topología) para reducir el tamaño del DXF y el GPKG
