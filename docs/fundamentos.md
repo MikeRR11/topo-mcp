@@ -207,6 +207,8 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
   - En el MDT de PNOA 4512, el 0,15–0,16 % de las celdas medidas del núcleo cambia más de 0,15 m, con p99 ≤ 2 cm. Eso supera el disparador del 0,1 %.
   - **Corrección (ii-b):** SMRF se ejecuta siempre por teselas canónicas de 500 m (red absoluta, buffer máx(50 m, 2·window)) y el TIN usa una perturbación determinista de 1 µm.
     - Fuera de una franja de 10 m junto a las teselas que cambian, el resultado es exacto: 0 puntos y 0 mm.
+    - **Radio de contexto de 10 m (alcance de la invariancia):** el refinado por envolvente (semillas cada 2 m, mediana 5×5 y TIN de semillas) y el TIN del MDT son operadores GLOBALES. Si la entrada cambia en una zona, su efecto se propaga, como es correcto, hasta su radio de contexto, que medimos en ≤ 10 m. La propiedad garantizada es: **sin cambio en la entrada, sin cambio fuera del radio de contexto**. En 9 recortes de PNOA 4512 se cumple exacta (0 puntos y 0 mm más allá de 10 m).
+    - **L-H33: RESUELTO** (2026-10-20), con este alcance. Línea base oficial: `bench/results/20261020_120850_actual.json`.
     - F3d es idéntico a procesar la nube entera.
 
 ---

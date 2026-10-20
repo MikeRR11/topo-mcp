@@ -362,6 +362,21 @@ Criterios declarados:
 
 ## (ii-b): SMRF por teselas canónicas y TIN con posición general (resuelve L-H33)
 
+**Línea base OFICIAL:** `results/20261020_120850_actual.json`, código `647bfce` con el árbol limpio, SHA256 `61a6b3b7c03925b14feeec4adb71d72c2c4240016bf88986fa5bc11e45918257`. Deltas frente a `153724` (el criterio 2 se reevaluó sobre esta base y CUMPLE):
+
+| Tesela | Tipo I | Tipo II | Kappa | Veto (límite) | Medidas p95 | Interpoladas p95 (mismas celdas) |
+|---|---|---|---|---|---|---|
+| 4512 | 16,05 → 16,06 % | 2,84 → 2,84 % | 0,8334 → 0,8333 | 737 → 732 (794) | 0,1703 → 0,1704 m | 0,6157 → 0,6152 m |
+| 4515 | 13,46 → 13,46 % | 2,00 → 2,00 % | 0,8673 → 0,8673 | 2586 → 2610 (2735) | 0,1667 → 0,1670 m | 1,2929 → 1,2984 m |
+| 4667 | 5,44 → 5,44 % | 1,08 → 1,08 % | 0,7676 → 0,7677 | 56 → 58 (79) | 0,0321 → 0,0321 m | 0,5383 → 0,5383 m |
+| 4614 | 10,57 → 10,57 % | 1,00 → 1,00 % | 0,7872 → 0,7871 | 135 → 126 (162) | 0,0440 → 0,0440 m | 0,6378 → 0,6375 m |
+| 300-4610 | 15,70 → 15,70 % | 1,04 → 1,04 % | 0,7659 → 0,7659 | 158 → 164 (186) | 0,0836 → 0,0836 m | 0,5289 → 0,5316 m |
+
+**H31 revalidado con la perturbación de 1 µm:** 0 celdas sin marcar cambian más de 0,1 m en 4515, 4512 y 300-4610. Se marca el 0,128, 0,093 y 0,037 % de las celdas.
+
+**Criterio 1, reformulado por la dirección técnica:** «sin cambio en la entrada, sin cambio fuera del radio de contexto (10 m) del refinado y del TIN». Se cumple exacto. **L-H33: RESUELTO.**
+
+
 - **SMRF y PMF:** siempre por teselas de una red ABSOLUTA de 500 m (múltiplos en el CRS), con buffer B = máx(50 m, 2·window). Cada punto toma la clase de la tesela cuyo núcleo lo contiene (`eng.run_canonical`).
 - **F3d:** agrupa teselas canónicas. Lado múltiplo de 500 m, bordes en múltiplos absolutos y buffer ≥ B.
 - **TIN del MDT** (y su detección de H31): perturbación determinista de ±1 µm por punto (`ground.tin_points`). Con coordenadas cuantizadas a 1 cm hay cuadriláteros exactamente cocirculares, y el Delaunay de PDAL los resolvía según el orden de inserción: quitar puntos cambiaba celdas a cientos de metros.

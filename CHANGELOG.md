@@ -55,8 +55,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `BYTES_PER_POINT_PEAK` pasa de 260 a 330 B por punto (medido: 315 en PNOA y 318 en DJI L1); afecta a `process_batch`.
 - **SMRF por teselas canónicas (ii-b, resuelve L-H33):**
   - SMRF y PMF se ejecutan siempre por teselas de 500 m de una red absoluta, con buffer máx(50 m, 2·window). F3d agrupa esas teselas y queda idéntico a la nube entera;
-  - el TIN del MDT usa una perturbación determinista de 1 µm, que da una triangulación única;
-  - recortar la nube no cambia nada a más de 10 m de las teselas afectadas;
+  - el TIN del MDT usa una perturbación determinista de 1 µm, que da una triangulación única. Centrar las coordenadas no basta. Con la rejilla de 1 cm de LAS hay cuadriláteros EXACTAMENTE cocirculares (empates reales, no errores de redondeo), y el Delaunay de PDAL elige su diagonal según el orden de inserción, que depende de toda la nube: quitar puntos cambiaba celdas a 112–448 m. Con la perturbación los puntos quedan en posición general y la triangulación es única;
+  - recortar la nube no cambia nada a más de 10 m de las teselas afectadas (radio de contexto del refinado y del TIN). L-H33 queda resuelto;
+  - **nueva línea base oficial:** `bench/results/20261020_120850_actual.json` (código `647bfce`), SHA256 `61a6b3b7c03925b14feeec4adb71d72c2c4240016bf88986fa5bc11e45918257`;
   - calidad frente al CNIG sin cambios: kappa ±0,0001; `classify_ground` +5 %.
 - **Reproducibilidad ante el recorte (H33):**
   - las rejillas de SMRF, PMF, ELM, la envolvente y el ruido se anclan a una red fija. SMRF, PMF y ELM lo hacen mediante centinelas que nunca se escriben;
