@@ -1549,6 +1549,16 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     continue
                 j.step(f"Tesela {k + 1}/{len(tiles)}", 0.05 + 0.75 * k / len(tiles),
                        until=0.05 + 0.75 * (k + 1) / len(tiles))
+                # H37: comprobación con los puntos REALES de la tesela y la memoria disponible AHORA (física y
+                # comprometida): la densidad no es uniforme y otras aplicaciones pueden haber crecido. Si no cabe,
+                # error limpio (sin productos parciales) en vez de que el proceso muera por falta de memoria.
+                fit_k = batch.check_memory(int(n), None, f.name, allow_large=True)
+                if not fit_k["fits"] and not allow_large:
+                    raise ToolError(
+                        f"{p.name}: la tesela {k + 1}/{len(tiles)} ({f.stem}, {n:,} puntos con su buffer) necesita "
+                        f"~{fit_k['estimated_gb']} GB y ahora hay {fit_k['available_gb']} GB disponibles (memoria física "
+                        "y comprometida). No se ha escrito ningún producto. Libera memoria (cierra otras aplicaciones) y "
+                        "repite; allow_large=True lo intenta igualmente.")
                 arr = lasio.read(f)
                 with eng.memory_scope(), eng.canonical_lattice(canon_m):
                     if not use_existing:
@@ -1572,6 +1582,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     cls_total[int(c_)] = cls_total.get(int(c_), 0) + int(v)
                 grids = quality.bin_grids(core[(cc != 7) & (cc != 18)], transform, w, h, into=grids)
                 gpts = _ground_mod.tin_points(arr[arr["Classification"] == 2])
+                # H37: el TIN y H31 solo necesitan los puntos de suelo; la tesela completa y su núcleo se liberan
+                # antes (con nubes DJI, el pico de la tesela estaba en H31 con todo esto aún en memoria).
+                del arr, core, cc
                 if len(gpts) >= 3:
                     tif = tdir / f"t_{t.i}_{t.j}_dtm.tif"
                     face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": t.core[0],
@@ -1586,6 +1599,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     with rasterio.open(dtm_part, "r+") as ds:
                         ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))
                     tif.unlink(missing_ok=True)
+                    del z, unst
+                del gpts   # nada de esta tesela sigue vivo mientras se lee la siguiente
                 f.unlink(missing_ok=True)
         finally:
             app.close()

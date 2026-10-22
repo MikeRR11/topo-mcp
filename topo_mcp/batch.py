@@ -72,7 +72,9 @@ def free_ram_bytes() -> int:
                         ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
         m = MS(); m.dwLength = ctypes.sizeof(MS)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-        return int(m.ullAvailPhys)
+        # H37: también la memoria COMPROMETIDA disponible (límite de commit − comprometida). Con otras aplicaciones
+        # abiertas puede ser menor que la física libre, y al agotarse el proceso muere sin traza (C, 2026-10-22).
+        return int(min(m.ullAvailPhys, m.ullAvailPageFile))
     try:
         return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
     except (ValueError, OSError, AttributeError):
