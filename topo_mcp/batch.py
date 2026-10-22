@@ -34,20 +34,32 @@ def check_memory(points: int, area_m2: float | None, name: str, allow_large: boo
     if info["fits"] or allow_large:
         return info
     dens = points / area_m2 if area_m2 else None
-    tile = None
-    if dens:
-        side = ((avail - MEMORY_MARGIN_BYTES) / (BYTES_PER_POINT_PEAK * dens)) ** 0.5
-        tile = max(10, int(side // 10 * 10))
     raise ToolError(
         f"{name}: procesarla entera necesitaría ~{info['estimated_gb']} GB de RAM ({points:,} puntos × "
         f"{BYTES_PER_POINT_PEAK} B + margen) y hay {info['available_gb']} GB disponibles. No se ha leído nada. "
-        + (f"Con su densidad (~{dens:.0f} pts/m²) caben teselas de unos {tile} × {tile} m. Para el MDT, "
-           "process_terrain procesa ESTE MISMO archivo por teselas automáticamente (tiling='auto', con 50 m de "
-           f"buffer; o tile_size_m={tile} para fijar el lado). También puedes recortarla con clip o reducirla con "
-           "thin (p. ej. a 20-30 pts/m² para un MDT). "
-           if dens else "Para el MDT, process_terrain procesa este mismo archivo por teselas (tiling='auto'); "
+        + (_tiling_advice(points, area_m2, dens, avail) if dens else
+           "Para el MDT, process_terrain procesa este mismo archivo por teselas (tiling='auto'); "
            "también puedes recortarla con clip o reducirla con thin. ")
         + "Si sabes lo que haces, allow_large=True salta esta comprobación.")
+
+
+def _tiling_advice(points: int, area_m2: float, dens: float, avail: int) -> str:
+    """Consejo coherente con lo que process_terrain aplicará de verdad (H37): lado en múltiplos de la red
+    canónica de su densidad y buffer de 50 m como mínimo (más si la ventana de SMRF lo pide)."""
+    from . import pdal_engine as eng
+    from . import tiling
+    canon = eng.canonical_tile_m(dens)
+    buf = tiling.DEFAULT_BUFFER_M
+    side = tiling.lattice_side(tiling.tile_side(points, area_m2, buf, avail), canon)
+    fit = tiling.check_tile_memory(points, area_m2, side, buf, avail)
+    head = (f"Con su densidad (~{dens:.0f} pts/m²) la red canónica es de {canon:g} m: process_terrain (tiling='auto') "
+            f"la procesa por teselas de {side:g} m (múltiplos de {canon:g} m; tile_size_m se ajusta hacia abajo a "
+            f"ese múltiplo) con ≥ {buf:g} m de buffer, ~{fit['points'] / 1e6:.0f} M de puntos y ~{fit['estimated_gb']} GB "
+            "por tesela. ")
+    if fit["fits"]:
+        return head + "También puedes recortarla con clip. "
+    return head + ("Ni esa tesela mínima cabe en la RAM disponible: libera memoria, recorta la nube con clip o "
+                   "redúcela con thin (esto último cambia los datos). ")
 
 
 def free_ram_bytes() -> int:

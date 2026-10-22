@@ -311,7 +311,7 @@ def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, re
     stages = [{"type": "filters.elm", "cell": 10.0}] if low_points else []
     if low_points:
         j.step("Puntos bajos (ELM)", 0.55)
-        arr = eng.run_anchored(stages[0], arr, 10.0)   # H33: rejilla de ELM anclada
+        arr = eng.run_anchored(stages[0], arr, 10.0, inplace=True)   # H33: rejilla de ELM anclada (H37: in situ)
     if remove:
         stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
         arr = eng.run_on_array(stages[-1:], arr)
@@ -521,8 +521,9 @@ def classify_ground(path: str,
         # Una sola pasada por PDAL (el filtro): lectura con lazrs en paralelo (o de memoria, F3b) y
         # reinicio de clases en numpy, idéntico a filters.assign «Classification = 1 WHERE no ruido».
         import numpy as np
-        mem = eng.memory_array(p)
-        arr = mem.copy() if mem is not None else eng.read_cloud(p)
+        arr = eng.take_memory_array(p)   # sin copia si el flujo la cedió (H37)
+        if arr is None:
+            arr = eng.read_cloud(p)
         meta = eng.reader_metadata(p)
         if reset_classes:
             c = arr["Classification"]
@@ -533,7 +534,11 @@ def classify_ground(path: str,
         cand = (c != 7) & (c != 18)
         if last_returns_only and {"NumberOfReturns", "ReturnNumber"} <= set(arr.dtype.names):
             cand &= (arr["NumberOfReturns"] <= 1) | (arr["ReturnNumber"] == arr["NumberOfReturns"])
-        arr = eng.run_canonical(gstage, arr, float(cell), float(window), cand)   # (ii-b): teselas canónicas
+        # (ii-b) teselas canónicas; H37: su lado sale de la densidad de cabecera de la nube de entrada (o lo fija
+        # el flujo que llama, F3d), nunca de la RAM. 'arr' ya es propio (copia o cedido): se escribe in situ.
+        canon_m = eng.current_canonical_tile() or eng.canonical_tile_m(eng.header_density(p))
+        gp["canonical_tile_m"] = canon_m
+        arr = eng.run_canonical(gstage, arr, float(cell), float(window), cand, tile_m=canon_m, inplace=True)
     else:
         arr = eng.run_on_array([gstage], arr)
     refine_info = None
@@ -1343,7 +1348,8 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
             # Mismo criterio y valores por defecto que clean_noise (statistical + ELM), en memoria
             t0 = time.time()
             arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False)
-            eng.keep_in_memory(p, arr)  # classify_ground lee de memoria la nube con el ruido marcado
+            # classify_ground lee de memoria la nube con el ruido marcado; se la cede (H37: sin copia)
+            eng.keep_in_memory(p, arr, consumable=True)
             steps["noise"] = {"in_memory": True, "statistical": info, "pipeline": nstages,
                               "classes": eng.class_counts_array(arr["Classification"]),
                               "seconds": round(time.time() - t0, 1)}
@@ -1427,23 +1433,41 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     gp_c, _ = profiles.resolve(suggestion["profile"], p, {"window": window})
     window_c = float(gp_c["window"])
     buffer_m = max(float(buffer_m), eng.canonical_buffer(window_c))
-    side = float(tile_size_m) if tile_size_m else _tiling.tile_side(npts, area, buffer_m)
-    tiles = _tiling.plan(b, resolution, side, buffer_m, transform, w, h, lattice_m=eng.CANONICAL["tile_m"])
+    # H37: red canónica según la densidad de CABECERA de la nube de entrada (umbrales fijos, antes de leer);
+    # todas las teselas usan la misma, aunque la cabecera de cada tesela temporal dé otra densidad.
+    canon_m = eng.current_canonical_tile() or eng.canonical_tile_m(npts / area if area else None)
+    side_req = float(tile_size_m) if tile_size_m else _tiling.tile_side(npts, area, buffer_m)
+    side = _tiling.lattice_side(side_req, canon_m)
+    fit = _tiling.check_tile_memory(npts, area, side, buffer_m)
+    if not fit["fits"] and not allow_large:
+        raise ToolError(
+            f"{p.name}: ni la tesela mínima cabe en memoria. Con la red canónica de {canon_m:g} m (densidad de "
+            f"cabecera ~{npts / area:.0f} pts/m²) cada tesela de {side:g} m con {buffer_m:g} m de buffer tendría "
+            f"~{fit['points'] / 1e6:.0f} M de puntos y necesitaría ~{fit['estimated_gb']} GB; hay "
+            f"{fit['available_gb']} GB disponibles. No se ha escrito nada. Libera memoria o recorta la nube (clip); "
+            "allow_large=True lo intenta igualmente.")
+    tiles = _tiling.plan(b, resolution, side, buffer_m, transform, w, h, lattice_m=canon_m)
     method = ground_method or suggestion["ground_params"].get("method", "smrf")
     out_cloud = _out_cloud(p, "suelo_existente" if use_existing else f"suelo_{method}", "laz")
     tdir = output_dir(p) / f"{out_cloud.stem}_teselas_tmp"
     tdir.mkdir(parents=True, exist_ok=False)
     crs = eng.srs_of_cloud(p)
     dtm = new_output(out_cloud, f"dtm_{resolution:g}m", ".tif")
+    # Escritura atómica: la nube y el MDT se escriben en temporales y se renombran solo si terminan todas las
+    # teselas. Si algo falla, se borran: nunca queda un producto parcial con nombre de producto final.
+    cloud_part = tdir / f"{out_cloud.stem}.parcial.laz"
+    dtm_part = tdir / f"{dtm.stem}.parcial.tif"
     try:
         j.step(f"Repartiendo en {len(tiles)} teselas (una pasada)", 0.03)
         files = [tdir / f"t_{t.i}_{t.j}.laz" for t in tiles]
         npt = lasio.split(p, [t.buffered for t in tiles], files)
-        steps["tiling"] = _tiling.describe(tiles, side, buffer_m, [c for c in npt if c])
+        steps["tiling"] = {**_tiling.describe(tiles, side, buffer_m, [c for c in npt if c]),
+                           "canonical_tile_m": canon_m, "requested_side_m": side_req,
+                           "header_density_pts_m2": round(npts / area, 1) if area else None}
         prof = {"driver": "GTiff", "width": w, "height": h, "count": 1, "dtype": "float32", "nodata": -9999.0,
                 "crs": rasterio.crs.CRS.from_wkt(crs.to_wkt()) if crs else None, "transform": transform,
                 "tiled": True, "compress": "deflate", "predictor": 3, "num_threads": "all_cpus"}
-        with rasterio.open(dtm, "w", **prof) as ds:
+        with rasterio.open(dtm_part, "w", **prof) as ds:
             ds.write(np.full((h, w), -9999.0, np.float32), 1)
         noise_thr = noise_origin = None
         if remove_noise and not use_existing:
@@ -1467,7 +1491,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
             noise_thr = mean + 2.5 * float(np.sqrt(max(s2 / max(n_, 1) - mean * mean, 0.0)))
             noise_origin = (mx, my)
             steps["noise"] = {"in_memory": True, "tiled": True, "threshold_m": round(noise_thr, 4)}
-        app = lasio.Appender(out_cloud, like=p)
+        app = lasio.Appender(cloud_part, like=p)
         grids, cls_total, refine_tiles, params_used = None, {}, [], None
         unstable_g = np.zeros((h, w), bool)
         try:
@@ -1478,14 +1502,16 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 j.step(f"Tesela {k + 1}/{len(tiles)}", 0.05 + 0.75 * k / len(tiles),
                        until=0.05 + 0.75 * (k + 1) / len(tiles))
                 arr = lasio.read(f)
-                with eng.memory_scope():
+                with eng.memory_scope(), eng.canonical_lattice(canon_m):
                     if not use_existing:
                         if remove_noise:
                             arr, _, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
                                                            origin=noise_origin)
-                        eng.keep_in_memory(f, arr)
+                        eng.keep_in_memory(f, arr, consumable=True)   # H37: classify_ground sin copia
+                        # allow_large=True: la memoria de la tesela ya se comprobó en el plan (check_tile_memory) y
+                        # su array ya está cargado; la guardia de la cabecera lo contaría dos veces (H37).
                         g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method, slope=slope,
-                                            window=window, allow_unknown_crs=allow_unknown_crs, allow_large=allow_large)
+                                            window=window, allow_unknown_crs=allow_unknown_crs, allow_large=True)
                         arr = eng.memory_array(g["output"])
                         Path(g["output"]).unlink(missing_ok=True)
                         params_used = g.get("parameters")
@@ -1509,14 +1535,17 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         z = src_t.read(1); tT = src_t.transform
                     z, unst, _ = _tin_h31_arrays(gpts, z, tT, face, resolution)   # H31, por tesela
                     unstable_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = unst
-                    with rasterio.open(dtm, "r+") as ds:
+                    with rasterio.open(dtm_part, "r+") as ds:
                         ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))
                     tif.unlink(missing_ok=True)
                 f.unlink(missing_ok=True)
         finally:
             app.close()
+        # Todas las teselas terminaron: ahora sí, a sus nombres finales
+        cloud_part.replace(out_cloud)
+        dtm_part.replace(dtm)
     finally:
-        shutil.rmtree(tdir, ignore_errors=True)
+        shutil.rmtree(tdir, ignore_errors=True)   # si falló, se lleva también la nube y el MDT parciales
     if grids is None or grids["ground"].sum() == 0:
         raise ToolError("No quedó suelo (clase 2) en ninguna tesela.")
     labels = {f"{c} {eng.ASPRS_CLASSES.get(c, 'Usuario')}": v for c, v in sorted(cls_total.items())}

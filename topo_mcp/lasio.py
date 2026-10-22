@@ -10,6 +10,7 @@ de un archivo de referencia. Si algo no encaja, quien lo llama usa PDAL.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import laspy
 import numpy as np
@@ -34,29 +35,52 @@ def available() -> bool:
     return _BACKEND is not None
 
 
+def _fields(point_format) -> list[tuple[str, Any]]:
+    names = set(point_format.dimension_names)
+    fields: list[tuple[str, Any]] = [("X", np.float64), ("Y", np.float64), ("Z", np.float64)]
+    fields += [(pd_name, dt) for pd_name, lp_name, dt in _MAP if lp_name in names]
+    if "scan_angle" in names or "scan_angle_rank" in names:
+        fields.append(("ScanAngleRank", np.float32))
+    return fields
+
+
+def _fill(out: np.ndarray, las) -> None:
+    """Copia un LasData o ScaleAwarePointRecord en 'out' (array estructurado con nombres de PDAL)."""
+    names = set(las.point_format.dimension_names)
+    out["X"], out["Y"], out["Z"] = las.x, las.y, las.z
+    for pd_name, lp_name, _ in _MAP:
+        if lp_name in names:
+            out[pd_name] = las[lp_name]
+    if "scan_angle" in names:
+        out["ScanAngleRank"] = np.asarray(las["scan_angle"]) * _SCAN_ANGLE_SCALE
+    elif "scan_angle_rank" in names:
+        out["ScanAngleRank"] = las["scan_angle_rank"]
+
+
 def _to_array(las) -> np.ndarray:
     """LasData o ScaleAwarePointRecord -> array estructurado con nombres de PDAL."""
-    names = set(las.point_format.dimension_names)
-    fields = [("X", np.float64), ("Y", np.float64), ("Z", np.float64)]
-    cols = [np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)]
-    for pd_name, lp_name, dt in _MAP:
-        if lp_name in names:
-            fields.append((pd_name, dt)); cols.append(np.asarray(las[lp_name]))
-    if "scan_angle" in names:
-        fields.append(("ScanAngleRank", np.float32)); cols.append(np.asarray(las["scan_angle"]) * _SCAN_ANGLE_SCALE)
-    elif "scan_angle_rank" in names:
-        fields.append(("ScanAngleRank", np.float32)); cols.append(np.asarray(las["scan_angle_rank"]))
-    out = np.empty(len(las.x), dtype=fields)
-    for (n, _), c in zip(fields, cols):
-        out[n] = c
+    out = np.empty(len(las.x), dtype=_fields(las.point_format))
+    _fill(out, las)
     return out
 
 
-def read(path: Path) -> np.ndarray:
-    return _to_array(laspy.read(str(path), laz_backend=_BACKEND))
-
-
 CHUNK = 5_000_000
+
+
+def read(path: Path) -> np.ndarray:
+    """Nube completa por bloques sobre un array ya reservado (H37): el pico es el array (57 B/punto en el
+    formato 7) más un bloque, no la nube de laspy y sus coordenadas escaladas además del array (138 B/punto).
+    Mismos valores que leyendo de una vez."""
+    with laspy.open(str(path), laz_backend=_BACKEND) as f:
+        n = int(f.header.point_count)
+        out = np.empty(n, dtype=_fields(f.header.point_format))
+        a = 0
+        for ch in f.chunk_iterator(CHUNK):
+            _fill(out[a:a + len(ch)], ch)
+            a += len(ch)
+    if a != n:
+        raise ValueError(f"{path.name}: la cabecera dice {n} puntos y se leyeron {a}.")
+    return out
 
 
 def sample(path: Path, step: int) -> np.ndarray:

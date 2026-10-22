@@ -92,7 +92,8 @@ def test_memory_guard_before_reading(tmp_path, monkeypatch):
     t = time.perf_counter()
     for call in (lambda: s.classify_ground(str(cloud)), lambda: s.clean_noise(str(cloud)),
                  lambda: s.create_surface(str(cloud), kind="dsm", resolution=1.0)):
-        with pytest.raises(ToolError, match=r"GB de RAM.*disponibles.*teselas de unos \d+ × \d+ m.*allow_large"):
+        # H37: el consejo es la tesela que process_terrain aplicará (múltiplo de la red canónica), no un lado libre
+        with pytest.raises(ToolError, match=r"GB de RAM.*disponibles.*red canónica es de 500 m.*teselas de 500 m.*allow_large"):
             call()
     assert time.perf_counter() - t < 5
     r = s.classify_ground(str(cloud), allow_large=True)      # el usuario asume el riesgo

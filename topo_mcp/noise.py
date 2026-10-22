@@ -19,6 +19,20 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
+# H37: la consulta de vecinos se hace por bloques de puntos. tree.query sobre toda la nube devolvía dos
+# arrays de N × (k+1) (distancias float64 e índices int64: 144 B/punto con k = 8), 13,6 GB con 101 M de
+# puntos DJI. Cada fila es independiente: el resultado por bloques es idéntico al bit al de una consulta.
+KNN_BLOCK = 2_000_000
+
+
+def mean_knn(tree: cKDTree, xyz: np.ndarray, k: int, workers: int) -> np.ndarray:
+    """Distancia media a los k vecinos (sin contar el propio punto) de cada fila de xyz, por bloques."""
+    out = np.empty(len(xyz), dtype=np.float64)
+    for a in range(0, len(xyz), KNN_BLOCK):
+        dist, _ = tree.query(xyz[a:a + KNN_BLOCK], k=k + 1, workers=workers)   # el primero es el propio punto
+        out[a:a + KNN_BLOCK] = dist[:, 1:].mean(axis=1)
+    return out
+
 
 def mean_knn_distance(arr: np.ndarray, k: int = 8, workers: int | None = None) -> tuple[np.ndarray, np.ndarray]:
     """(índices de los candidatos, distancia media a sus k vecinos) de los puntos que no son ruido."""
@@ -30,8 +44,7 @@ def mean_knn_distance(arr: np.ndarray, k: int = 8, workers: int | None = None) -
         return idx, np.empty(0)
     xyz = np.c_[arr["X"][idx], arr["Y"][idx], arr["Z"][idx]]
     tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
-    dist, _ = tree.query(xyz, k=k + 1, workers=workers)
-    return idx, dist[:, 1:].mean(axis=1)
+    return idx, mean_knn(tree, xyz, k, workers)
 
 
 def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: int | None = None,
@@ -48,8 +61,7 @@ def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: i
         return {"outliers": 0, "high": 0, "low": 0}
     xyz = np.c_[arr["X"][idx], arr["Y"][idx], arr["Z"][idx]]
     tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
-    dist, nb = tree.query(xyz, k=k + 1, workers=workers)        # el primer vecino es el propio punto
-    mean_d = dist[:, 1:].mean(axis=1)
+    mean_d = mean_knn(tree, xyz, k, workers)
     thr = mean_d.mean() + multiplier * mean_d.std() if threshold is None else float(threshold)
     out = mean_d > thr
     new = cls.copy()

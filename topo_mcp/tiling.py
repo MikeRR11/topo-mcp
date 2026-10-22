@@ -46,16 +46,35 @@ def tile_side(points: int, area_m2: float, buffer_m: float, avail_bytes: int | N
     return max(MIN_TILE_M, math.floor((side_with_buffer - 2 * buffer_m) / 10.0) * 10.0)
 
 
+def lattice_side(side_m: float, lattice_m: float) -> float:
+    """Lado efectivo de las teselas de F3d: el mayor múltiplo de la red canónica que no supera side_m
+    (como mínimo, una tesela canónica). H37: antes se redondeaba al más cercano, que podía SUBIR el lado
+    por encima del que cabe en memoria."""
+    return max(float(lattice_m), math.floor(side_m / lattice_m + 1e-9) * float(lattice_m))
+
+
+def check_tile_memory(points: int, area_m2: float | None, side_m: float, buffer_m: float,
+                      avail_bytes: int | None = None) -> dict[str, Any]:
+    """RAM estimada de UNA tesela de F3d (lado + 2 buffers, densidad media de cabecera) frente a la
+    disponible; mismo criterio que la guardia de classify_ground (puntos × B/punto + margen)."""
+    avail = batch.free_ram_bytes() if avail_bytes is None else avail_bytes
+    dens = points / area_m2 if area_m2 else 0.0
+    pts = min(int(points), int(dens * (side_m + 2 * buffer_m) ** 2))   # una tesela no tiene más puntos que la nube
+    need = pts * batch.BYTES_PER_POINT_PEAK + batch.MEMORY_MARGIN_BYTES
+    return {"points": pts, "estimated_gb": round(need / 1e9, 1), "available_gb": round(avail / 1e9, 1),
+            "fits": need <= avail}
+
+
 def plan(bounds: dict, resolution: float, side_m: float, buffer_m: float, transform, width: int,
          height: int, lattice_m: float | None = None) -> list[Tile]:
     """Teselas que cubren la rejilla global (transform, width, height) del MDT. Con lattice_m (red
-    canónica de SMRF, ii-b), el lado se redondea a un múltiplo de lattice_m y los bordes caen en
+    canónica de SMRF, ii-b), el lado es un múltiplo de lattice_m (lattice_side) y los bordes caen en
     múltiplos ABSOLUTOS de lattice_m: cada tesela canónica queda entera en una sola tesela de F3d."""
     res = abs(transform.a)
     x0 = transform.c
     y_bottom = transform.f - height * res
     if lattice_m:
-        side = max(lattice_m, round(side_m / lattice_m) * lattice_m)
+        side = lattice_side(side_m, lattice_m)
         xs = list(np.arange(math.floor(x0 / side) * side, x0 + width * res, side))
         ys = list(np.arange(math.floor(y_bottom / side) * side, y_bottom + height * res, side))
         cols = [max(0, int(round((v - x0) / res))) for v in xs] + [width]

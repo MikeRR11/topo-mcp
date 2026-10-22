@@ -192,26 +192,40 @@ def memory_scope():
         yield
     finally:
         for k, prev in _MEM.scopes.pop().items():
+            _MEM.__dict__.get("consumable", set()).discard(k)
             if prev is None:
                 arrays.pop(k, None)
             else:
                 arrays[k] = prev
 
 
-def keep_in_memory(path: Any, arr) -> bool:
-    """Registra el array de la nube 'path' en el ámbito activo (no hace nada sin ámbito)."""
+def keep_in_memory(path: Any, arr, consumable: bool = False) -> bool:
+    """Registra el array de la nube 'path' en el ámbito activo (no hace nada sin ámbito).
+    consumable=True (H37): el flujo ya no lo necesita tal cual y el paso siguiente puede modificarlo
+    en lugar de copiarlo (classify_ground; ver take_memory_array)."""
     arrays = _mem()
     if not _MEM.scopes:
         return False
     k = _mem_key(path)
     _MEM.scopes[-1].setdefault(k, arrays.get(k))
     arrays[k] = arr
+    consumable_keys = _MEM.__dict__.setdefault("consumable", set())
+    (consumable_keys.add if consumable else consumable_keys.discard)(k)
     return True
 
 
 def memory_array(path: Any):
     arrays = _mem()
     return arrays.get(_mem_key(path)) if arrays else None
+
+
+def take_memory_array(path: Any):
+    """Array en memoria para modificarlo: el propio si se registró consumable (sin copia), si no una copia.
+    None si no está en memoria."""
+    arr = memory_array(path)
+    if arr is None:
+        return None
+    return arr if _mem_key(path) in _MEM.__dict__.get("consumable", set()) else arr.copy()
 
 
 def _memory_source(stages: list[dict[str, Any]]):
@@ -436,29 +450,48 @@ def run_on_array(stages: list[dict[str, Any]], arr) -> Any:
     return pipe.arrays[0]
 
 
-def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
+def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None, inplace: bool = False):
     """H33: filters.smrf / filters.pmf / filters.elm anclan su rejilla al mínimo (x, y) de los puntos
     que procesan (con 'where', solo los que lo cumplen): desplazar ese mínimo 0,5 m cambiaba la clase
     de suelo del ~5 % de los puntos. Se añaden dos centinelas que cumplen el filtro en floor(min/cell)·cell,
     cada uno en la MISMA celda que el punto más al oeste / más al sur y con Z muy por encima de la nube:
     fijan el origen en la red de la celda sin cambiar el mínimo de ninguna celda. Nunca pueden ser
     suelo (se comprueba) y se quitan del resultado. candidates: máscara de los puntos que cumplen
-    el 'where' del filtro (None = todos)."""
-    import re
-
+    el 'where' del filtro (None = todos). inplace=True escribe la clase en 'arr' y lo devuelve, sin la
+    copia completa del array (H37); si no, devuelve una copia."""
     import numpy as np
     ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
     if ci.size == 0:
         return run_on_array([stage], arr)
+    cls = _anchored_classes(stage, arr, cell, ci)
+    res = arr if inplace else arr.copy()
+    res["Classification"] = cls
+    return res
+
+
+def _anchored_classes(stage: dict[str, Any], arr, cell: float, ci, rows=None):
+    """Núcleo de run_anchored: clase resultante de las filas 'rows' de 'arr' (None = todas), en su orden.
+    ci: posiciones, dentro de esas filas, de los candidatos que cumplen el 'where' del filtro. Solo se
+    copian las columnas que usa el filtro (H37: sin copias completas del array)."""
+    import re
+
+    import numpy as np
+    n_rows = len(arr) if rows is None else len(rows)
+
+    def col(n):
+        return arr[n] if rows is None else arr[n][rows]
+
+    def pick(n, pos):        # valores ORIGINALES de 'arr' en esas posiciones (antes de la corrección H35)
+        return arr[n][pos] if rows is None else arr[n][rows[pos]]
     # Solo viajan a PDAL las dimensiones que usa el filtro (más rápido: 4512, 13,9 -> 10,9 s) y un
     # índice para devolver la clase a su punto: el resultado conserva el orden original.
     names = arr.dtype.names
     used = ["X", "Y", "Z", "Classification"] + [n for n in names if n not in ("X", "Y", "Z", "Classification")
                                                   and re.search(r"\b" + re.escape(n) + r"\b", str(stage.get("where", "")))]
-    small = np.empty(len(arr) + 2, dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "f8")])
+    small = np.empty(n_rows + 2, dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "f8")])
     for n in used:
-        small[n][:-2] = arr[n]
-        small[n][-2:] = arr[n][[ci[0], ci[0]]]
+        small[n][:-2] = col(n)
+        small[n][-2:] = pick(n, [ci[0], ci[0]])
     small["TopoIdx"] = np.arange(len(small), dtype="f8")
     # H35: algunas nubes publicadas (USGS 3DEP) traen unos pocos puntos con ReturnNumber o NumberOfReturns = 0
     # entre puntos válidos, y SMRF de PDAL se niega a procesarlas. En la copia que va al filtro se tratan como 1,
@@ -468,12 +501,12 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
             zero = small[dim] == 0
             if zero.any() and not zero.all():
                 small[dim][zero] = 1
-    x, y = arr["X"][ci], arr["Y"][ci]
+    x, y = small["X"][ci], small["Y"][ci]
     iw, isth = int(np.argmin(x)), int(np.argmin(y))
     ax, ay = np.floor(x[iw] / cell) * cell, np.floor(y[isth] / cell) * cell
-    ztop = float(np.max(arr["Z"])) + 1000.0
+    ztop = float(np.max(small["Z"][:-2])) + 1000.0
     for n in used:                               # mismos retornos y clase que puntos candidatos
-        small[n][-2:] = arr[n][[ci[iw], ci[isth]]]
+        small[n][-2:] = pick(n, [ci[iw], ci[isth]])
     small["X"][-2:] = [ax, x[isth]]
     small["Y"][-2:] = [y[iw], ay]
     small["Z"][-2:] = ztop
@@ -481,15 +514,16 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
     # entrada (nubes ya clasificadas, como las de DJI con la clase de los autores)
     small["Classification"][-2:] = 1
     out = run_on_array([stage], small)
+    del small
     idx = out["TopoIdx"].astype(np.int64)
-    sent = idx >= len(arr)
-    if int(sent.sum()) != 2 or len(out) != len(small):
+    sent = idx >= n_rows
+    if int(sent.sum()) != 2 or len(out) != n_rows + 2:
         raise ToolError("Anclaje de la rejilla: no se recuperaron los centinelas.")
     if (out["Classification"][sent] == 2).any():
         raise ToolError("Anclaje de la rejilla: un centinela quedó como suelo (no debería ocurrir).")
-    res = arr.copy()
-    res["Classification"][idx[~sent]] = out["Classification"][~sent]
-    return res
+    cls = col("Classification").copy()
+    cls[idx[~sent]] = out["Classification"][~sent]
+    return cls
 
 
 # (ii-b, L-H33) SMRF de PDAL depende del TAMAÑO de su imagen: con la misma nube, recortar el borde cambia
@@ -497,43 +531,88 @@ def run_anchored(stage: dict[str, Any], arr, cell: float, candidates=None):
 # (lado CANONICAL["tile_m"], múltiplos en coordenadas del CRS) con un buffer de contexto, y cada punto toma
 # la clase de la tesela cuyo núcleo lo contiene. Una tesela con los mismos puntos en núcleo + buffer da
 # siempre el mismo resultado, se procese la nube entera, recortada o por teselas (F3d).
-CANONICAL = {"tile_m": 500.0, "buffer_min_m": 50.0, "buffer_window_factor": 2.0}
+CANONICAL = {"tile_m": 500.0, "buffer_min_m": 50.0, "buffer_window_factor": 2.0,
+             # H37: con nubes densas (DJI, ~1000-1500 pts/m²) la tesela canónica de 500 m con su buffer reúne
+             # ~10⁸ puntos y no cabe en memoria. El lado se elige ANTES de leer, solo con la densidad de la
+             # CABECERA (puntos / área del rectángulo envolvente), con umbrales fijos: nunca depende de la RAM
+             # de la máquina ni de los datos leídos. Divisores de 500 m: las fronteras finas incluyen las de
+             # 500 m. Umbrales: la tesela con el buffer mínimo de 50 m queda en ≲ 38 M puntos
+             # ((500+100)² m² × 100, (250+100)² × 300, (125+100)² × 750); por encima, 62,5 m.
+             # Hasta 100 pts/m² (PNOA, USGS 3DEP, LiDAR aéreo habitual) la red sigue siendo la de 500 m.
+             "levels": ((100.0, 500.0), (300.0, 250.0), (750.0, 125.0), (float("inf"), 62.5))}
+
+_CANON = threading.local()
+
+
+def canonical_tile_m(density_pts_m2: float | None) -> float:
+    """Lado de la red canónica para una densidad de cabecera (pts/m²). Sin densidad: 500 m."""
+    if not density_pts_m2 or density_pts_m2 <= 0:
+        return CANONICAL["tile_m"]
+    return next(t for d, t in CANONICAL["levels"] if density_pts_m2 <= d)
+
+
+def header_density(path: Path) -> float | None:
+    """Densidad de cabecera: número de puntos / área del rectángulo envolvente (sin leer los puntos)."""
+    qi = quickinfo(Path(path))
+    b = qi.get("bounds") or {}
+    area = (b.get("maxx", 0) - b.get("minx", 0)) * (b.get("maxy", 0) - b.get("miny", 0)) if b else 0
+    n = int(qi.get("num_points") or 0)
+    return n / area if area > 0 and n else None
+
+
+@contextmanager
+def canonical_lattice(tile_m: float):
+    """Fija el lado de la red canónica dentro de un flujo (process_terrain, F3d): todas las teselas y
+    pasos usan el de la nube de entrada, no el de la cabecera de cada tesela temporal."""
+    stack = _CANON.__dict__.setdefault("stack", [])
+    stack.append(float(tile_m))
+    try:
+        yield
+    finally:
+        stack.pop()
+
+
+def current_canonical_tile() -> float | None:
+    stack = getattr(_CANON, "stack", [])
+    return stack[-1] if stack else None
 
 
 def canonical_buffer(window: float) -> float:
     return max(CANONICAL["buffer_min_m"], CANONICAL["buffer_window_factor"] * float(window))
 
 
-def canonical_core_index(x, y):
+def canonical_core_index(x, y, tile_m: float | None = None):
     import numpy as np
-    t = CANONICAL["tile_m"]
+    t = float(tile_m or CANONICAL["tile_m"])
     return np.floor(x / t).astype(np.int64), np.floor(y / t).astype(np.int64)
 
 
-def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candidates=None):
-    """Ejecuta el filtro (smrf/pmf) por teselas canónicas (ver CANONICAL), cada una anclada con
-    run_anchored. Devuelve el array con la clase de cada candidato tomada de la tesela de su núcleo;
-    los no candidatos conservan su clase (como con el 'where' del filtro)."""
+def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candidates=None,
+                  tile_m: float | None = None, inplace: bool = False):
+    """Ejecuta el filtro (smrf/pmf) por teselas canónicas de lado tile_m (por defecto 500 m; ver
+    CANONICAL), cada una anclada como en run_anchored. Devuelve el array con la clase de cada candidato
+    tomada de la tesela de su núcleo; los no candidatos conservan su clase (como con el 'where' del
+    filtro). inplace=True escribe en 'arr' (sin copia completa, H37)."""
     import numpy as np
     ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
-    out = arr.copy()
+    out = arr if inplace else arr.copy()
     if ci.size == 0:
         return out
-    t, b = CANONICAL["tile_m"], canonical_buffer(window)
+    t, b = float(tile_m or CANONICAL["tile_m"]), canonical_buffer(window)
     x, y = arr["X"][ci], arr["Y"][ci]
-    ti, tj = canonical_core_index(x, y)
+    ti, tj = canonical_core_index(x, y, t)
+    new = {}
     for i, j in sorted(set(zip(ti.tolist(), tj.tolist()))):
         inbox = (x >= i * t - b) & (x < (i + 1) * t + b) & (y >= j * t - b) & (y < (j + 1) * t + b)
         sub_idx = ci[inbox]
-        sub = arr[sub_idx]
-        res = run_anchored(stage, sub, cell)
-        # run_anchored devuelve la clase por índice (TopoIdx), en el orden de la entrada. Se comprueba:
-        # copiar la clase por posición con otro orden la asignaría a otros puntos sin avisar.
-        if len(res) != len(sub) or not all(np.array_equal(res[k], sub[k]) for k in ("X", "Y")) or (
-                "GpsTime" in sub.dtype.names and not np.array_equal(res["GpsTime"], sub["GpsTime"])):
-            raise ToolError("Teselas canónicas: la salida del filtro no conserva el orden de los puntos.")
+        # Clase de cada punto de la tesela (con su buffer), en el orden de sub_idx: _anchored_classes la
+        # devuelve por índice (TopoIdx), sin copiar el array completo.
+        cls = _anchored_classes(stage, arr, cell, np.arange(sub_idx.size), rows=sub_idx)
         core = (ti[inbox] == i) & (tj[inbox] == j)
-        out["Classification"][sub_idx[core]] = res["Classification"][core]
+        new[(i, j)] = (sub_idx[core], cls[core])
+    # Se escribe al final: cada tesela lee la clase de ENTRADA de sus vecinas (con inplace también).
+    for rows, cls in new.values():
+        out["Classification"][rows] = cls
     return out
 
 

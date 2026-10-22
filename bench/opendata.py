@@ -334,31 +334,51 @@ def localize(key: str) -> dict:
 def _rgb_context(pts: list[dict], cloud: Path, radius: float = 0.5) -> None:
     """Contexto de cobertura cuando no está declarada (C): índice ExG = 2G − R − B normalizado de los puntos de
     la nube a menos de 'radius' m en planta de cada punto de chequeo. Solo informativo."""
+    import laspy
     from scipy.spatial import cKDTree
 
     from topo_mcp import lasio
-    a = lasio.read(cloud)
-    if not {"Red", "Green", "Blue"} <= set(a.dtype.names):
-        return
-    tree = cKDTree(np.c_[a["X"], a["Y"]])
-    for p in pts:
-        idx = tree.query_ball_point([p["x"], p["y"]], radius)
-        if not idx:
-            continue
-        r, g, b = (a[c][idx].astype(float) for c in ("Red", "Green", "Blue"))
-        tot = r + g + b
-        with np.errstate(invalid="ignore", divide="ignore"):
-            exg = np.nanmean(np.where(tot > 0, (2 * g - r - b) / tot, np.nan))
-        p["ExG"] = round(float(exg), 3) if np.isfinite(exg) else None
+    # Por bloques (H37: la nube de C tiene 10⁸ puntos): solo se guardan los puntos a menos de 'radius' de algún
+    # punto de chequeo.
+    tree = cKDTree(np.array([[p["x"], p["y"]] for p in pts]))
+    sums = [[] for _ in pts]
+    with laspy.open(str(cloud), laz_backend=lasio._BACKEND) as f:
+        if not {"red", "green", "blue"} <= set(f.header.point_format.dimension_names):
+            return
+        for ch in f.chunk_iterator(lasio.CHUNK):
+            d, k = tree.query(np.c_[np.asarray(ch.x), np.asarray(ch.y)], k=1, distance_upper_bound=radius)
+            m = np.isfinite(d)
+            if not m.any():
+                continue
+            r, g, b = (np.asarray(ch[c])[m].astype(float) for c in ("red", "green", "blue"))
+            tot = r + g + b
+            with np.errstate(invalid="ignore", divide="ignore"):
+                v = np.where(tot > 0, (2 * g - r - b) / tot, np.nan)
+            for i, x in zip(k[m], v):
+                sums[i].append(x)
+    for p, v in zip(pts, sums):
+        if v:
+            with np.errstate(invalid="ignore"):
+                exg = np.nanmean(v)
+            p["ExG"] = round(float(exg), 3) if np.isfinite(exg) else None
 
 
 def _reset_classes(src: Path) -> Path:
+    """Copia con la clase 1 en todos los puntos (reclasificación desde cero, como el arnés). Por bloques
+    (H37: 10⁸ puntos en C) y con la cabecera, la escala y el desplazamiento del origen: los enteros
+    almacenados no cambian. Se escribe a un temporal y se renombra al terminar."""
+    import laspy
+
     from topo_mcp import lasio
-    a = lasio.read(src)
-    a["Classification"] = 1                       # reclasificación desde cero, como el arnés
     out = src.with_name(src.stem + "_clase1.laz")
     if not out.exists():
-        lasio.write_like(a, out, src)
+        tmp = out.with_name(out.stem + ".parcial.laz")
+        with laspy.open(str(src), laz_backend=lasio._BACKEND) as r,                 laspy.open(str(tmp), mode="w", header=lasio._header_like(r.header), do_compress=True,
+                           laz_backend=lasio._BACKEND) as w:
+            for ch in r.chunk_iterator(lasio.CHUNK):
+                ch.classification[:] = 1
+                w.write_points(ch)
+        tmp.replace(out)
     return out
 
 
