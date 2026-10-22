@@ -17,8 +17,10 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-# Pico de memoria de un flujo completo: medido 315 B/punto en PNOA (bench/perf.py) + margen.
-BYTES_PER_POINT_PEAK = 330
+# Pico de memoria de un flujo completo (memoria privada), medido por etapa (H37/H39, 2026-10-22): 287 B/punto en
+# una tesela DJI de F3d con la palanca 2 (antes 315 en PNOA y 324-483 en DJI). Margen declarado: +8 % (310) más
+# MEMORY_MARGIN_BYTES.
+BYTES_PER_POINT_PEAK = 310
 MEMORY_MARGIN_BYTES = 1024 ** 3
 
 

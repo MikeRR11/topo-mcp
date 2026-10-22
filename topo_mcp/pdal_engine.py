@@ -219,6 +219,21 @@ def memory_array(path: Any):
     return arrays.get(_mem_key(path)) if arrays else None
 
 
+@contextmanager
+def memory_only_outputs():
+    """Dentro de este ámbito, classify_ground deja su nube en memoria (keep_in_memory) y no la escribe en
+    disco (teselas de F3d, H37)."""
+    _MEM.__dict__["memory_only"] = _MEM.__dict__.get("memory_only", 0) + 1
+    try:
+        yield
+    finally:
+        _MEM.__dict__["memory_only"] -= 1
+
+
+def memory_outputs_only() -> bool:
+    return bool(_MEM.__dict__.get("memory_only", 0)) and bool(getattr(_MEM, "scopes", []))
+
+
 def take_memory_array(path: Any):
     """Array en memoria para modificarlo: el propio si se registró consumable (sin copia), si no una copia.
     None si no está en memoria."""
@@ -488,11 +503,12 @@ def _anchored_classes(stage: dict[str, Any], arr, cell: float, ci, rows=None):
     names = arr.dtype.names
     used = ["X", "Y", "Z", "Classification"] + [n for n in names if n not in ("X", "Y", "Z", "Classification")
                                                   and re.search(r"\b" + re.escape(n) + r"\b", str(stage.get("where", "")))]
-    small = np.empty(n_rows + 2, dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "f8")])
+    # TopoIdx en uint32 (H37: 4 B menos por punto en el array, en la tabla de PDAL y en su salida)
+    small = np.empty(n_rows + 2, dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "u4")])
     for n in used:
         small[n][:-2] = col(n)
         small[n][-2:] = pick(n, [ci[0], ci[0]])
-    small["TopoIdx"] = np.arange(len(small), dtype="f8")
+    small["TopoIdx"] = np.arange(len(small), dtype="u4")
     # H35: algunas nubes publicadas (USGS 3DEP) traen unos pocos puntos con ReturnNumber o NumberOfReturns = 0
     # entre puntos válidos, y SMRF de PDAL se niega a procesarlas. En la copia que va al filtro se tratan como 1,
     # igual que la máscara de candidatos (NumberOfReturns <= 1); los datos de la nube no se modifican.
@@ -626,7 +642,7 @@ def canonical_buffer(window: float) -> float:
 def canonical_core_index(x, y, tile_m: float | None = None):
     import numpy as np
     t = float(tile_m or CANONICAL["tile_m"])
-    return np.floor(x / t).astype(np.int64), np.floor(y / t).astype(np.int64)
+    return np.floor(x / t).astype(np.int32), np.floor(y / t).astype(np.int32)
 
 
 def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candidates=None,

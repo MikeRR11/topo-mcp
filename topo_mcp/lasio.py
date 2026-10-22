@@ -45,16 +45,25 @@ def _fields(point_format) -> list[tuple[str, Any]]:
 
 
 def _fill(out: np.ndarray, las) -> None:
-    """Copia un LasData o ScaleAwarePointRecord en 'out' (array estructurado con nombres de PDAL)."""
+    """Copia un LasData o ScaleAwarePointRecord en 'out' (array estructurado con nombres de PDAL); solo las
+    dimensiones que tiene 'out'."""
     names = set(las.point_format.dimension_names)
+    have = set(out.dtype.names)
     out["X"], out["Y"], out["Z"] = las.x, las.y, las.z
     for pd_name, lp_name, _ in _MAP:
-        if lp_name in names:
+        if lp_name in names and pd_name in have:
             out[pd_name] = las[lp_name]
-    if "scan_angle" in names:
-        out["ScanAngleRank"] = np.asarray(las["scan_angle"]) * _SCAN_ANGLE_SCALE
-    elif "scan_angle_rank" in names:
-        out["ScanAngleRank"] = las["scan_angle_rank"]
+    if "ScanAngleRank" in have:
+        if "scan_angle" in names:
+            out["ScanAngleRank"] = np.asarray(las["scan_angle"]) * _SCAN_ANGLE_SCALE
+        elif "scan_angle_rank" in names:
+            out["ScanAngleRank"] = las["scan_angle_rank"]
+
+
+# H37 (palanca 2): dimensiones que usan las etapas de una tesela de F3d (ruido, SMRF/ELM, refinado, rejillas de
+# huecos y TIN con su hash de GpsTime). Las demás (intensidad, RGB, ángulo...) no se cargan: el núcleo se escribe
+# releyendo la tesela por bloques con la clase calculada (copy_with_classes), con todos sus campos intactos.
+TILE_DIMS = ("X", "Y", "Z", "GpsTime", "Classification", "ReturnNumber", "NumberOfReturns")
 
 
 def _to_array(las) -> np.ndarray:
@@ -67,13 +76,17 @@ def _to_array(las) -> np.ndarray:
 CHUNK = 5_000_000
 
 
-def read(path: Path) -> np.ndarray:
+def read(path: Path, dims: tuple[str, ...] | None = None) -> np.ndarray:
     """Nube completa por bloques sobre un array ya reservado (H37): el pico es el array (57 B/punto en el
     formato 7) más un bloque, no la nube de laspy y sus coordenadas escaladas además del array (138 B/punto).
-    Mismos valores que leyendo de una vez."""
+    Mismos valores que leyendo de una vez. dims: solo esas dimensiones (nombres de PDAL), p. ej. las que
+    usa el teselado (TILE_DIMS); las demás no se cargan."""
     with laspy.open(str(path), laz_backend=_BACKEND) as f:
         n = int(f.header.point_count)
-        out = np.empty(n, dtype=_fields(f.header.point_format))
+        fields = _fields(f.header.point_format)
+        if dims is not None:
+            fields = [fd for fd in fields if fd[0] in dims]
+        out = np.empty(n, dtype=fields)
         a = 0
         for ch in f.chunk_iterator(CHUNK):
             _fill(out[a:a + len(ch)], ch)
@@ -182,6 +195,23 @@ class Appender:
         if len(arr):
             self._w.write_points(_record(arr, self._w.header))
             self.count += len(arr)
+
+    def copy_with_classes(self, src: Path, classes: np.ndarray, keep) -> int:
+        """Añade los puntos de 'src' (mismo formato y cabecera que el destino) con la clase 'classes' (en el orden
+        del archivo) y solo los que cumplan keep(x, y) -> máscara. Por bloques: los registros se copian tal
+        cual (mismos enteros y campos) salvo la clase. Devuelve los puntos escritos."""
+        a = written = 0
+        with laspy.open(str(src), laz_backend=_BACKEND) as f:
+            for ch in f.chunk_iterator(CHUNK):
+                ch.classification[:] = classes[a:a + len(ch)]
+                m = keep(np.asarray(ch.x), np.asarray(ch.y))
+                a += len(ch)
+                if m.any():
+                    self._w.write_points(ch[m]); written += int(m.sum())
+        if a != len(classes):
+            raise ValueError(f"{src.name}: {a} puntos en el archivo y {len(classes)} clases.")
+        self.count += written
+        return written
 
     def close(self) -> None:
         self._w.close()

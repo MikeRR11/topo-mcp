@@ -572,11 +572,18 @@ def classify_ground(path: str,
                                 "removed_as_pits": int(((b == 2) & (a == 7)).sum())})
         arr = arr[keep]
         meta = eng.reader_metadata(p)  # con varios lectores PDAL mezcla los metadatos
-    j.step("Escribiendo la nube", 0.85)
-    n = eng.write_array(arr, out, meta, like=p)
+    if eng.memory_outputs_only():
+        # Dentro de F3d (H37): la nube de la tesela se usa de memoria y no se escribe (antes se escribía y se
+        # borraba enseguida: tiempo y un pico de memoria sin uso).
+        n = len(arr)
+        summary = {"points": n, "en_memoria": True}
+    else:
+        j.step("Escribiendo la nube", 0.85)
+        n = eng.write_array(arr, out, meta, like=p)
+        summary = None
     eng.keep_in_memory(out, arr)  # solo dentro de un flujo (process_terrain, F3b)
     j.output(out)
-    result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
+    result = {"output": str(out), "points_processed": n, "summary": summary or eng.summarize_output(out),
               "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts_array(arr["Classification"]),
               "parameters": gp, "canonical": canon}
     if canon.get("warning"):
@@ -1527,7 +1534,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
             for t, f, n in zip(tiles, files, npt):
                 if n == 0:
                     continue
-                arr = lasio.read(f)
+                arr = lasio.read(f, dims=("X", "Y", "Z", "Classification"))   # H37: solo lo que usa
                 idx, md = noise.mean_knn_distance(arr, 8)
                 core_c = _tiling.core_mask(arr[idx], t, tiles)
                 md = md[core_c]
@@ -1559,7 +1566,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         f"~{fit_k['estimated_gb']} GB y ahora hay {fit_k['available_gb']} GB disponibles (memoria física "
                         "y comprometida). No se ha escrito ningún producto. Libera memoria (cierra otras aplicaciones) y "
                         "repite; allow_large=True lo intenta igualmente.")
-                arr = lasio.read(f)
+                arr = lasio.read(f, dims=lasio.TILE_DIMS)   # H37 (palanca 2): solo las dimensiones que se usan
                 with eng.memory_scope(), eng.canonical_lattice(canon_m):
                     if not use_existing:
                         if remove_noise:
@@ -1568,23 +1575,29 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         eng.keep_in_memory(f, arr, consumable=True)   # H37: classify_ground sin copia
                         # allow_large=True: la memoria de la tesela ya se comprobó en el plan (check_tile_memory) y
                         # su array ya está cargado; la guardia de la cabecera lo contaría dos veces (H37).
-                        g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method, slope=slope,
-                                            window=window, allow_unknown_crs=allow_unknown_crs, allow_large=True)
+                        with eng.memory_only_outputs():   # la nube de la tesela no se escribe: se usa de memoria
+                            g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method,
+                                                slope=slope, window=window, allow_unknown_crs=allow_unknown_crs,
+                                                allow_large=True)
                         arr = eng.memory_array(g["output"])
                         Path(g["output"]).unlink(missing_ok=True)
                         params_used = g.get("parameters")
                         refine_tiles.append({"tile": [t.i, t.j], **{q: (g.get("refine") or {}).get(q) for q in
                                                                        ("ground_before", "ground_after")}})
-                core = arr[_tiling.core_mask(arr, t, tiles)]
-                app.write(core)
-                cc = core["Classification"]
+                # H37 (palanca 2): el núcleo se escribe releyendo la tesela por bloques con la clase calculada (todos
+                # los campos del original intactos); en memoria solo están las dimensiones mínimas.
+                app.copy_with_classes(f, arr["Classification"],
+                                      lambda x, y: _tiling.core_mask({"X": x, "Y": y}, t, tiles))
+                core_m = _tiling.core_mask(arr, t, tiles)
+                cc = arr["Classification"][core_m]
                 for c_, v in zip(*np.unique(cc, return_counts=True)):
                     cls_total[int(c_)] = cls_total.get(int(c_), 0) + int(v)
-                grids = quality.bin_grids(core[(cc != 7) & (cc != 18)], transform, w, h, into=grids)
+                grids = quality.bin_grids(arr[core_m & (arr["Classification"] != 7) & (arr["Classification"] != 18)],
+                                          transform, w, h, into=grids)
                 gpts = _ground_mod.tin_points(arr[arr["Classification"] == 2])
-                # H37: el TIN y H31 solo necesitan los puntos de suelo; la tesela completa y su núcleo se liberan
-                # antes (con nubes DJI, el pico de la tesela estaba en H31 con todo esto aún en memoria).
-                del arr, core, cc
+                # H37: el TIN y H31 solo necesitan los puntos de suelo; la tesela y su núcleo se liberan antes
+                # (con nubes DJI, el pico de la tesela estaba en H31 con todo esto aún en memoria).
+                del arr, core_m, cc
                 if len(gpts) >= 3:
                     tif = tdir / f"t_{t.i}_{t.j}_dtm.tif"
                     face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": t.core[0],

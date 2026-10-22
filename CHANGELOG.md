@@ -20,6 +20,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
     - comprueba ANTES de escribir que la tesela mínima cabe;
     - la nube y el MDT se escriben en temporales y solo se renombran si terminan todas las teselas. Antes, un fallo a mitad dejaba productos parciales con nombre de producto final.
   - **La guardia de memoria** recomienda la tesela que `process_terrain` aplicará de verdad. Antes sugería un `tile_size_m` que la red canónica no permitía.
+  - **Arrays mínimos en F3d (palanca 2):**
+    - cada tesela carga solo X, Y, Z, GpsTime, Classification, ReturnNumber y NumberOfReturns (35 en vez de 57 B/punto en el formato 7);
+    - el núcleo se escribe releyendo la tesela por bloques con la clase calculada, así que todos los campos del original quedan intactos;
+    - la nube intermedia de `classify_ground` de cada tesela ya no se escribe en disco (se borraba enseguida);
+    - índices de SMRF en 32 bits.
+    - Medido en un recorte DJI de 11,6 M de puntos con la red de 62,5 m: de 27,9 k a 34,9 k pts/s (+25 %) y pico de 325 a 287 B/punto. La guardia pasa de 330 a 310 B/punto (lo medido + 8 %).
   - **Memoria comprometida y comprobación por tesela:** la RAM disponible es ahora el mínimo entre la física libre y la memoria comprometida disponible. Con otras aplicaciones abiertas puede ser menor, y al agotarse el proceso moría sin traza: C, a las 2,5 h, en la tesela 31 de 35. F3d comprueba cada tesela con sus puntos reales antes de leerla, y si no cabe, error limpio. Además, la tesela y su núcleo se liberan antes del TIN y de H31, y nada de una tesela sigue vivo al leer la siguiente.
   - **Red para todo un proyecto:** parámetro `canonical_tile_m` (`auto` por defecto; 500, 250, 125 o 62.5) en `classify_ground`, `process_terrain` y `process_batch`. Con `auto`, `process_batch` elige una sola red para todo el lote. La red usada se registra en el resultado (`canonical`), en `jobs.jsonl` y en las etiquetas del MDT (`TOPO_MCP_CANONICAL_TILE_M`, `TOPO_MCP_CANONICAL_SOURCE`). Si la densidad de cabecera está a ±15 % de un umbral, se avisa: «la red elegida es sensible al recorte; para entregas por partes fije canonical_tile_m».
 - **H38 (documentado, previo):** F3d puede diferir de la nube entera en el borde EXTERIOR de la nube (≤ 3 puntos a ≤ 0,03 m del borde y ≤ 1 celda de ≤ 8 mm en las pruebas). En el interior es idéntico.
