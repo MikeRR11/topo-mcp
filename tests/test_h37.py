@@ -165,3 +165,50 @@ def test_f3d_failure_leaves_no_partial_products(tmp_path, monkeypatch):
         s.process_terrain(str(f), resolution=1.0, contour_interval=2.0, tile_size_m=500)
     left = sorted(p.name for p in (tmp_path / "topo_out").iterdir()) if (tmp_path / "topo_out").exists() else []
     assert not [n for n in left if n.endswith((".laz", ".tif")) or n.endswith("_teselas_tmp")], left
+
+
+def test_canonical_choice_explicit_flow_header_and_near_threshold_warning():
+    """(2a, 2c) Explícita > fijada por el flujo > cabecera; aviso a ±15 % de un umbral (100, 300, 750)."""
+    assert eng.canonical_choice(125.0)["source"] == "explicita"
+    with pytest.raises(ToolError):
+        eng.canonical_choice(100.0)                                        # solo los niveles de CANONICAL
+    with eng.canonical_lattice(250.0):
+        c = eng.canonical_choice("auto", density=1450.0)
+        assert c["tile_m"] == 250.0 and c["source"] == "fijada por el flujo"
+    for d, t, warn in ((50, 500, False), (86, 500, True), (114, 250, True), (200, 250, False),
+                       (260, 250, True), (700, 125, True), (860, 62.5, True), (870, 62.5, False), (1450, 62.5, False)):
+        c = eng.canonical_choice("auto", density=d)
+        assert c["tile_m"] == t and ("warning" in c) == warn, (d, c)
+    assert "sensible al recorte" in eng.canonical_choice("auto", density=95)["warning"]
+
+
+def test_canonical_recorded_in_result_jobs_and_dtm_tags(tmp_path):
+    """(2b) La red usada se informa siempre: resultado, jobs.jsonl y etiquetas del MDT; parámetro explícito."""
+    src = make(tmp_path / "t.laz", seed=9)
+    g = s.classify_ground(str(src), canonical_tile_m=62.5)
+    assert g["canonical"] == {"tile_m": 62.5, "source": "explicita"} and g["parameters"]["canonical_tile_m"] == 62.5
+    with pytest.raises(ToolError):
+        s.classify_ground(str(src), canonical_tile_m=300)
+    r = json.loads(s.process_terrain(str(src), resolution=1.0, contour_interval=2.0)[1])
+    assert r["canonical"]["tile_m"] == 500 and r["canonical"]["source"] == "densidad de cabecera"
+    assert r["ground_parameters"]["canonical_tile_m"] == 500
+    with rasterio.open(r["products"]["dtm"]) as ds:
+        tags = ds.tags()
+    assert tags["TOPO_MCP_CANONICAL_TILE_M"] == "500.0" and tags["TOPO_MCP_CANONICAL_SOURCE"] == "densidad de cabecera"
+    jobs = [json.loads(x) for x in (tmp_path / "topo_out" / "jobs.jsonl").read_text(encoding="utf-8").splitlines()]
+    pt = [x for x in jobs if x.get("tool") == "process_terrain"][-1]
+    assert pt["result"]["canonical"]["tile_m"] == 500
+    cg = [x for x in jobs if x.get("tool") == "classify_ground"][-1]
+    assert cg["result"]["canonical"]["source"] == "fijada por el flujo"
+
+
+def test_batch_uses_one_lattice_for_all_files(tmp_path):
+    """(2a) process_batch con 'auto' elige UNA red para todo el lote (densidad conjunta)."""
+    d = tmp_path / "lote"; d.mkdir()
+    make(d / "a.laz", seed=10); make(d / "b.laz", seed=11)
+    r = s.process_batch(str(d), workers=1, resolution=1.0, contour_interval=2.0)
+    assert r["ok"] == 2 and r["canonical"]["source"] == "densidad de cabecera conjunta del lote"
+    for x in r["results"]:
+        with rasterio.open(x["products"]["dtm"]) as ds:
+            assert ds.tags()["TOPO_MCP_CANONICAL_TILE_M"] == str(float(r["canonical"]["tile_m"]))
+            assert ds.tags()["TOPO_MCP_CANONICAL_SOURCE"] == "explicita"

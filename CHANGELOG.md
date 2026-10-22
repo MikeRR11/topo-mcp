@@ -6,6 +6,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+
+- **Nubes densas sin desbordar la memoria (H37).** Con una nube DJI de 101 M de puntos (~1450 pts/m²), `process_terrain` fallaba incluso con F3d: la tesela canónica de 500 m, con su buffer, abarcaba toda la nube.
+  - **Red canónica de SMRF según la densidad de cabecera,** con umbrales fijos y elegida antes de leer: 500 m hasta 100 pts/m², 250 m hasta 300, 125 m hasta 750 y 62,5 m por encima. No depende de la RAM. `process_terrain` la fija para todas sus teselas, y el resultado la informa (`ground_parameters.canonical_tile_m`, `tiling.canonical_tile_m`).
+  - **Sin copias del array:**
+    - kNN del ruido por bloques: idéntico al bit, sin los 144 B/punto de distancias e índices;
+    - lectura LAS/LAZ por bloques: pico de 57 en vez de 138 B/punto;
+    - SMRF anclado y canónico sin copias completas.
+  - **Pico medido en un recorte DJI de 11,6 M de puntos:** de 464 a 306 B/punto en el flujo y de 483 a 324 en F3d.
+  - **F3d:**
+    - el lado es el mayor múltiplo de la red que no supera el pedido (antes podía redondear hacia arriba);
+    - comprueba ANTES de escribir que la tesela mínima cabe;
+    - la nube y el MDT se escriben en temporales y solo se renombran si terminan todas las teselas. Antes, un fallo a mitad dejaba productos parciales con nombre de producto final.
+  - **La guardia de memoria** recomienda la tesela que `process_terrain` aplicará de verdad. Antes sugería un `tile_size_m` que la red canónica no permitía.
+  - **Red para todo un proyecto:** parámetro `canonical_tile_m` (`auto` por defecto; 500, 250, 125 o 62.5) en `classify_ground`, `process_terrain` y `process_batch`. Con `auto`, `process_batch` elige una sola red para todo el lote. La red usada se registra en el resultado (`canonical`), en `jobs.jsonl` y en las etiquetas del MDT (`TOPO_MCP_CANONICAL_TILE_M`, `TOPO_MCP_CANONICAL_SOURCE`). Si la densidad de cabecera está a ±15 % de un umbral, se avisa: «la red elegida es sensible al recorte; para entregas por partes fije canonical_tile_m».
+- **H38 (documentado, previo):** F3d puede diferir de la nube entera en el borde EXTERIOR de la nube (≤ 3 puntos a ≤ 0,03 m del borde y ≤ 1 celda de ≤ 8 mm en las pruebas). En el interior es idéntico.
+
 ### Añadido
 
 - **Robustez ante retornos inválidos (H35):** algunas nubes publicadas (USGS 3DEP Cameron Peak: 20 de 24,6 M de puntos) traen ReturnNumber o NumberOfReturns = 0 entre puntos válidos, y SMRF de PDAL se negaba a procesarlas. En la copia que va al filtro se tratan como 1, igual que la máscara de candidatos; los datos de la nube no se modifican.

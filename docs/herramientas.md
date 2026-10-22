@@ -199,6 +199,10 @@ Reproducibilidad (H33): las rejillas de SMRF, PMF, ELM y del refinado se anclan 
 (floor(min/celda)·celda), así que el resultado no depende de dónde empiece el recorte de la nube
 salvo un residuo propio de SMRF de PDAL (desempates internos según el tamaño de la imagen; ver
 bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es invariante al recorte.
+- canonical_tile_m (H37): lado de la red canónica de SMRF/PMF. 'auto' lo elige con la densidad de
+  cabecera (500 m hasta 100 pts/m², 250 hasta 300, 125 hasta 750 y 62,5 m por encima). Recortes o
+  teselas de un mismo proyecto cerca de un umbral pueden caer en redes distintas y clasificar distinto:
+  para entregas por partes, fíjalo (500, 250, 125 o 62.5) en todas. La red usada se informa siempre.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -224,6 +228,7 @@ bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es in
 | `allow_unknown_crs` | sí/no | `False` |
 | `output_format` | `laz` \| `las` | `laz` |
 | `allow_large` | sí/no | `False` |
+| `canonical_tile_m` | número o texto | `auto` |
 
 ### `classify_above_ground`
 
@@ -463,6 +468,10 @@ teselas automáticamente (el plan se decide al principio, con margen), con un bu
 tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
 lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
 plan se informa en tiling. tiling='none' exige que quepa entera.
+canonical_tile_m (H37): red canónica de SMRF ('auto' = por la densidad de cabecera; ver classify_ground).
+Se elige una vez para todo el flujo y todas sus teselas, se informa en 'canonical' y queda en jobs.jsonl
+y en las etiquetas del MDT (TOPO_MCP_CANONICAL_TILE_M). Para entregas por partes de un mismo proyecto,
+fíjala igual en todas.
 Devuelve la imagen del MDT con curvas y la lista de productos.
 
 | Parámetro | Tipo | Por defecto |
@@ -484,6 +493,7 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `tile_buffer_m` | número | `50.0` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `allow_large` | sí/no | `False` |
+| `canonical_tile_m` | número o texto | `auto` |
 
 ## Avanzado y trazabilidad
 
@@ -562,6 +572,9 @@ Ejecuta process_terrain sobre varias nubes EN PARALELO (un proceso por archivo).
 'paths' es una lista de archivos o una carpeta (se toman sus .las/.laz). El número de procesos
 se ajusta a los núcleos y a la RAM libre (workers lo limita); los hilos de las etapas ya
 paralelas se reparten entre procesos. Un archivo con error no detiene el lote.
+canonical_tile_m (H37): con 'auto' se elige UNA red canónica para todo el lote (densidad de cabecera
+conjunta: puntos totales / suma de las áreas de los rectángulos), no una por archivo, para que teselas
+del mismo proyecto no caigan en redes distintas. Se informa en 'canonical'.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -573,6 +586,7 @@ paralelas se reparten entre procesos. Un archivo con error no detiene el lote.
 | `ground` | `auto` \| `reclassify` \| `existing` | `auto` |
 | `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `canonical_tile_m` | número o texto | `auto` |
 
 ### `suggest_profile`
 

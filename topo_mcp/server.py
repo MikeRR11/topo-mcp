@@ -411,7 +411,8 @@ def classify_ground(path: str,
                     neighbors: list[str] | Literal["auto", "none"] = "none", buffer_m: float = 50.0,
                     allow_unknown_crs: bool = False,
                     output_format: Literal["laz", "las"] = "laz",
-                    allow_large: bool = False) -> dict[str, Any]:
+                    allow_large: bool = False,
+                    canonical_tile_m: float | Literal["auto"] = "auto") -> dict[str, Any]:
     """Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 18).
     - profile: 'auto' (por defecto) mide la nube (pendiente, dosel, retornos) y elige el perfil de
       terreno y sus parámetros; también se puede fijar un perfil o 'manual' (valores base).
@@ -454,10 +455,15 @@ def classify_ground(path: str,
     Reproducibilidad (H33): las rejillas de SMRF, PMF, ELM y del refinado se anclan a una red fija
     (floor(min/celda)·celda), así que el resultado no depende de dónde empiece el recorte de la nube
     salvo un residuo propio de SMRF de PDAL (desempates internos según el tamaño de la imagen; ver
-    bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es invariante al recorte."""
+    bench/README.md). CSF no se ancla (invierte la nube y simula una tela): no es invariante al recorte.
+    - canonical_tile_m (H37): lado de la red canónica de SMRF/PMF. 'auto' lo elige con la densidad de
+      cabecera (500 m hasta 100 pts/m², 250 hasta 300, 125 hasta 750 y 62,5 m por encima). Recortes o
+      teselas de un mismo proyecto cerca de un umbral pueden caer en redes distintas y clasificar distinto:
+      para entregas por partes, fíjalo (500, 250, 125 o 62.5) en todas. La red usada se informa siempre."""
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
+    eng.check_canonical_tile(canonical_tile_m)
     _guard_memory(p, allow_large)
     eng.require_metric_crs(p, allow_unknown_crs)
     j = progress.current()
@@ -536,10 +542,14 @@ def classify_ground(path: str,
             cand &= (arr["NumberOfReturns"] <= 1) | (arr["ReturnNumber"] == arr["NumberOfReturns"])
         # (ii-b) teselas canónicas; H37: su lado sale de la densidad de cabecera de la nube de entrada (o lo fija
         # el flujo que llama, F3d), nunca de la RAM. 'arr' ya es propio (copia o cedido): se escribe in situ.
-        canon_m = eng.current_canonical_tile() or eng.canonical_tile_m(eng.header_density(p))
+        canon = eng.canonical_choice(canonical_tile_m, path=p)
+        canon_m = canon["tile_m"]
         gp["canonical_tile_m"] = canon_m
+        if canon.get("warning"):
+            j.warning(canon["warning"])
         arr = eng.run_canonical(gstage, arr, float(cell), float(window), cand, tile_m=canon_m, inplace=True)
     else:
+        canon = {"tile_m": None, "source": f"no aplica ({method} no usa la red canónica)"}
         arr = eng.run_on_array([gstage], arr)
     refine_info = None
     before = arr["Classification"].copy() if (refine_ground and nb_files) else None
@@ -568,7 +578,9 @@ def classify_ground(path: str,
     j.output(out)
     result = {"output": str(out), "points_processed": n, "summary": eng.summarize_output(out),
               "refine": refine_info, "buffer": buffer_info, "classes": eng.class_counts_array(arr["Classification"]),
-              "parameters": gp}
+              "parameters": gp, "canonical": canon}
+    if canon.get("warning"):
+        result["warnings"] = [canon["warning"]]
     if profile_info:
         result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
     log_job("classify_ground", params, [p], [out], pipeline=stages,
@@ -1204,11 +1216,15 @@ def process_batch(paths: list[str] | str, workers: int | None = None,
                                    "urbano", "fotogrametria", "manual"] = "auto",
                   ground: Literal["auto", "reclassify", "existing"] = "auto",
                   contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
-                  allow_unknown_crs: bool = False) -> dict[str, Any]:
+                  allow_unknown_crs: bool = False,
+                  canonical_tile_m: float | Literal["auto"] = "auto") -> dict[str, Any]:
     """Ejecuta process_terrain sobre varias nubes EN PARALELO (un proceso por archivo).
     'paths' es una lista de archivos o una carpeta (se toman sus .las/.laz). El número de procesos
     se ajusta a los núcleos y a la RAM libre (workers lo limita); los hilos de las etapas ya
-    paralelas se reparten entre procesos. Un archivo con error no detiene el lote."""
+    paralelas se reparten entre procesos. Un archivo con error no detiene el lote.
+    canonical_tile_m (H37): con 'auto' se elige UNA red canónica para todo el lote (densidad de cabecera
+    conjunta: puntos totales / suma de las áreas de los rectángulos), no una por archivo, para que teselas
+    del mismo proyecto no caigan en redes distintas. Se informa en 'canonical'."""
     started = time.time()
     params = dict(locals())
     if isinstance(paths, str):
@@ -1220,17 +1236,29 @@ def process_batch(paths: list[str] | str, workers: int | None = None,
         raise ToolError("No hay archivos .las/.laz para procesar.")
     for f in files:
         eng.require_metric_crs(f, allow_unknown_crs)
-    pts = [int(eng.quickinfo(f).get("num_points", 0)) for f in files]
+    infos = [eng.quickinfo(f) for f in files]
+    pts = [int(q.get("num_points", 0)) for q in infos]
+    areas = [((q.get("bounds") or {}).get("maxx", 0) - (q.get("bounds") or {}).get("minx", 0))
+             * ((q.get("bounds") or {}).get("maxy", 0) - (q.get("bounds") or {}).get("miny", 0)) for q in infos]
+    canon = eng.canonical_choice(canonical_tile_m, density=sum(pts) / sum(areas) if sum(areas) > 0 else None)
+    if canon["source"] == "densidad de cabecera":
+        canon["source"] = "densidad de cabecera conjunta del lote"
     j = progress.current()
+    if canon.get("warning"):
+        j.warning(canon["warning"])
     j.step(f"Procesando {len(files)} archivos en paralelo", 0.02, until=0.98)
     kwargs = {k: v for k, v in dict(resolution=resolution, contour_interval=contour_interval, profile=profile,
                                     ground=ground, contour_format=contour_format,
-                                    allow_unknown_crs=allow_unknown_crs).items() if v is not None}
+                                    allow_unknown_crs=allow_unknown_crs,
+                                    canonical_tile_m=canon["tile_m"]).items() if v is not None}
     res = batch.run(files, pts, kwargs, workers,
                     on_done=lambda i, n, r: j.step(f"{i}/{n} terminados ({Path(r['path']).name})", 0.02 + 0.96 * i / n))
     for r in res["results"]:
         for v in (r.get("products") or {}).values():
             j.output(v)
+    res["canonical"] = canon
+    if canon.get("warning"):
+        res["warnings"] = [canon["warning"]]
     log_job("process_batch", params, files, [Path(v) for r in res["results"] for v in (r.get("products") or {}).values()],
             result={k: v for k, v in res.items() if k != "results"}, started=started)
     return res
@@ -1266,7 +1294,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
                     tile_buffer_m: float = _tiling.DEFAULT_BUFFER_M,
                     allow_unknown_crs: bool = False,
-                    allow_large: bool = False) -> list[Any]:
+                    allow_large: bool = False,
+                    canonical_tile_m: float | Literal["auto"] = "auto") -> list[Any]:
     """Flujo topográfico completo en una llamada, con parámetros automáticos por perfil (puntos de
     partida, no validados salvo montana: revisa el resultado):
     análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curvas -> vista.
@@ -1287,6 +1316,10 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
     lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
     plan se informa en tiling. tiling='none' exige que quepa entera.
+    canonical_tile_m (H37): red canónica de SMRF ('auto' = por la densidad de cabecera; ver classify_ground).
+    Se elige una vez para todo el flujo y todas sus teselas, se informa en 'canonical' y queda en jobs.jsonl
+    y en las etiquetas del MDT (TOPO_MCP_CANONICAL_TILE_M). Para entregas por partes de un mismo proyecto,
+    fíjala igual en todas.
     Devuelve la imagen del MDT con curvas y la lista de productos."""
     params = dict(locals())
     started = time.time()
@@ -1304,19 +1337,24 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     if tile_buffer_m < 0:
         raise ToolError("tile_buffer_m no puede ser negativo.")
     mem = batch.check_memory(npts, area, p.name, allow_large=True)
+    canon = eng.canonical_choice(canonical_tile_m, density=(npts / area) if area else None)
+    if canon.get("warning"):
+        j.warning(canon["warning"])
+    params["canonical"] = canon
     tiled = tile_size_m is not None or (tiling == "auto" and not mem["fits"] and not allow_large)
     if tiled:
         if p.suffix.lower() not in (".las", ".laz") or p.name.lower().endswith(".copc.laz") or not b:
             raise ToolError("El teselado automático necesita una nube LAS/LAZ con extensión en la cabecera. "
                             "Conviértela con convert_format o recórtala con clip.")
-        return _process_terrain_tiled(p, params, started, steps, j, resolution, contour_interval, profile, ground,
-                                      remove_noise, ground_method, slope, window, contour_format, contour_smooth_px,
-                                      min_closed_length, tile_size_m, tile_buffer_m, b, npts, area,
-                                      allow_unknown_crs, allow_large)
+        with eng.canonical_lattice(canon["tile_m"]):
+            return _process_terrain_tiled(p, params, started, steps, j, resolution, contour_interval, profile, ground,
+                                          remove_noise, ground_method, slope, window, contour_format, contour_smooth_px,
+                                          min_closed_length, tile_size_m, tile_buffer_m, b, npts, area,
+                                          allow_unknown_crs, allow_large)
     _guard_memory(p, allow_large)
     # F3b: la nube se lee una vez y pasa en memoria por ruido -> suelo -> MDT; solo se escribe la
     # nube clasificada (la de ruido ya no es un producto intermedio en disco).
-    with eng.memory_scope():
+    with eng.memory_scope(), eng.canonical_lattice(canon["tile_m"]):
         return _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile,
                                      ground, remove_noise, ground_method, slope, window, contour_format,
                                      contour_smooth_px, min_closed_length, allow_unknown_crs, allow_large)
@@ -1367,6 +1405,13 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
 
 def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution, contour_interval,
                     contour_format, contour_smooth_px, min_closed_length, extra: dict | None = None) -> list[Any]:
+    canon = dict(params.get("canonical") or {})
+    if use_existing:
+        canon = {"tile_m": None, "source": "no aplica (suelo existente)"}
+    elif (steps["ground"].get("parameters") or {}).get("method") not in (None, "smrf", "pmf"):
+        canon = {"tile_m": None, "source": "no aplica (CSF no usa la red canónica)"}
+    with rasterio.open(dtm, "r+") as ds:      # trazabilidad en el propio MDT (H37)
+        ds.update_tags(TOPO_MCP_CANONICAL_TILE_M=str(canon.get("tile_m")), TOPO_MCP_CANONICAL_SOURCE=canon.get("source", ""))
     j.step("Curvas de nivel", 0.85, until=0.95)
     steps["contours"] = make_contours(dtm, interval=contour_interval, output_format=contour_format,
                                       smooth_sigma_px=contour_smooth_px,
@@ -1390,8 +1435,11 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
         "gap_control": {k: v for k, v in steps["dtm"].get("gap_control", {}).items() if k != "largest_gaps"},
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         "folder": str(output_dir(p)),
+        "canonical": canon,
         **(extra or {}),
     }
+    if canon.get("warning"):
+        summary.setdefault("warnings", []).append(canon["warning"])
     if "noise" in steps:
         summary["noise"] = {k: v for k, v in steps["noise"].items() if k != "pipeline"}
     log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],

@@ -551,6 +551,48 @@ def canonical_tile_m(density_pts_m2: float | None) -> float:
     return next(t for d, t in CANONICAL["levels"] if density_pts_m2 <= d)
 
 
+CANONICAL_NEAR_TOL = 0.15   # aviso si la densidad de cabecera está a menos de ±15 % de un umbral
+CANONICAL_NEAR_WARNING = ("la red elegida es sensible al recorte; para entregas por partes fije canonical_tile_m "
+                          "(densidad de cabecera {d:.0f} pts/m², umbral {thr:g} pts/m², red {t:g} m)")
+
+
+def canonical_levels() -> list[float]:
+    return [t for _, t in CANONICAL["levels"]]
+
+
+def check_canonical_tile(value: Any) -> float | None:
+    """None para 'auto'/None; si no, el lado validado (uno de los niveles de CANONICAL)."""
+    if value in (None, "auto"):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"canonical_tile_m debe ser 'auto' o uno de {canonical_levels()} (recibido {value!r}).")
+    if v not in canonical_levels():
+        raise ToolError(f"canonical_tile_m debe ser 'auto' o uno de {canonical_levels()} (recibido {value!r}).")
+    return v
+
+
+def canonical_choice(explicit: Any = None, density: float | None = None, path: Path | None = None) -> dict[str, Any]:
+    """Red canónica que se usará y por qué (H37): explícita > fijada por el flujo > densidad de cabecera.
+    Incluye el aviso de sensibilidad al recorte si la densidad está cerca de un umbral."""
+    v = check_canonical_tile(explicit)
+    if v is not None:
+        return {"tile_m": v, "source": "explicita"}
+    cur = current_canonical_tile()
+    if cur is not None:
+        return {"tile_m": cur, "source": "fijada por el flujo"}
+    if density is None and path is not None:
+        density = header_density(path)
+    t = canonical_tile_m(density)
+    out: dict[str, Any] = {"tile_m": t, "source": "densidad de cabecera",
+                           "header_density_pts_m2": round(density, 1) if density else None}
+    for thr, _ in CANONICAL["levels"][:-1]:
+        if density and abs(density / thr - 1.0) <= CANONICAL_NEAR_TOL:
+            out["warning"] = CANONICAL_NEAR_WARNING.format(d=density, thr=thr, t=t)
+    return out
+
+
 def header_density(path: Path) -> float | None:
     """Densidad de cabecera: número de puntos / área del rectángulo envolvente (sin leer los puntos)."""
     qi = quickinfo(Path(path))
