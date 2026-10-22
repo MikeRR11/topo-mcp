@@ -156,3 +156,18 @@ def test_heights_dji_terra(tmp_path):
     # Otro software DJI (no Terra): heurística genérica, sin tipo_probable
     h = vertical.describe_heights("EPSG:9377", software="DJI Pilot")
     assert "software DJI" in h["evidencia"] and "tipo_probable" not in h
+
+
+def test_h34_expected_offset_is_indicative_and_interpolated():
+    """H34 a escala nacional: diferencia esperada por la altura media (tabla DT 2026-10-22), solo indicativa."""
+    assert "+0,2 a +0,45 m en zona andina" in vertical.H34_WARNING and "6.116 vértices IGAC" in vertical.H34_WARNING
+    assert vertical.h34_expected(None) is None
+    e = vertical.h34_expected(2600.0)
+    assert e["rotulo"] == "indicativo, no es una transformación" and e["diferencia_esperada_m"] == 0.32 + round(0.11 * 350 / 500, 2)
+    assert vertical.h34_expected(0.0)["diferencia_esperada_m"] == 0.04          # constante fuera de la tabla
+    assert vertical.h34_expected(5000.0)["diferencia_esperada_m"] == 0.43
+    assert vertical.h34_expected(1000.0)["diferencia_esperada_m"] == 0.24        # entre 750 (0,22) y 1250 (0,26)
+    h = vertical.describe_heights("EPSG:9377+11513", {"minx": 4880000, "maxx": 4880100, "miny": 2070000, "maxy": 2070100,
+                                                      "minz": 2550.0, "maxz": 2650.0})
+    d = h["diferencia_esperada_frente_a_nivelacion_IGAC"]
+    assert d["altura_media_m"] == 2600.0 and d["rotulo"] == "indicativo, no es una transformación"

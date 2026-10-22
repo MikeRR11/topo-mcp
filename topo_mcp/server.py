@@ -244,6 +244,10 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
     if tv is not None and tv.to_epsg() in vertical.COLGVD2023_CODES:
         vinfo["aviso"] = vertical.H34_WARNING   # H34: alturas obtenidas con QGeoidCOL2023
         result.setdefault("warnings", []).append(vertical.H34_WARNING)
+        exp = vertical.h34_expected(float(np.mean(z_out[:n])))   # indicativo: NUNCA se aplica a los datos
+        if exp:
+            exp["altura_media_m_origen"] = f"media de {int(dz.size)} puntos de la salida"
+            vinfo["diferencia_esperada_frente_a_nivelacion_IGAC"] = exp
     result["vertical"] = vinfo
     log_job("reproject", params, [p], [out], pipeline=stages, result=result, started=started)
     return result

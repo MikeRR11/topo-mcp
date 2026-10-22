@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from pyproj import CRS
 from pyproj.transformer import TransformerGroup
 
@@ -72,7 +74,27 @@ COLGVD2023_CODES = {11513, 11895}   # nombre de EPSG para el marco de QGeoidCOL2
 # en datum Buenaventura (instructivo IGAC IN-CAR-PC03-03). En Chía y Sopó (indicativo, una zona) h − ζ2023
 # queda +0,3 a +0,4 m por encima de la H nivelada en Buenaventura.
 H34_WARNING = ("H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las "
-               "cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle.")
+               "cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle. Diferencia típica "
+               "frente a cotas niveladas IGAC: ≈ 0 m en la costa, +0,2 a +0,45 m en zona andina (mediana nacional "
+               "+0,21 m; análisis DT 2026-10-22 con 6.116 vértices IGAC; indicativo).")
+# H34 a escala nacional (dirección técnica, 2026-10-22): D = (h − ζ_QGeoidCOL2023) − H_nivelada (Buenaventura) en los
+# 6.116 vértices de la red de control vertical del IGAC con altura elipsoidal; mediana de D por tramo de altura
+# nivelada (m). Se interpola linealmente entre los centros de tramo (constante fuera). SOLO INDICATIVO: no hay
+# transformación oficial entre ambos marcos y este valor NUNCA se aplica como corrección.
+H34_TABLE = ((100.0, 0.04), (350.0, 0.18), (750.0, 0.22), (1250.0, 0.26), (1750.0, 0.30), (2250.0, 0.32),
+             (2750.0, 0.43), (3250.0, 0.43))
+H34_EXPECTED_LABEL = "indicativo, no es una transformación"
+
+
+def h34_expected(h_mean: float | None) -> dict[str, Any] | None:
+    """Diferencia ESPERADA (indicativa) de H en QGeoidCOL2023 frente a la cota nivelada IGAC (Buenaventura) a una
+    altura media dada, por interpolación de H34_TABLE. Nunca se aplica a los datos."""
+    if h_mean is None or not np.isfinite(h_mean):
+        return None
+    hs, ds = zip(*H34_TABLE)
+    return {"diferencia_esperada_m": round(float(np.interp(h_mean, hs, ds)), 2), "altura_media_m": round(float(h_mean), 1),
+            "rotulo": H34_EXPECTED_LABEL,
+            "fuente": "DT 2026-10-22: mediana de (h − ζ2023) − H nivelada por tramo de altura, 6.116 vértices IGAC"}
 
 
 def describe_heights(crs: Any, bounds: dict | None = None, software: str | None = None) -> dict[str, Any]:
@@ -102,6 +124,12 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
         if code in COLGVD2023_CODES:
             out.update(tipo="normal_COLGVD2023", oficial_colombia=True, aviso=H34_WARNING,
                        marco="QGeoidCOL2023 (Res. IGAC 0515/2026; EPSG lo llama COLGVD2023)")
+            # H34: valor esperado a la altura media de la nube (punto medio del rango Z de la cabecera); indicativo
+            if bounds and "minz" in bounds and "maxz" in bounds:
+                exp = h34_expected((bounds["minz"] + bounds["maxz"]) / 2)
+                if exp:
+                    exp["altura_media_m_origen"] = "punto medio del rango de Z de la cabecera"
+                    out["diferencia_esperada_frente_a_nivelacion_IGAC"] = exp
         elif code in GLOBAL_GEOIDS:
             out["tipo"] = "geoide_global"
             out["aviso"] = f"Alturas sobre {GLOBAL_GEOIDS[code]} (geoide global): no es el datum vertical oficial de Colombia (COLGVD2023)."

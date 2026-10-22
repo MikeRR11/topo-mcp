@@ -269,8 +269,26 @@ Normativa nacional: las especificaciones de referencia para los MDT oficiales so
 - **Marco oficial:** QGeoidCOL2023, adoptado por la **Resolución IGAC 0515 del 5 de mayo de 2026**, con un año de transición en que GEOCOL2004 sigue siendo válido. «COLGVD2023» es el nombre que le da EPSG (11513 / 11895); la resolución no lo usa.
 - **Datos oficiales del IGAC:** la red de nivelación y los MDT oficiales están en **datum Buenaventura**; el instructivo **IGAC IN-CAR-PC03-03** lo fija como sistema vertical.
 - **Diferencia entre marcos:** en Chía y Sopó (dato indicativo, una sola zona), h − ζ(QGeoidCOL2023) queda **+0,3 a +0,4 m** por encima de la H nivelada en Buenaventura. Una «altura sobre el nivel del mar» puede diferir varios decímetros según el marco.
+- **A escala nacional** (análisis de la dirección técnica del 2026-10-22, indicativo). Se calcula D = (h − ζ_QGeoidCOL2023) − H_nivelada (Buenaventura, ajuste «2024») en los **6.116 vértices** de la red de control vertical del IGAC que tienen coordenada calculada y altura elipsoidal. ζ se interpola en bilineal en `co_igac_QGeoidCOL2023.tif`. Fuente: servicio REST `redcontrolverticaldeprecision` del IGAC. Los datos por punto no se incluyen en el repositorio: el portal los publica como CC BY 4.0, pero no está confirmado capa por capa. Aquí va solo el resumen.
+
+  | Altura nivelada | n | Mediana de D | NMAD |
+  |---|---|---|---|
+  | < 200 m | 1688 | +0,04 m | 0,16 |
+  | 200–500 m | 887 | +0,18 m | 0,21 |
+  | 500–1000 m | 855 | +0,22 m | 0,17 |
+  | 1000–1500 m | 738 | +0,26 m | 0,19 |
+  | 1500–2000 m | 519 | +0,30 m | 0,18 |
+  | 2000–2500 m | 307 | +0,32 m | 0,17 |
+  | 2500–3000 m | 842 | +0,43 m | 0,17 |
+  | > 3000 m | 140 | +0,43 m | 0,17 |
+
+  - En todo el país, la mediana es +0,21 m y el NMAD 0,26 m; 124 vértices (2 %) difieren más de 2 m y se tratan como atípicos de la red.
+  - En la costa Caribe la diferencia es cercana a 0 (de −0,04 a +0,04 m por departamento). En los Andes es de +0,29 a +0,46 m (Bogotá +0,46).
+  - D crece con la altura, unos +0,08 m por km. Encaja con alturas niveladas sin una reducción gravimétrica completa, pero eso no está verificado con la documentación del ajuste del IGAC **[NV]**.
 - **Cómo lo trata topo-mcp:**
-  - cuando una nube o un MDT tienen H en QGeoidCOL2023, `inspect_cloud` y `reproject` avisan: «H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle»;
+  - cuando una nube o un MDT tienen H en QGeoidCOL2023, `inspect_cloud` y `reproject` avisan: «H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle. Diferencia típica frente a cotas niveladas IGAC: ≈ 0 m en la costa, +0,2 a +0,45 m en zona andina (mediana nacional +0,21 m; análisis DT 2026-10-22 con 6.116 vértices IGAC; indicativo)»;
+  - además dan la **diferencia esperada** a la altura media de la nube (`diferencia_esperada_frente_a_nivelacion_IGAC`). Sale de interpolar linealmente las medianas de la tabla entre los centros de tramo, con el rótulo «indicativo, no es una transformación» (`vertical.H34_TABLE`, `vertical.h34_expected`);
+  - **NUNCA se aplica como corrección:** no hay una transformación oficial entre ambos marcos;
   - el informe de exactitud declara siempre el marco vertical.
 - **NUNCA se calcula H = h − `Ondula` con el campo de la red pasiva GNSS del IGAC.** Ese campo no es una ondulación absoluta: difiere −2,96 ± 0,11 m de QGeoidCOL2023 en Chía y Sopó, lo que es compatible con un GEOCOL2004 relativo. La ondulación sale de la rejilla `co_igac_QGeoidCOL2023.tif`, mediante PROJ.
 
