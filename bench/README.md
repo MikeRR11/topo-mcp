@@ -374,6 +374,7 @@ Protocolo de la dirección técnica, declarado antes de descargar (`validacion_d
 - Los archivos GCP / Control / SurveyControl nunca son puntos de chequeo.
 - RMSEV2 se declara «desconocido» mientras no conste en el informe del levantamiento. En ese caso el resultado no es certificable.
 - La prueba con un COPC sintético local está en `tests/test_opendata.py`.
+- La carpeta de datos es OBLIGATORIA en la variable de entorno `TOPO_MCP_OPENDATA` (no hay ruta por defecto); los datos no van al repositorio.
 
 ## F3: rendimiento oficial (2026-10-20): CUMPLE
 

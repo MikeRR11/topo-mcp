@@ -44,7 +44,9 @@ from topo_mcp import accuracy, server as s  # noqa: E402
 from topo_mcp.workspace import ToolError  # noqa: E402
 
 FT_US = 1200.0 / 3937.0
-DATA_ROOT = Path(os.environ.get("TOPO_MCP_OPENDATA", "D:/MICHAEL ROJAS/Dream/opendata_val"))
+# Carpeta de datos (fuera del repositorio): OBLIGATORIA por la variable de entorno TOPO_MCP_OPENDATA. Sin ruta por
+# defecto: los datos de cada usuario están en su máquina, y una ruta fija no sirve fuera de ella.
+DATA_ROOT = Path(os.environ["TOPO_MCP_OPENDATA"]) if os.environ.get("TOPO_MCP_OPENDATA") else None
 WINDOW_M = 250.0
 MAX_GB = 3.0
 EXCLUDED_FILE_WORDS = ("gcp", "control", "surveycontrol")
@@ -194,6 +196,9 @@ def _fetch_window(proj: dict, win: dict, out: Path) -> dict:
 
 
 def project_dir(key: str) -> Path:
+    if DATA_ROOT is None:
+        raise SystemExit("Define TOPO_MCP_OPENDATA con la carpeta de datos abiertos (p. ej. "
+                         "set TOPO_MCP_OPENDATA=D:\datos\opendata_val): bench/opendata.py no tiene ruta por defecto.")
     return DATA_ROOT / PROJECTS[key].get("dir", key)
 
 
