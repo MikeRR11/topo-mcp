@@ -309,7 +309,7 @@ Convenciones:
 - ≥ 1 % de ángulos de escaneo distintos de 0;
 - intensidad no constante y que no sea la luminancia del RGB (|r| < 0,95), porque algunos programas de fotogrametría rellenan la intensidad con el gris de la imagen.
 
-Antes bastaba con tener menos de un 2 % de varios retornos, y así el LiDAR de terreno abierto salía como fotogrametría (19 de 128 ventanas USGS de Grand Teton). Con la regla nueva, 0 de 185 ventanas USGS y todas las nubes DJI LiDAR probadas salen como LiDAR. **[NV] La regla no está probada con una nube fotogramétrica REAL:** solo con nubes sintéticas (con RGB e intensidad igual a la luminancia, y sin nada). Queda pendiente una nube SfM DJI pública.
+Antes bastaba con tener menos de un 2 % de varios retornos, y así el LiDAR de terreno abierto salía como fotogrametría (19 de 128 ventanas USGS de Grand Teton). Con la regla nueva, 0 de 185 ventanas USGS y todas las nubes DJI LiDAR probadas salen como LiDAR. **Probada con nubes reales (2026-10-23, OpenTopography; datos de prueba de la regla, sin evaluar exactitud):** dos SfM de dron (rancho en Guatemala, 495 k puntos; falla de Elk Lake, 21 M) salen como `fotogrametria`, sin ninguna evidencia. Ambas traen GpsTime con un único valor, intensidad constante a 0, ángulo 0 y un solo retorno. La nube LiDAR de dron del MISMO sitio de Elk Lake sale como LiDAR (`llano`), con las cuatro evidencias: 11,4 % de varios retornos, 673 s de GpsTime, 98,9 % de ángulos ≠ 0 e intensidad variable. **[NV] Queda sin probar una SfM que rellene GpsTime con el tiempo de cada imagen o la intensidad con algo distinto de la luminancia:** con la regla actual saldría como LiDAR.
 
 ### 8.1 SMRF
 
