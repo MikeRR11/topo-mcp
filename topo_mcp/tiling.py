@@ -42,7 +42,7 @@ def tile_side(points: int, area_m2: float, buffer_m: float, avail_bytes: int | N
     avail = batch.free_ram_bytes() if avail_bytes is None else avail_bytes
     dens = points / max(area_m2, 1.0)
     budget = max(FILL_FRACTION * avail - batch.MEMORY_MARGIN_BYTES, 0)
-    side_with_buffer = math.sqrt(budget / (batch.BYTES_PER_POINT_PEAK * dens)) if dens > 0 else 1e9
+    side_with_buffer = math.sqrt(budget / (batch.TILE_BYTES_PER_POINT_PEAK * dens)) if dens > 0 else 1e9
     return max(MIN_TILE_M, math.floor((side_with_buffer - 2 * buffer_m) / 10.0) * 10.0)
 
 
@@ -60,7 +60,7 @@ def check_tile_memory(points: int, area_m2: float | None, side_m: float, buffer_
     avail = batch.free_ram_bytes() if avail_bytes is None else avail_bytes
     dens = points / area_m2 if area_m2 else 0.0
     pts = min(int(points), int(dens * (side_m + 2 * buffer_m) ** 2))   # una tesela no tiene más puntos que la nube
-    need = pts * batch.BYTES_PER_POINT_PEAK + batch.MEMORY_MARGIN_BYTES
+    need = pts * batch.TILE_BYTES_PER_POINT_PEAK + batch.MEMORY_MARGIN_BYTES
     return {"points": pts, "estimated_gb": round(need / 1e9, 1), "available_gb": round(avail / 1e9, 1),
             "fits": need <= avail}
 

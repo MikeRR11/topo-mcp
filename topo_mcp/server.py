@@ -1567,7 +1567,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 # H37: comprobación con los puntos REALES de la tesela y la memoria disponible AHORA (física y
                 # comprometida): la densidad no es uniforme y otras aplicaciones pueden haber crecido. Si no cabe,
                 # error limpio (sin productos parciales) en vez de que el proceso muera por falta de memoria.
-                fit_k = batch.check_memory(int(n), None, f.name, allow_large=True)
+                fit_k = batch.check_memory(int(n), None, f.name, allow_large=True,
+                                           bytes_per_point=batch.TILE_BYTES_PER_POINT_PEAK)
                 if not fit_k["fits"] and not allow_large:
                     raise ToolError(
                         f"{p.name}: la tesela {k + 1}/{len(tiles)} ({f.stem}, {n:,} puntos con su buffer) necesita "

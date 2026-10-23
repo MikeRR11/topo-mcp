@@ -17,19 +17,26 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-# Pico de memoria de un flujo completo (memoria privada), medido por etapa (H37/H39, 2026-10-22): 287 B/punto en
-# una tesela DJI de F3d con la palanca 2 (antes 315 en PNOA y 324-483 en DJI). Margen declarado: +8 % (310) más
-# MEMORY_MARGIN_BYTES.
-BYTES_PER_POINT_PEAK = 310
+# Pico de memoria (privada) por punto, medido con cfb441e (2026-10-23) en un recorte DJI de 11,6 M puntos, perfil
+# ondulado. Margen declarado: +8 % más MEMORY_MARGIN_BYTES. Dos bases distintas:
+# - flujo SIN teselar (classify_ground, process_terrain entero...): pico / puntos de la nube = 276 B/punto -> 298;
+# - una tesela de F3d: (pico durante la tesela − memoria al empezarla) / puntos de la tesela con su buffer = 217-244
+#   B/punto (máx. 244) -> 264. La comprobación de cada tesela mide la memoria disponible en ese momento, que ya
+#   descuenta lo que el proceso tiene ocupado.
+# (H39: antes 310 para todo, calibrado con 287 B/punto en base «puntos del recorte», que no es la de ninguna de las dos.)
+BYTES_PER_POINT_PEAK = 298
+TILE_BYTES_PER_POINT_PEAK = 264
 MEMORY_MARGIN_BYTES = 1024 ** 3
 
 
-def check_memory(points: int, area_m2: float | None, name: str, allow_large: bool = False) -> dict[str, Any]:
+def check_memory(points: int, area_m2: float | None, name: str, allow_large: bool = False,
+                 bytes_per_point: int | None = None) -> dict[str, Any]:
     """Estima la RAM de procesar la nube ANTES de leerla (puntos de la cabecera × B/punto + margen)
     y la compara con la RAM DISPONIBLE. Si no cabe, ToolError con las cifras y una tesela sugerida,
     salvo allow_large=True (el usuario asume el riesgo de quedarse sin memoria)."""
     from .workspace import ToolError
-    need = points * BYTES_PER_POINT_PEAK + MEMORY_MARGIN_BYTES
+    bpp = bytes_per_point or BYTES_PER_POINT_PEAK
+    need = points * bpp + MEMORY_MARGIN_BYTES
     avail = free_ram_bytes()
     info = {"points": points, "estimated_gb": round(need / 1e9, 1), "available_gb": round(avail / 1e9, 1),
             "fits": need <= avail}
@@ -38,7 +45,7 @@ def check_memory(points: int, area_m2: float | None, name: str, allow_large: boo
     dens = points / area_m2 if area_m2 else None
     raise ToolError(
         f"{name}: procesarla entera necesitaría ~{info['estimated_gb']} GB de RAM ({points:,} puntos × "
-        f"{BYTES_PER_POINT_PEAK} B + margen) y hay {info['available_gb']} GB disponibles. No se ha leído nada. "
+        f"{bpp} B + margen) y hay {info['available_gb']} GB disponibles. No se ha leído nada. "
         + (_tiling_advice(points, area_m2, dens, avail) if dens else
            "Para el MDT, process_terrain procesa este mismo archivo por teselas (tiling='auto'); "
            "también puedes recortarla con clip o reducirla con thin. ")

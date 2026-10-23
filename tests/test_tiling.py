@@ -40,7 +40,7 @@ def test_plan_covers_grid_and_core_is_partition():
 def test_tile_side_respects_memory_budget():
     side = tiling.tile_side(points=200_000_000, area_m2=1e6, buffer_m=50, avail_bytes=16 * 1024 ** 3)
     pts = 200 * (side + 100) ** 2
-    assert pts * batch.BYTES_PER_POINT_PEAK + batch.MEMORY_MARGIN_BYTES <= tiling.FILL_FRACTION * 16 * 1024 ** 3 + 1
+    assert pts * batch.TILE_BYTES_PER_POINT_PEAK + batch.MEMORY_MARGIN_BYTES <= tiling.FILL_FRACTION * 16 * 1024 ** 3 + 1
     assert side >= tiling.MIN_TILE_M
 
 
