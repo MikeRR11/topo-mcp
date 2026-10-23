@@ -860,7 +860,7 @@ def _tin_h31(cloud: Path, dtm: Path, face: dict, resolution: float, gpts=None):
     return unstable, {**stats, **quality.H31}
 
 
-def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -9999.0):
+def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -9999.0, mesh=None):
     """H31 sobre un MDT TIN (z0 en la rejilla T) y sus puntos de suelo: marca las celdas cuyo valor
     depende de la diagonal elegida en un cuadrilátero casi cocircular (quality.tin_ambiguous_cells,
     exhaustivo y determinista). Con H31["median_in_ambiguous"] (desactivado), en las ambiguas con
@@ -869,7 +869,7 @@ def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -99
     h, w = z0.shape
     z0 = z0.astype(np.float32)
     valid0 = z0 != nod
-    amb, info = quality.tin_ambiguous_cells(gpts["X"], gpts["Y"], gpts["Z"], T, w, h)
+    amb, info = quality.tin_ambiguous_cells(gpts["X"], gpts["Y"], gpts["Z"], T, w, h, mesh=mesh)
     amb &= valid0
     stabilized = np.zeros_like(amb)
     if quality.H31["median_in_ambiguous"]:
@@ -1617,12 +1617,15 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     tif = tdir / f"t_{t.i}_{t.j}_dtm.tif"
                     face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": t.core[0],
                             "origin_y": t.core[1], "width": t.ncols, "height": t.nrows}
-                    pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}, face,
-                                              {"type": "writers.raster", "filename": str(tif), "data_type": "float32",
-                                               "nodata": -9999}]), arrays=[gpts]).execute()
+                    tin_pipe = pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}, face,
+                                                         {"type": "writers.raster", "filename": str(tif),
+                                                          "data_type": "float32", "nodata": -9999}]), arrays=[gpts])
+                    tin_pipe.execute()
                     with rasterio.open(tif) as src_t:
                         z = src_t.read(1); tT = src_t.transform
-                    z, unst, _ = _tin_h31_arrays(gpts, z, tT, face, resolution)   # H31, por tesela
+                    # H31 por tesela con la MISMA malla del ráster (H39: sin segunda triangulación)
+                    z, unst, _ = _tin_h31_arrays(gpts, z, tT, face, resolution, mesh=tin_pipe.meshes[0])
+                    del tin_pipe
                     unstable_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = unst
                     with rasterio.open(dtm_part, "r+") as ds:
                         ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))

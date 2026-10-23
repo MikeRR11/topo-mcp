@@ -24,6 +24,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
     - comprueba ANTES de escribir que la tesela mínima cabe;
     - la nube y el MDT se escriben en temporales y solo se renombran si terminan todas las teselas. Antes, un fallo a mitad dejaba productos parciales con nombre de producto final.
   - **La guardia de memoria** recomienda la tesela que `process_terrain` aplicará de verdad. Antes sugería un `tile_size_m` que la red canónica no permitía.
+  - **H31 sin segunda triangulación (H39):** en cada tesela de F3d, la detección de TIN inestable reutiliza la malla de `filters.delaunay` que ya calculó el ráster del MDT con los mismos puntos (misma malla, comprobado). Recorte DJI: nube y MDT idénticos al bit; H31 de 33,5 a 20,7 s; de 57,2 k a 61,6 k pts/s (+8 %).
   - **kNN del ruido reutilizado en F3d (H39):** la pasada 1 guarda la distancia media de cada tesela (.npy, float64) y la pasada 2 la reutiliza: es la misma tesela, con los mismos puntos y en el mismo orden. Recorte DJI: nube clasificada y MDT idénticos al bit; ruido por tesela de 22,2 a 4,5 s; de 48,9 k a 50,4 k pts/s (+3 %; la pasada 1 escribe los .npy).
   - **Guardia recalibrada (método de la DT: lo medido + 8 %, más 1 GB), con cfb441e en un recorte DJI de 11,6 M de puntos:**
     - flujo sin teselar: 276 B/punto medidos → `BYTES_PER_POINT_PEAK` = 298;

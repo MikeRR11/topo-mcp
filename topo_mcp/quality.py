@@ -404,24 +404,28 @@ H31 = {"perturbation_m": 0.0005, "unstable_dz_m": 0.1, "incircle_k": 4.0, "media
 
 def tin_ambiguous_cells(x: np.ndarray, y: np.ndarray, z: np.ndarray, transform, width: int, height: int,
                         delta: float = H31["perturbation_m"], dz_max: float = H31["unstable_dz_m"],
-                        k: float = H31["incircle_k"]):
+                        k: float = H31["incircle_k"], mesh=None):
     """H31: celdas del MDT TIN cuyo valor puede cambiar más de dz_max si una perturbación de 'delta'
     por punto invierte la diagonal de un cuadrilátero casi cocircular (ambigüedad geométrica de
     Delaunay, típica de paredes: no coplanar). Exhaustiva: recorre todas las aristas interiores del
     Delaunay y marca el cuadrilátero si |incírculo| < k·delta·L³ (L, mayor distancia al vértice de
     referencia). k = 4 se fijó en PNOA 4515 (todas las celdas inestables con 3 perturbaciones de
     prueba quedan marcadas; 0,13 % marcado) y se verificó sin cambios en 4512 (0,09 %) y 300-4610
-    (0,04 %). Devuelve (máscara, estadísticas)."""
+    (0,04 %). mesh (H39): la malla de filters.delaunay que ya calculó el ráster con ESTOS mismos puntos y en este
+    orden; se reutiliza en vez de triangular otra vez (misma malla: resultado idéntico). Devuelve (máscara, estadísticas)."""
     import json as _json
     ox, oy = np.floor(x.min()), np.floor(y.min())
     P = np.c_[x - ox, y - oy]
     # La misma triangulación que usa el ráster (filters.delaunay de PDAL; 7× más rápida que Qhull)
-    arr = np.zeros(len(x), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8")])
-    arr["X"], arr["Y"], arr["Z"] = x, y, z
-    pipe = pdal.Pipeline(_json.dumps([{"type": "filters.delaunay"}]), arrays=[arr])
-    pipe.execute()
-    m = pipe.meshes[0]
-    del pipe, arr
+    if mesh is not None:
+        m = mesh
+    else:
+        arr = np.zeros(len(x), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8")])
+        arr["X"], arr["Y"], arr["Z"] = x, y, z
+        pipe = pdal.Pipeline(_json.dumps([{"type": "filters.delaunay"}]), arrays=[arr])
+        pipe.execute()
+        m = pipe.meshes[0]
+        del pipe, arr
     idt = np.int32 if len(x) < 2 ** 31 - 1 else np.int64   # índices de 32 bits: nubes densas de dron (H31)
     S = np.c_[m["A"], m["B"], m["C"]].astype(idt)
     del m
