@@ -74,6 +74,10 @@ def test_fetch_guard_and_run_on_synthetic_copc(tmp_path):
     c = res["criterios_protocolo"]
     assert "2_NVA_frente_DEM_oficial" in c and "5_IGAC_471_informativo" in c
     assert all(v.get("heights") for v in res["ventanas"])
+    # Exclusión declarada (E, H41): si los ids de la ventana no son los declarados, la corrida PARA
+    od.PROJECTS[key]["ventanas_excluidas"] = {log["fetched"][0]["file"]: ["otro"]}
+    with pytest.raises(SystemExit, match="PARADA"):
+        od.run(key)
 
 
 def test_one_source_per_window_rule(tmp_path):

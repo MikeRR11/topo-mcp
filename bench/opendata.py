@@ -90,7 +90,14 @@ PROJECTS: dict[str, dict] = {
           "z_factor_refs": 1.0, "target_crs": "EPSG:6344+5703", "source_in_srs": "EPSG:3857+5703",
           "sources": [{"type": "ept", "url": f"https://usgs-lidar-public.s3.amazonaws.com/IA_NorthCentral_{k}_2020/ept.json"}
                       for k in (1, 2, 3)],
-          "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0},
+          "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0,
+          "ventanas_excluidas": {"ventana_014.laz": ["VVA100"], "ventana_121.laz": ["NVA210"], "ventana_158.laz": ["NVA208"]},
+          "exclusion_declarada": (
+              "Exclusión declarada antes de abrir E (2026-10-23): las ventanas 014, 121 y 158 (puntos VVA100, NVA210 y "
+              "NVA208) se excluyen porque la v0.4.0 aborta en ellas (H41: suggest_profile elige selva_densa por ruido "
+              "alto sin clasificar y CSF rechaza retornos inválidos de la nube USGS). Se informan como NO EVALUABLES POR "
+              "FALLO DE LA HERRAMIENTA: 3 de 610 puntos (0,5 %), 2 NVA y 1 VVA. No son puntos con error, ni se ocultan. "
+              "La ventana 050 se procesa normalmente. Si cualquier otra ventana falla, la corrida PARA y se informa.")},
 }
 
 
@@ -473,10 +480,16 @@ def run(key: str) -> dict:
     fetched = json.loads(_state(key, "fetch.json").read_text(encoding="utf-8"))["fetched"]
     tinfo = accuracy.transform_points(pts, proj["points_crs"], proj["target_crs"])
     by_id = {p["id"]: p for p in pts}
-    sampled, windows_out = [], []
+    sampled, windows_out, no_eval = [], [], []
+    excl = proj.get("ventanas_excluidas", {})
     for w in fetched:
         if not any(i in by_id for i in w["ids"]):
             continue                      # ventana de otro subproyecto (p. ej. la otra fecha de C)
+        if w["file"] in excl:             # exclusión declarada antes de abrir el proyecto (E, H41): se informa
+            if sorted(excl[w["file"]]) != sorted(w["ids"]):
+                raise SystemExit(f"{key}: {w['file']} tiene {w['ids']}, no los ids declarados {excl[w['file']]}. PARADA.")
+            no_eval += [{"id": i, "cover": by_id[i]["cover"], "ventana": w["file"]} for i in w["ids"]]
+            continue
         laz = pdir / "nube" / w["file"]
         raw = _reset_classes(laz)
         info = s.inspect_cloud(str(raw))
@@ -495,6 +508,13 @@ def run(key: str) -> dict:
     res.update({"proyecto": proj["name"], "transformacion": tinfo, "ventanas": windows_out,
                 "referencias_caja_negra": {"LAZz": _ref_stats(sampled, "LAZz_m", proj["rmsev2_cm"]),
                                            "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"])}})
+    if excl:
+        if len({w["file"] for w in no_eval}) != len(excl):
+            raise SystemExit(f"{key}: no aparecieron todas las ventanas excluidas declaradas. PARADA.")
+        res["no_evaluables"] = {"resumen": f"{len(no_eval)}/{len(pts)} puntos no evaluables (H41)",
+                                "n": len(no_eval), "de": len(pts),
+                                "NVA": sum(p["cover"] == "NVA" for p in no_eval), "VVA": sum(p["cover"] == "VVA" for p in no_eval),
+                                "motivo": proj["exclusion_declarada"], "puntos": no_eval}
     if proj.get("cover_declared") is False:
         res["cobertura"] = "NVA (cobertura no declarada): se evalúan como NVA; el índice ExG del RGB es solo contexto"
     if proj.get("independencia"):
@@ -512,6 +532,8 @@ def run(key: str) -> dict:
     base = pdir / f"exactitud_{key}_{datetime.now():%Y%m%d_%H%M%S}"
     res["archivos"] = accuracy.write_outputs(sampled, res, base)
     print(json.dumps(res["criterios_protocolo"], indent=1, ensure_ascii=False, default=str))
+    if res.get("no_evaluables"):
+        print(res["no_evaluables"]["resumen"])
     return res
 
 
