@@ -153,9 +153,14 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 | Proyecto | NVA: n, RMSEV1 nuestro / DEM USGS | VVA: n, RMSEV1 nuestro / DEM USGS | Observaciones |
 |---|---|---|---|
 | A, `CO_CameronPeakWildfire_2021_D21` (Colorado) | 55; **4,37** / 4,94 cm | 45; **5,73** / 6,08 cm | Sin errores groseros; «no certificable (RMSEV2 desconocido)» |
-| B, `WY_GrandTetonNP_D22` (Wyoming) | 94; **6,23** / 6,10 cm | 71; **9,03** / 9,45 cm | Un error grosero (+33 cm) que también tienen la nube y el DEM del USGS: indeterminado, se mantiene. El sesgo de la VVA (+6 cm) está en los datos. «No certificable» |
+| B, `WY_GrandTetonNP_D22` (Wyoming); resultado oficial de `63725bd` | 94; **6,23** / 6,10 cm | 71; **9,03** / 9,45 cm | Un error grosero (+33 cm) que también tienen la nube y el DEM del USGS: indeterminado, se mantiene. El sesgo de la VVA (+6 cm) está en los datos. «No certificable». Con la regla de perfil H36, la NVA da 6,38 cm (informativo) |
+| **D**, `HI_NOAAMauiOahu_2020_B20` (Hawái, tropical; prueba independiente de un solo uso con el código candidato `8f14646`) | 148; **6,98** / 7,15 cm (sesgo +0,56) | 114; **14,33** / 15,89 cm | Tres errores groseros en la VVA (+34 a +46 cm), también en la nube y el DEM del USGS: listados, no eliminados. El sesgo de la VVA (+9,3 cm) está en los datos. «No certificable» |
 
-- Nuestro MDT está al nivel de la nube publicada (RMSEV1 de la propia nube del USGS: 4,98 cm en A, 6,28 en B). No «mejora» la medición: la limita la nube.
+- Nuestro MDT está al nivel de la nube publicada (RMSEV1 de la propia nube del USGS: 4,98 cm en A, 6,28 en B, 7,07 en D). No «mejora» la medición: la limita la nube.
+- **D se evalúa como un solo proyecto** (148 NVA y 114 VVA, como estaba declarado antes de la corrida). Por huso UTM, solo por el CRS:
+  - D4 (UTM 4N, 119 NVA): NVA 7,21 / 7,48 cm, sesgo +0,03; VVA 14,83 / 16,40 cm.
+  - **D5 (UTM 5N, n = 29 < 30): sesgo de la NVA +2,76 cm, ≥ 25 % de X; LAZz +1,0 y DEMz +1,2.** NVA 5,95 / 5,55 cm; VVA 12,30 / 13,81 cm. Por sí sola no es una prueba válida (§7.13), pero ese sesgo es en parte nuestro: ver H40 en las limitaciones.
+- Perfiles elegidos en D con la regla H36: llano, ondulado y montaña; ninguna ventana como fotogrametría.
 
 **DJI Zenmuse L2, Sander (DroneLab, Universidad de Oslo), 2025-06-25. Informativo** (n = 17 < 30; cobertura no declarada; la independencia de los puntos la declara DroneLab y no está verificada para la nube nadir):
 
@@ -188,10 +193,11 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Memoria con nubes DJI densas (H37):** a 1450 pts/m², cada tesela de F3d (62,5 m + 50 m de buffer a cada lado) reúne unos 38 M de puntos y necesita unos 13 GB. Con menos RAM, la herramienta se niega antes de escribir nada.
 - **TIN inestable (H31):** en paredones, unas pocas celdas (< 0,2 % del MDT) tienen una cota arbitraria entre dos triangulaciones igual de válidas, hasta varios metros. La banda 2 de `*_confianza.tif` y la capa `escarpe_revision` las marcan.
 - **Perfiles:** `montana` está calibrado con PNOA y `llano` se probó con PNOA pero no está validado (H26). Los demás (`ondulado`, `alta_montana`, `selva_densa`, `urbano` y **`fotogrametria`, NO VALIDADO**) son valores de partida. `urbano` solo se elige automáticamente si la nube ya trae edificios clasificados (> 3 % de clase 6).
+- **Posible sesgo positivo en terreno abierto con el perfil `llano` (H40, abierto):** en D5 (Hawái, n = 29) nuestra NVA queda +1,6 a +1,8 cm por encima de la nube y del DEM del USGS. En B, pasar ventanas a `llano`/`ondulado` empeoró la NVA 0,15 cm. Hipótesis: semillas o refinado algo altos sobre pasto bajo. No se investiga con datos ya vistos: queda para un proyecto nuevo con ≥ 30 NVA en llano.
 - **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
 - **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Las H en QGeoidCOL2023 (Res. IGAC 0515/2026) pueden diferir varios decímetros de las cotas niveladas del IGAC y de sus MDT oficiales, que están en datum Buenaventura: no se mezclan (H34; ver [fundamentos](docs/fundamentos.md)). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la batería automática (149 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
+- **Pruebas:** la batería automática (150 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
 
 ## Hoja de ruta
 

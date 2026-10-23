@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.4.0] - 2026-10-23
+
+Primeras medidas de exactitud ABSOLUTA con datos abiertos (ASPRS 2.ª ed., no certificables porque RMSEV2 es desconocido). USGS 3DEP: A (Cameron Peak) NVA 4,37 cm, B (Grand Teton) 6,23 y D (Hawái, prueba independiente de un solo uso con el código candidato `8f14646`) 6,98, frente a 4,94, 6,10 y 7,15 cm del DEM oficial del USGS. Sander DJI L2, informativo. Nubes DJI densas sin desbordar la memoria (H37) y 3,5× más rápido con DJI (H39: de 17,6 k a 61,6 k pts/s). Regresión al bit en las 5 teselas PNOA de la línea base `20261020_120850`.
+
 ### Corregido
 
 - **Elección de perfil, LiDAR o fotogrametría (H36):** antes, menos de un 2 % de pulsos con varios retornos significaba «fotogrametría». La regla confundía el LiDAR de terreno abierto: 19 de 128 ventanas USGS de Grand Teton y 1 de 57 de Cameron Peak, procesadas con los parámetros de fotogrametría, que no están validados.

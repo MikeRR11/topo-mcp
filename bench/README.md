@@ -369,6 +369,7 @@ Protocolo de la dirección técnica, declarado antes de descargar (`validacion_d
 | A, Cameron Peak (USGS 3DEP) | 55 NVA + 45 VVA (`va.psv`, pies US → m) | 57 | Referencias LAZz y DEMz del proveedor |
 | B, Grand Teton (USGS 3DEP) | 94 NVA + 71 VVA (`usgs_va.gpkg`) | 128 | Referencias LAZz y DEMz |
 | C, Sander Farm (DJI L2) | 13 (sin la base DRTK2-BS) | 1 | Informativo (n < 30) |
+| D, Hawái (USGS 3DEP `HI_NOAAMauiOahu_2020_B20`) | 148 NVA + 114 VVA (`…_6634.gpkg` y `…_6635.gpkg`; subproyectos D4 y D5 solo por el huso UTM) | 256 de 150 m (regla: un EPT por ventana, el de más puntos) | Prueba independiente de un solo uso, corrida con el código candidato `8f14646`. Se evalúa como un solo proyecto |
 
 - `fetch` mide las 3 primeras ventanas y PARA si la extrapolación pasa de 3 GB por proyecto.
 - Los archivos GCP / Control / SurveyControl nunca son puntos de chequeo.
