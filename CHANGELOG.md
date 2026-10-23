@@ -8,6 +8,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Elección de perfil, LiDAR o fotogrametría (H36):** antes, menos de un 2 % de pulsos con varios retornos significaba «fotogrametría». La regla confundía el LiDAR de terreno abierto: 19 de 128 ventanas USGS de Grand Teton y 1 de 57 de Cameron Peak, procesadas con los parámetros de fotogrametría, que no están validados.
+  - Ahora es fotogrametría solo si NO hay ninguna evidencia de LiDAR (`profiles.lidar_evidence`, umbrales fijos en `LIDAR_EVIDENCE`): ≥ 0,1 % de varios retornos; GpsTime con variación (> 0,01 s); ≥ 1 % de ángulos de escaneo distintos de 0; intensidad no constante que no sea la luminancia del RGB (|r| < 0,95). Con RGB y sin evidencia, también es fotogrametría.
+  - Comprobado como datos de prueba de la regla (sin mirar la exactitud): 0 de 57 ventanas de A y 0 de 128 de B salen como fotogrametría; las nubes DJI LiDAR (Eaton L2, StREAM L1, Sander L2) salen como LiDAR; las nubes fotogramétricas sintéticas, con o sin RGB e intensidad igual a la luminancia, siguen saliendo como fotogrametría. La validación formal queda para la prueba independiente D.
+  - Las pruebas de F3d frente a la nube entera con la nube sintética exigen ahora el alcance aceptado de H38: idénticas a más de 1 m del borde exterior. Con H36, esa nube sale como LiDAR («ondulado») y deja de pasar por casualidad.
 - **Nubes densas sin desbordar la memoria (H37).** Con una nube DJI de 101 M de puntos (~1450 pts/m²), `process_terrain` fallaba incluso con F3d: la tesela canónica de 500 m, con su buffer, abarcaba toda la nube.
   - **Red canónica de SMRF según la densidad de cabecera,** con umbrales fijos y elegida antes de leer: 500 m hasta 100 pts/m², 250 m hasta 300, 125 m hasta 750 y 62,5 m por encima. No depende de la RAM. `process_terrain` la fija para todas sus teselas, y el resultado la informa (`ground_parameters.canonical_tile_m`, `tiling.canonical_tile_m`).
   - **Sin copias del array:**

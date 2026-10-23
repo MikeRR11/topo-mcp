@@ -81,6 +81,48 @@ def _sample(path: Path, target: int = 1_500_000) -> np.ndarray:
     return p.arrays[0], int(n)
 
 
+# H36: ¿LiDAR o fotogrametría? Antes, «menos de un 2 % de pulsos con varios retornos ⇒ fotogrametría» confundía el
+# LiDAR de terreno abierto, sin vegetación que dé segundos retornos (USGS: 19 de 128 ventanas de Grand Teton y 1 de
+# 57 de Cameron Peak). Ahora es fotogrametría solo si NO hay ninguna evidencia de LiDAR. Umbrales fijos:
+LIDAR_EVIDENCE = {
+    "multi_return_min_frac": 0.001,   # ≥ 0,1 % de puntos con NumberOfReturns > 1 (o ReturnNumber > 1)
+    "gps_time_min_range_s": 0.01,     # GpsTime con variación (la fotogrametría lo deja en 0 o constante)
+    "scan_angle_min_frac": 0.01,      # ≥ 1 % de puntos con ángulo de escaneo distinto de 0
+    "intensity_rgb_max_corr": 0.95,   # intensidad no constante y que no sea la luminancia del RGB (|r| < 0,95)
+}
+
+
+def lidar_evidence(a: np.ndarray) -> dict[str, Any]:
+    """Señales de que la nube es LiDAR (H36). Cada una es suficiente; sin ninguna, se trata como fotogramétrica
+    (con o sin RGB)."""
+    names = set(a.dtype.names)
+    t = LIDAR_EVIDENCE
+    ev: dict[str, Any] = {}
+    nret = a["NumberOfReturns"] if "NumberOfReturns" in names else None
+    rn = a["ReturnNumber"] if "ReturnNumber" in names else None
+    if nret is not None or rn is not None:
+        m = np.zeros(len(a), bool)
+        if nret is not None:
+            m |= nret > 1
+        if rn is not None:
+            m |= rn > 1
+        ev["varios_retornos"] = bool(m.mean() >= t["multi_return_min_frac"])
+    if "GpsTime" in names and len(a):
+        g = a["GpsTime"].astype(np.float64)
+        ev["gps_time"] = bool(np.isfinite(g).any() and float(np.nanmax(g) - np.nanmin(g)) > t["gps_time_min_range_s"])
+    if "ScanAngleRank" in names and len(a):
+        ev["angulo_escaneo"] = bool((a["ScanAngleRank"] != 0).mean() >= t["scan_angle_min_frac"])
+    if "Intensity" in names and len(a):
+        it = a["Intensity"].astype(np.float64)
+        varies = bool(it.std() > 0)
+        if varies and {"Red", "Green", "Blue"} <= names and int(a["Red"].max()) > 0:
+            lum = 0.299 * a["Red"].astype(np.float64) + 0.587 * a["Green"] + 0.114 * a["Blue"]
+            r = float(np.corrcoef(it, lum)[0, 1]) if lum.std() > 0 else 0.0
+            varies = bool(np.isfinite(r) and abs(r) < t["intensity_rgb_max_corr"])
+        ev["intensidad"] = varies
+    return ev
+
+
 def analyze(path: Path) -> dict[str, Any]:
     """Métricas del terreno a partir de una muestra (rápido incluso en nubes grandes)."""
     a, n_total = _sample(path)
@@ -93,6 +135,7 @@ def analyze(path: Path) -> dict[str, Any]:
     nret = a["NumberOfReturns"] if "NumberOfReturns" in names else np.ones(len(a))
     multi = float((nret > 1).mean())
     has_rgb = "Red" in names and int(a["Red"].max()) > 0
+    evidence = lidar_evidence(a)
 
     # Superficie inferior en celdas de 5 m: pendiente y altura de la vegetación sobre ella
     cell = 5.0
@@ -129,7 +172,8 @@ def analyze(path: Path) -> dict[str, Any]:
         "visible_ground_pts_m2": round(ground_density, 2),
         "ground_cells_2m_pct": round(100 * float(cells_with_ground), 1),
         "multi_return_pct": round(100 * multi, 1),
-        "lidar": multi > 0.02,
+        "lidar": any(evidence.values()),
+        "lidar_evidence": evidence,
         "rgb": has_rgb,
         "slope_p50_pct": round(float(np.percentile(slope, 50)), 1),
         "slope_p90_pct": round(float(np.percentile(slope, 90)), 1),
@@ -144,7 +188,8 @@ def choose(m: dict[str, Any]) -> tuple[str, list[str]]:
     """Perfil recomendado y razones legibles."""
     why: list[str] = []
     if not m["lidar"]:
-        why.append(f"solo {m['multi_return_pct']} % de pulsos con varios retornos: nube fotogramétrica o de un retorno")
+        why.append("sin evidencia de LiDAR (retornos múltiples, GpsTime, ángulo de escaneo ni intensidad propia): "
+                   + ("nube fotogramétrica con RGB" if m.get("rgb") else "nube fotogramétrica o de un solo retorno"))
         return "fotogrametria", why
     if m["existing_buildings"]:
         why.append("la nube ya trae edificaciones clasificadas (> 3 %)")

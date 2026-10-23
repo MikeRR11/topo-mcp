@@ -64,8 +64,16 @@ def test_tiled_equals_full(tmp_path):
         assert np.array_equal(np.asarray(getattr(A, d))[oa], np.asarray(getattr(B, d))[ob])
     assert B.header.scales.tolist() == A.header.scales.tolist() and B.header.offsets.tolist() == A.header.offsets.tolist()
     ca, cb = np.asarray(A.classification)[oa], np.asarray(B.classification)[ob]
-    assert np.array_equal(ca, cb), int((ca != cb).sum())
+    # Alcance aceptado (H38, DT 2026-10-22): idéntico salvo a ≤ 1 m del borde EXTERIOR de la nube (casco del TIN de
+    # semillas del refinado). La versión anterior exigía igualdad total y pasaba por casualidad con este perfil.
+    X, Y = np.asarray(A.x)[oa], np.asarray(A.y)[oa]
+    edge = np.minimum.reduce([X - X.min(), X.max() - X, Y - Y.min(), Y.max() - Y])
+    d = ca != cb
+    assert not (d & (edge > 1.0)).any(), int((d & (edge > 1.0)).sum())
+    assert d.sum() <= 1e-4 * len(ca)
     with rasterio.open(ra["products"]["dtm"]) as x, rasterio.open(rt["products"]["dtm"]) as y:
         assert x.transform == y.transform and x.crs == y.crs and y.crs is not None
         za, zb = x.read(1), y.read(1)
-    assert np.array_equal(za, zb), int((za != zb).sum())
+    dz = za != zb
+    assert not dz[2:-2, 2:-2].any(), int(dz[2:-2, 2:-2].sum())           # interior del MDT: idéntico
+    assert np.abs(np.where(dz, za - zb, 0)).max() <= 0.05

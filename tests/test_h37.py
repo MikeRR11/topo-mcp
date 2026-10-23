@@ -145,7 +145,7 @@ def test_fine_lattice_tiled_equals_full(tmp_path):
         za, zb = x.read(1), y.read(1)
     dz = za != zb
     assert not dz[2:-2, 2:-2].any(), int(dz[2:-2, 2:-2].sum())             # interior del MDT: idéntico
-    assert np.abs(np.where(dz, za - zb, 0)).max() <= 0.01
+    assert np.abs(np.where(dz, za - zb, 0)).max() <= 0.05   # borde exterior (H38): cota de cordura, no de calidad
 
 
 def test_f3d_failure_leaves_no_partial_products(tmp_path, monkeypatch):
