@@ -509,7 +509,7 @@ def run(key: str) -> dict:
                 "referencias_caja_negra": {"LAZz": _ref_stats(sampled, "LAZz_m", proj["rmsev2_cm"]),
                                            "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"])}})
     if excl:
-        if len({w["file"] for w in no_eval}) != len(excl):
+        if len({p["ventana"] for p in no_eval}) != len(excl):
             raise SystemExit(f"{key}: no aparecieron todas las ventanas excluidas declaradas. PARADA.")
         res["no_evaluables"] = {"resumen": f"{len(no_eval)}/{len(pts)} puntos no evaluables (H41)",
                                 "n": len(no_eval), "de": len(pts),
