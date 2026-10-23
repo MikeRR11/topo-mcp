@@ -73,6 +73,16 @@ PROJECTS: dict[str, dict] = {
            "sources": [{"type": "copc", "url": "https://ns11042k.web.sigma2.no/Sander_Farm_DataSamples/OUTPUTS/Sander_2025-06-25_L2_Nadir.copc.laz"}],
            "resolution": 0.25, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "C",
            "cover_declared": False, "independencia": "independencia declarada por DroneLab; para la nube nadir no verificada [NV]", "sigma_sensitivity": True},
+    # D (prueba independiente de un solo uso, sección 8 de validacion_datos_abiertos.md): USGS 3DEP Hawái, puntos en dos
+    # husos (UTM 4N y 5N). Ventanas de 150 m descargadas por la DT en opendata_val/D (una entrada por EPT y grupo).
+    **{f"D{z}": {"name": f"HI_NOAAMauiOahu_2020_B20 (UTM {z}N)", "dir": "D", "fetch_by_key": True,
+                 "one_source_per_window": True,
+                 "points": [f"USGS_HI_NOAAMauiOahu_2020_B20_{epsg}.gpkg"], "points_crs": f"EPSG:{epsg}+5703",
+                 "z_factor_refs": 1.0, "target_crs": f"EPSG:{epsg}+5703", "source_in_srs": "EPSG:3857+5703",
+                 "sources": [{"type": "ept", "url": f"https://s3-us-west-2.amazonaws.com/usgs-lidar-public/HI_NOAAMauiOahu_{k}_B20/ept.json"}
+                             for k in (1, 2, 3)],
+                 "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0}
+       for z, epsg in ((4, 6634), (5, 6635))},
 }
 
 
@@ -248,6 +258,42 @@ def _dt_log(pdir: Path) -> list[dict]:
     return [json.loads(l) for l in (pdir / "fetch_log.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+def _state(key: str, name: str) -> Path:
+    """Archivo de estado del proyecto (fetch.json, geodcheck.json). Con 'fetch_by_key' (subproyectos que comparten
+    carpeta, como D4 y D5), uno por subproyecto: fetch_D4.json, geodcheck_D4.json."""
+    p = Path(name)
+    return project_dir(key) / (f"{p.stem}_{key}{p.suffix}" if PROJECTS[key].get("fetch_by_key") else name)
+
+
+def _dt_windows(key: str, ids: set[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """Ventanas descargadas por la DT para este proyecto: (las que se usan, registro de la regla). Con
+    'one_source_per_window' (D, regla declarada el 2026-10-23 antes de abrir los puntos): de las entradas de un mismo
+    grupo de ids (una por EPT), se usa SOLO la de más puntos, y se registra cuál; los grupos sin puntos se saltan.
+    ids: solo los grupos con algún punto del subproyecto."""
+    import laspy
+    proj, pdir = PROJECTS[key], project_dir(key)
+    log = _dt_log(pdir)
+    if ids is not None:
+        log = [w for w in log if any(i in ids for i in w["ids"])]
+    if not proj.get("one_source_per_window"):
+        return log, []
+    # Nombre del EPT de cada entrada, si la DT dejó la lista de la descarga (fetch_ventanas.json: índice = k)
+    vf = pdir / "fetch_ventanas.json"
+    ept = {k: e.get("ept") for k, e in enumerate(json.loads(vf.read_text(encoding="utf-8")))} if vf.exists() else {}
+    groups: dict[tuple, list] = {}
+    for w in log:
+        with laspy.open(str(pdir / f"win_{w['k']:03d}.laz")) as f:
+            groups.setdefault(tuple(w["ids"]), []).append((int(f.header.point_count), w))
+    used, rule = [], []
+    for g, cands in groups.items():
+        n, best = max(cands, key=lambda c: (c[0], -c[1]["k"]))
+        rule.append({"ids": list(g), "k_usado": best["k"] if n else None, "ept_usado": ept.get(best["k"]) if n else None,
+                     "puntos": n, "entradas": [{"k": c[1]["k"], "ept": ept.get(c[1]["k"]), "puntos": c[0]} for c in cands]})
+        if n:
+            used.append(best)
+    return used, rule
+
+
 def geodcheck(key: str) -> dict:
     """Ida y vuelta 3857 <-> NAD83(2011) ANTES de evaluar (DT). USGS pasó la nube a 3857 con alguna
     transformación NAD83(2011) -> WGS84 (quizá nula); hay que volver con la MISMA o aparece un desplazamiento
@@ -265,7 +311,7 @@ def geodcheck(key: str) -> dict:
     fwd = Transformer.from_crs(pts_h, src2d, always_xy=True)
     inv = Transformer.from_crs(proj["source_in_srs"], proj["target_crs"], always_xy=True)
     rows = []
-    for w in _dt_log(pdir):
+    for w in _dt_windows(key, set(pts))[0]:
         las = laspy.read(str(pdir / f"win_{w['k']:03d}.laz"))
         g = np.asarray(las.classification) == 2
         X, Y, Z = np.asarray(las.x)[g], np.asarray(las.y)[g], np.asarray(las.z)[g]
@@ -293,7 +339,7 @@ def geodcheck(key: str) -> dict:
            "pipeline_vuelta_fuente_a_destino": {"descripcion": inv.description, "definicion": inv.definition},
            "puntos": rows}
     out["ok"] = bool(d.size and out["mediana_abs_cm"] <= 100 * GEOD_MEDIAN_MAX_M and (corr is None or abs(corr) < 0.3))
-    (pdir / "geodcheck.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+    _state(key, "geodcheck.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({k_: v for k_, v in out.items() if k_ != "puntos"}, indent=1, ensure_ascii=False))
     return out
 
@@ -305,14 +351,17 @@ def localize(key: str) -> dict:
     from pyproj import CRS, Transformer
     proj, pdir = PROJECTS[key], project_dir(key)
     if proj.get("source_in_srs") and proj["source_in_srs"] != proj["target_crs"]:
-        gc = json.loads((pdir / "geodcheck.json").read_text(encoding="utf-8")) if (pdir / "geodcheck.json").exists() else {}
+        gcf = _state(key, "geodcheck.json")
+        gc = json.loads(gcf.read_text(encoding="utf-8")) if gcf.exists() else {}
         if not gc.get("ok"):
             raise SystemExit(f"{key}: la comprobación geodésica no ha pasado (geodcheck). PARADA: informar a la DT.")
     src, dst = CRS.from_user_input(proj["source_in_srs"] or proj["target_crs"]), CRS.from_user_input(proj["target_crs"])
     t = Transformer.from_crs(src, dst, always_xy=True)
     out_dir = pdir / "nube"; out_dir.mkdir(exist_ok=True)
     fetched = []
-    for w in _dt_log(pdir):
+    ids = {p["id"] for f in proj["points"] for p in read_points(pdir / "puntos" / f, proj["z_factor_refs"])}         if proj.get("fetch_by_key") else None
+    wins, rule = _dt_windows(key, ids)
+    for w in wins:
         f_in, f_out = pdir / f"win_{w['k']:03d}.laz", out_dir / f"ventana_{w['k']:03d}.laz"
         if not f_out.exists():
             las = laspy.read(str(f_in))
@@ -329,7 +378,13 @@ def localize(key: str) -> dict:
             new.write(str(f_out))
         fetched.append({"file": f_out.name, "ids": w["ids"]})
     log = {"project": key, "fetched": fetched, "transform": {"descripcion": t.description, "definicion": t.definition}}
-    (pdir / "fetch.json").write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
+    if rule:
+        log["regla_un_ept_por_ventana"] = {"descripcion": "por grupo de ids, solo la entrada (EPT) con más puntos; "
+                                                          "grupos sin puntos, fuera (DT, 2026-10-23)",
+                                           "grupos": len(rule), "usados": len(fetched),
+                                           "grupos_con_datos_en_dos_EPT": sum(1 for r in rule if sum(e["puntos"] > 0 for e in r["entradas"]) > 1),
+                                           "detalle": rule}
+    _state(key, "fetch.json").write_text(json.dumps(log, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{key}: {len(fetched)} ventanas en {proj['target_crs']} | {t.description}")
     return log
 
@@ -400,7 +455,7 @@ def _ref_stats(pts: list[dict], key: str, rmsev2) -> dict:
 def run(key: str) -> dict:
     proj, pdir = PROJECTS[key], project_dir(key)
     pts = [p for f in proj["points"] for p in read_points(pdir / "puntos" / f, proj["z_factor_refs"])]
-    fetched = json.loads((pdir / "fetch.json").read_text(encoding="utf-8"))["fetched"]
+    fetched = json.loads(_state(key, "fetch.json").read_text(encoding="utf-8"))["fetched"]
     tinfo = accuracy.transform_points(pts, proj["points_crs"], proj["target_crs"])
     by_id = {p["id"]: p for p in pts}
     sampled, windows_out = [], []

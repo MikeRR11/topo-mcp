@@ -74,3 +74,26 @@ def test_fetch_guard_and_run_on_synthetic_copc(tmp_path):
     c = res["criterios_protocolo"]
     assert "2_NVA_frente_DEM_oficial" in c and "5_IGAC_471_informativo" in c
     assert all(v.get("heights") for v in res["ventanas"])
+
+
+def test_one_source_per_window_rule(tmp_path):
+    """D (regla declarada el 2026-10-23): de las entradas de un grupo de ids (una por EPT) se usa SOLO la de más
+    puntos y se registra; los grupos sin puntos se saltan; con fetch_by_key, estado por subproyecto."""
+    src = make(tmp_path / "t.laz", seed=3)
+    a = lasio.read(src)
+    root = tmp_path / "datos"; d = root / "W"; d.mkdir(parents=True)
+    log = [{"k": 0, "ids": ["p1"]}, {"k": 1, "ids": ["p1"]}, {"k": 2, "ids": ["p2"]}, {"k": 3, "ids": ["p3"]}, {"k": 4, "ids": ["p3"]}]
+    sizes = {0: 100, 1: 5000, 2: 0, 3: 0, 4: 0}
+    for k, n in sizes.items():
+        lasio.write_like(a[:n], d / f"win_{k:03d}.laz", src)
+    (d / "fetch_log.jsonl").write_text("\n".join(json.dumps(w) for w in log), encoding="utf-8")
+    od.DATA_ROOT = root
+    od.PROJECTS["TW"] = {"dir": "W", "one_source_per_window": True, "fetch_by_key": True, "points": []}
+    try:
+        used, rule = od._dt_windows("TW")
+        assert [w["k"] for w in used] == [1]                                   # p1: el de 5000; p2 y p3: vacíos
+        assert {tuple(r["ids"]): r["k_usado"] for r in rule} == {("p1",): 1, ("p2",): None, ("p3",): None}
+        assert od._state("TW", "fetch.json").name == "fetch_TW.json"
+        assert [w["k"] for w in od._dt_windows("TW", {"p2", "p3"})[0]] == []
+    finally:
+        od.PROJECTS.pop("TW", None)
