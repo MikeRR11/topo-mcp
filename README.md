@@ -144,6 +144,32 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 | T4, Eaton L2 (ladera quemada) | Perfil `montana`; 77 % de celdas medidas, 46 zonas `escarpe_revision` |
 | StREAM Lab L1 2026 (sin hojas) | Tipo I del 58 %; celdas medidas p95 8,6 cm frente al MDT 2026 de los autores |
 
+## Exactitud absoluta con datos abiertos
+
+> Primeras medidas de exactitud **ABSOLUTA** (ASPRS 2.ª ed., `check_accuracy`) frente a puntos GNSS de chequeo publicados con los datos. **No son certificables:** el error del propio levantamiento de chequeo (RMSEV2) no consta, así que se informa RMSEV1. Las NVA están, por norma (§7.12), en pendiente ≤ 10 %: **no dicen nada de escarpes** (H15). Son proyectos de EE. UU. y Noruega: **no certifican Colombia**. Protocolo, criterios declarados antes de correr y detalle en [`bench/README.md`](bench/README.md).
+
+**USGS 3DEP, LiDAR aéreo.** El MDT de topo-mcp sale de la nube reclasificada desde cero, a 0,5 m, en ventanas alrededor de los puntos. Se compara con el DEM oficial del USGS en los mismos puntos:
+
+| Proyecto | NVA: n, RMSEV1 nuestro / DEM USGS | VVA: n, RMSEV1 nuestro / DEM USGS | Observaciones |
+|---|---|---|---|
+| A, `CO_CameronPeakWildfire_2021_D21` (Colorado) | 55; **4,37** / 4,94 cm | 45; **5,73** / 6,08 cm | Sin errores groseros; «no certificable (RMSEV2 desconocido)» |
+| B, `WY_GrandTetonNP_D22` (Wyoming) | 94; **6,23** / 6,10 cm | 71; **9,03** / 9,45 cm | Un error grosero (+33 cm) que también tienen la nube y el DEM del USGS: indeterminado, se mantiene. El sesgo de la VVA (+6 cm) está en los datos. «No certificable» |
+
+- Nuestro MDT está al nivel de la nube publicada (RMSEV1 de la propia nube del USGS: 4,98 cm en A, 6,28 en B). No «mejora» la medición: la limita la nube.
+
+**DJI Zenmuse L2, Sander (DroneLab, Universidad de Oslo), 2025-06-25. Informativo** (n = 17 < 30; cobertura no declarada; la independencia de los puntos la declara DroneLab y no está verificada para la nube nadir):
+
+| Referencia en los mismos 17 puntos | Sesgo | RMSE |
+|---|---|---|
+| MDT de topo-mcp | +5,2 cm | 7,2 cm |
+| MDT de DJI Terra | +6,3 cm | 6,6 cm |
+| TIN del suelo clasificado por los autores | +7,0 cm | 7,3 cm |
+
+- **El sesgo está en los datos:** lo tienen las tres referencias. Es compatible con suelo bajo pasto o cultivo en junio (índice de verde positivo en todos los puntos).
+- **En celdas MEDIDAS, nuestro MDT equivale al de DJI Terra:** de −0,3 a +0,9 cm en los 14 puntos medidos. Frente a DJI, RMSE de 3,3 cm cerca de los puntos y 6,4 cm en toda la nube; en los cultivos hay franjas de −5 a −10 cm que siguen los surcos, una diferencia de definición de superficie.
+- **El punto débil es nuestra interpolación en nube densa:** en celdas interpoladas, frente a DJI Terra, sesgo de −7,5 cm y RMSE de 34 cm. Medimos el 74 % de las celdas en que los autores tienen suelo. Es H32: el refinado pierde suelo por encima de ~500 pts/m².
+- La fecha 2024-12-09 queda pendiente: su tesela más densa no cabe en la memoria de la máquina de pruebas (H37).
+
 ## Limitaciones conocidas
 
 - **Memoria:** la limpieza, la clasificación y el MDT cargan la nube completa (unos 330 B por punto: 1 km² de PNOA son 4–5 GB, pero una nube de dron a 200 pts/m² serían unos 60 GB). Antes de leer, estas herramientas estiman la RAM con la cabecera y, si no cabe en la disponible, se niegan con las cifras y un tamaño de tesela sugerido: recorta (`clip`), reduce (`thin`) o usa `process_terrain`, que procesa **el mismo archivo por teselas automáticamente** cuando no cabe (`tiling='auto'`; el plan se decide al principio, con 50 m de buffer de contexto; `tile_size_m` fija el lado). Entrega una nube y un MDT continuos, como sin teselar. `allow_large=True` salta la comprobación.
@@ -165,7 +191,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
 - **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Las H en QGeoidCOL2023 (Res. IGAC 0515/2026) pueden diferir varios decímetros de las cotas niveladas del IGAC y de sus MDT oficiales, que están en datum Buenaventura: no se mezclan (H34; ver [fundamentos](docs/fundamentos.md)). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la batería automática (145 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
+- **Pruebas:** la batería automática (147 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
 
 ## Hoja de ruta
 
