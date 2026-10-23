@@ -49,9 +49,11 @@ def mean_knn_distance(arr: np.ndarray, k: int = 8, workers: int | None = None) -
 
 def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: int | None = None,
                 split_high_low: bool = True, threshold: float | None = None,
-                origin: tuple[float, float] | None = None) -> dict[str, Any]:
+                origin: tuple[float, float] | None = None, mean_d: np.ndarray | None = None) -> dict[str, Any]:
     """threshold y origin solo para el teselado (F3d): el umbral (media + multiplier·σ) y el origen
-    de la rejilla de 5 m son los de la nube completa, no los de la tesela."""
+    de la rejilla de 5 m son los de la nube completa, no los de la tesela. mean_d (F3d, H39): la distancia media a
+    los k vecinos de los candidatos, ya calculada en la pasada 1 sobre la MISMA tesela (mismos puntos y orden): se
+    reutiliza en vez de reconstruir el árbol y repetir la consulta; el resultado es idéntico."""
     if workers is None:  # en lotes paralelos cada proceso recibe su parte de los núcleos
         workers = int(os.environ.get("TOPO_MCP_THREADS", "-1"))
     cls = arr["Classification"]
@@ -60,8 +62,12 @@ def statistical(arr: np.ndarray, k: int = 8, multiplier: float = 2.5, workers: i
     if idx.size <= k:
         return {"outliers": 0, "high": 0, "low": 0}
     xyz = np.c_[arr["X"][idx], arr["Y"][idx], arr["Z"][idx]]
-    tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
-    mean_d = mean_knn(tree, xyz, k, workers)
+    if mean_d is None:
+        tree = cKDTree(xyz, leafsize=32, balanced_tree=False, compact_nodes=False)
+        mean_d = mean_knn(tree, xyz, k, workers)
+        del tree
+    elif len(mean_d) != idx.size:
+        raise ValueError(f"mean_d tiene {len(mean_d)} valores y hay {idx.size} candidatos: no es la misma tesela.")
     thr = mean_d.mean() + multiplier * mean_d.std() if threshold is None else float(threshold)
     out = mean_d > thr
     new = cls.copy()

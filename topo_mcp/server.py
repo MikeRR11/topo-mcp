@@ -307,11 +307,11 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
 
 
 def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, remove: bool,
-                       threshold: float | None = None, origin: tuple[float, float] | None = None):
+                       threshold: float | None = None, origin: tuple[float, float] | None = None, mean_d=None):
     """Ruido estadístico (+ ELM) sobre un array en memoria: (array, info, etapas PDAL)."""
     j = progress.current()
     j.step("Ruido estadístico (paralelo)", 0.25)
-    info = noise.statistical(arr, int(mean_k), float(multiplier), threshold=threshold, origin=origin)
+    info = noise.statistical(arr, int(mean_k), float(multiplier), threshold=threshold, origin=origin, mean_d=mean_d)
     stages = [{"type": "filters.elm", "cell": 10.0}] if low_points else []
     if low_points:
         j.step("Puntos bajos (ELM)", 0.55)
@@ -1544,6 +1544,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     continue
                 arr = lasio.read(f, dims=("X", "Y", "Z", "Classification"))   # H37: solo lo que usa
                 idx, md = noise.mean_knn_distance(arr, 8)
+                # H39: la pasada 2 reutiliza estas distancias (misma tesela, mismos puntos y orden): idéntico al bit
+                np.save(tdir / f"{f.stem}_knn.npy", md)
                 core_c = _tiling.core_mask(arr[idx], t, tiles)
                 md = md[core_c]
                 n_ += md.size; s1 += float(md.sum()); s2 += float((md.astype(np.float64) ** 2).sum())
@@ -1579,8 +1581,12 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 with eng.memory_scope(), eng.canonical_lattice(canon_m):
                     if not use_existing:
                         if remove_noise:
+                            kf = tdir / f"{f.stem}_knn.npy"
+                            md_k = np.load(kf) if kf.exists() else None
                             arr, _, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
-                                                           origin=noise_origin)
+                                                           origin=noise_origin, mean_d=md_k)
+                            del md_k
+                            kf.unlink(missing_ok=True)
                         eng.keep_in_memory(f, arr, consumable=True)   # H37: classify_ground sin copia
                         # allow_large=True: la memoria de la tesela ya se comprobó en el plan (check_tile_memory) y
                         # su array ya está cargado; la guardia de la cabecera lo contaría dos veces (H37).
