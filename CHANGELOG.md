@@ -20,6 +20,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
     - comprueba ANTES de escribir que la tesela mínima cabe;
     - la nube y el MDT se escriben en temporales y solo se renombran si terminan todas las teselas. Antes, un fallo a mitad dejaba productos parciales con nombre de producto final.
   - **La guardia de memoria** recomienda la tesela que `process_terrain` aplicará de verdad. Antes sugería un `tile_size_m` que la red canónica no permitía.
+  - **Buffer canónico fino (H39, palanca 5, decisión de la DT):** con la red de ≤ 125 m (nubes densas) el buffer de las teselas canónicas y de F3d es máx(20 m, 2·window) en vez de máx(50 m, 2·window). Con 250 y 500 m no cambia: PNOA, A y B idénticos. Con el perfil ondulado (ventana de 18 m) pasa de 50 a 36 m: en un recorte DJI, de 41,1 k a 53,5 k pts/s y pico de 287 a 261 B/punto. Invariancia al recorte en dos nubes DJI (12 recortes): 0 puntos y 0 mm fuera del radio de contexto, salvo a ≤ 0,22 m del borde EXTERIOR (mecanismo H38). Frente al buffer de 50 m: ≤ 0,0006 % de puntos y ΔMDT p95 de 0 mm. `tile_buffer_m` es ahora `None` (= el canónico) y un valor explícito solo lo amplía.
   - **Arrays mínimos en F3d (palanca 2):**
     - cada tesela carga solo X, Y, Z, GpsTime, Classification, ReturnNumber y NumberOfReturns (35 en vez de 57 B/punto en el formato 7);
     - el núcleo se escribe releyendo la tesela por bloques con la clase calculada, así que todos los campos del original quedan intactos;

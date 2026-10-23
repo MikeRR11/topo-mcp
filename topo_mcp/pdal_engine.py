@@ -635,8 +635,18 @@ def current_canonical_tile() -> float | None:
     return stack[-1] if stack else None
 
 
-def canonical_buffer(window: float) -> float:
-    return max(CANONICAL["buffer_min_m"], CANONICAL["buffer_window_factor"] * float(window))
+# H39 (palanca 5, decisión de la dirección técnica del 2026-10-22): con la red fina (≤ 125 m, nubes densas) el
+# buffer mínimo de 50 m dominaba el coste (con 62,5 m, cada tesela procesaba 6,8 veces sus puntos). Ahí el buffer es
+# 2·window del perfil con un mínimo de 20 m; con 250 y 500 m sigue siendo máx(50, 2·window). La invariancia al
+# recorte con este buffer se comprobó sobre nubes DJI (bench/README.md, H39).
+CANONICAL_FINE = {"max_tile_m": 125.0, "buffer_min_m": 20.0}
+
+
+def canonical_buffer(window: float, tile_m: float | None = None) -> float:
+    """Buffer de contexto de las teselas canónicas: máx(50, 2·window); con la red de ≤ 125 m, máx(20, 2·window)."""
+    fine = tile_m is not None and float(tile_m) <= CANONICAL_FINE["max_tile_m"]
+    lo = CANONICAL_FINE["buffer_min_m"] if fine else CANONICAL["buffer_min_m"]
+    return max(lo, CANONICAL["buffer_window_factor"] * float(window))
 
 
 def canonical_core_index(x, y, tile_m: float | None = None):
@@ -656,7 +666,8 @@ def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candid
     out = arr if inplace else arr.copy()
     if ci.size == 0:
         return out
-    t, b = float(tile_m or CANONICAL["tile_m"]), canonical_buffer(window)
+    t = float(tile_m or CANONICAL["tile_m"])
+    b = canonical_buffer(window, t)
     x, y = arr["X"][ci], arr["Y"][ci]
     ti, tj = canonical_core_index(x, y, t)
     new = {}

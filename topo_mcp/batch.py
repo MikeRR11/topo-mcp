@@ -47,11 +47,11 @@ def check_memory(points: int, area_m2: float | None, name: str, allow_large: boo
 
 def _tiling_advice(points: int, area_m2: float, dens: float, avail: int) -> str:
     """Consejo coherente con lo que process_terrain aplicará de verdad (H37): lado en múltiplos de la red
-    canónica de su densidad y buffer de 50 m como mínimo (más si la ventana de SMRF lo pide)."""
+    canónica de su densidad y el buffer canónico con la ventana por defecto (más si la del perfil lo pide)."""
     from . import pdal_engine as eng
     from . import tiling
     canon = eng.canonical_tile_m(dens)
-    buf = tiling.DEFAULT_BUFFER_M
+    buf = eng.canonical_buffer(18.0, canon)   # ventana por defecto de SMRF (18 m); el perfil puede pedir más
     side = tiling.lattice_side(tiling.tile_side(points, area_m2, buf, avail), canon)
     fit = tiling.check_tile_memory(points, area_m2, side, buf, avail)
     head = (f"Con su densidad (~{dens:.0f} pts/m²) la red canónica es de {canon:g} m: process_terrain (tiling='auto') "

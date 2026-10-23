@@ -107,7 +107,7 @@ def test_fine_lattice_crop_invariance(tmp_path):
     with eng.canonical_lattice(62.5):
         full = _sorted(lasio.read(Path(s.classify_ground(str(src), profile="montana")["output"])))
         sub = _sorted(lasio.read(Path(s.classify_ground(str(crop), profile="montana")["output"])))
-    t, b = 62.5, eng.canonical_buffer(18.0)
+    t, b = 62.5, eng.canonical_buffer(18.0, 62.5)
     keep = full["X"] >= cut
     assert np.array_equal(full["GpsTime"][keep], sub["GpsTime"])
     # teselas cuyo buffer contiene la franja quitada: núcleo i con i·t − b <= cut

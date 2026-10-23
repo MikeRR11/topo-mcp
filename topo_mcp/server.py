@@ -1303,7 +1303,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
                     tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
-                    tile_buffer_m: float = _tiling.DEFAULT_BUFFER_M,
+                    tile_buffer_m: float | None = None,
                     allow_unknown_crs: bool = False,
                     allow_large: bool = False,
                     canonical_tile_m: float | Literal["auto"] = "auto") -> list[Any]:
@@ -1323,8 +1323,9 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
     idéntico al flujo paso a paso, y el ruido se informa en noise.
     Teselado (F3d): con tiling='auto', si la nube no cabe en la RAM disponible se procesa por
-    teselas automáticamente (el plan se decide al principio, con margen), con un buffer de
-    tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
+    teselas automáticamente (el plan se decide al principio, con margen), con un buffer de contexto que luego
+    se descarta: el de las teselas canónicas de SMRF (máx(50 m, 2·window); con la red fina de ≤ 125 m,
+    máx(20 m, 2·window), H39) o tile_buffer_m si es mayor; tile_size_m fuerza el teselado con ese
     lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
     plan se informa en tiling. tiling='none' exige que quepa entera.
     canonical_tile_m (H37): red canónica de SMRF ('auto' = por la densidad de cabecera; ver classify_ground).
@@ -1345,7 +1346,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     npts = int(qi.get("num_points") or 0)
     if tile_size_m is not None:
         _check_positive(tile_size_m=tile_size_m)
-    if tile_buffer_m < 0:
+    if tile_buffer_m is not None and tile_buffer_m < 0:
         raise ToolError("tile_buffer_m no puede ser negativo.")
     mem = batch.check_memory(npts, area, p.name, allow_large=True)
     canon = eng.canonical_choice(canonical_tile_m, density=(npts / area) if area else None)
@@ -1491,10 +1492,13 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     # (ii-b): las teselas de F3d agrupan teselas canónicas de SMRF y su buffer las cubre enteras
     gp_c, _ = profiles.resolve(suggestion["profile"], p, {"window": window})
     window_c = float(gp_c["window"])
-    buffer_m = max(float(buffer_m), eng.canonical_buffer(window_c))
     # H37: red canónica según la densidad de CABECERA de la nube de entrada (umbrales fijos, antes de leer);
     # todas las teselas usan la misma, aunque la cabecera de cada tesela temporal dé otra densidad.
     canon_m = eng.current_canonical_tile() or eng.canonical_tile_m(npts / area if area else None)
+    # El buffer de F3d cubre el de las teselas canónicas (H39, palanca 5: con la red de ≤ 125 m es 2·window, ≥ 20 m);
+    # tile_buffer_m explícito solo puede ampliarlo.
+    canon_b = eng.canonical_buffer(window_c, canon_m)
+    buffer_m = canon_b if buffer_m is None else max(float(buffer_m), canon_b)
     side_req = float(tile_size_m) if tile_size_m else _tiling.tile_side(npts, area, buffer_m)
     side = _tiling.lattice_side(side_req, canon_m)
     fit = _tiling.check_tile_memory(npts, area, side, buffer_m)
