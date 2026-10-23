@@ -218,7 +218,8 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
       - la red usada se registra siempre: `canonical` en el resultado y en `jobs.jsonl`, y las etiquetas `TOPO_MCP_CANONICAL_TILE_M` y `TOPO_MCP_CANONICAL_SOURCE` del MDT;
       - si la densidad de cabecera está a menos de ±15 % de un umbral, se avisa: «la red elegida es sensible al recorte; para entregas por partes fije canonical_tile_m»;
       - el rectángulo subestima la densidad de las nubes de forma irregular (en Sander, la unión de cuadrados ocupa el 80 % del rectángulo). La red puede quedar un nivel por encima de lo que pediría la densidad real; si entonces la tesela no cabe, lo para la guardia de tesela mínima con su error claro.
-    - **Coste:** cada tesela canónica clasifica también su buffer. SMRF procesa ((t + 2·50)/t)² veces los puntos: 1,4× con 500 m y 6,8× con 62,5 m.
+    - **Coste:** cada tesela canónica clasifica también su buffer. SMRF procesa ((t + 2·b)/t)² veces los puntos: 1,4× con 500 m y b = 50; con 62,5 m, 6,8× con b = 50 y 4,6× con el buffer fino de 36 m (H39, palanca 5).
+    - **Tamaño de las teselas de F3d (H39):** el plan usa el mayor múltiplo de la red canónica que cabe en la RAM disponible (`tiling.tile_side` con `TILE_BYTES_PER_POINT_PEAK`). Con DJI a ~1200 pts/m² y ~11 GB libres, eso es 62,5 m (una tesela de 125 m reuniría ~49 M de puntos, ~13 GB). Con más RAM el lado sube solo, y el sobrecoste por buffer de F3d baja, sin cambiar el resultado (la red canónica es la misma).
 
 ---
 
@@ -301,6 +302,14 @@ Convenciones:
 - `slope` es la pendiente de SMRF en m/m; *s* es la pendiente dominante del terreno.
 - `refine_*` son los parámetros de nuestro refinamiento.
 - *k* es el factor de umbral adaptativo propuesto en el punto R2 de la hoja de ruta: umbral efectivo = `refine_threshold` + *k*·*s*·`refine_cell`, con un tope de 0,5 m.
+
+**LiDAR o fotogrametría (H36, 2026-10-23).** El perfil `fotogrametria` se elige solo si la nube no tiene NINGUNA evidencia de LiDAR (`profiles.LIDAR_EVIDENCE`, umbrales fijos):
+- ≥ 0,1 % de puntos con varios retornos;
+- GpsTime con un rango de más de 0,01 s;
+- ≥ 1 % de ángulos de escaneo distintos de 0;
+- intensidad no constante y que no sea la luminancia del RGB (|r| < 0,95), porque algunos programas de fotogrametría rellenan la intensidad con el gris de la imagen.
+
+Antes bastaba con tener menos de un 2 % de varios retornos, y así el LiDAR de terreno abierto salía como fotogrametría (19 de 128 ventanas USGS de Grand Teton). Con la regla nueva, 0 de 185 ventanas USGS y todas las nubes DJI LiDAR probadas salen como LiDAR. **[NV] La regla no está probada con una nube fotogramétrica REAL:** solo con nubes sintéticas (con RGB e intensidad igual a la luminancia, y sin nada). Queda pendiente una nube SfM DJI pública.
 
 ### 8.1 SMRF
 
