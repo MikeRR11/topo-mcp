@@ -99,6 +99,32 @@ def test_one_source_per_window_rule(tmp_path):
         od.PROJECTS.pop("TW", None)
 
 
+def test_read_points_dbf_same_as_psv(tmp_path):
+    """E: el VA de USGS en dBase se lee igual que el va.psv (mismos campos)."""
+    from osgeo import ogr
+    ogr.UseExceptions()
+    rows = [("NVA1", 488972.43, 4703024.53, 303.71, "NVA", 303.91, 303.9336), ("VVA2", 373997.82, 4771955.85, 363.28, "VVA", 363.32, None)]
+    psv = tmp_path / "va.psv"
+    psv.write_text("srcChkptId|X|Y|Z|Lndcover|DEMz|LAZz\n" + "".join(
+        "|".join("" if v is None else str(v) for v in r) + "\n" for r in rows), encoding="utf-8")
+    ds = ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(str(tmp_path))
+    lyr = ds.CreateLayer("va", geom_type=ogr.wkbNone)
+    for name, t in (("srcChkptId", ogr.OFTString), ("X", ogr.OFTReal), ("Y", ogr.OFTReal), ("Z", ogr.OFTReal),
+                    ("Lndcover", ogr.OFTString), ("DEMz", ogr.OFTReal), ("LAZz", ogr.OFTReal)):
+        fd = ogr.FieldDefn(name, t)
+        if t == ogr.OFTReal:
+            fd.SetWidth(24); fd.SetPrecision(15)
+        lyr.CreateField(fd)
+    for r in rows:
+        f = ogr.Feature(lyr.GetLayerDefn())
+        for i, v in enumerate(r):
+            if v is not None:
+                f.SetField(i, v)
+        lyr.CreateFeature(f)
+    ds = None
+    assert od.read_points(tmp_path / "va.dbf") == od.read_points(psv)
+
+
 def test_bench_scripts_compile_without_warnings():
     """Ningún SyntaxWarning (p. ej. barras invertidas en cadenas) en los scripts del banco y del paquete."""
     import warnings

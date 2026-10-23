@@ -83,6 +83,14 @@ PROJECTS: dict[str, dict] = {
                              for k in (1, 2, 3)],
                  "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0}
        for z, epsg in ((4, 6634), (5, 6635))},
+    # E (prueba de H40 en llano y prueba independiente de un solo uso, sección 10 de validacion_datos_abiertos.md):
+    # USGS 3DEP Iowa. Ventanas de 150 m descargadas por la DT en opendata_val/E (una entrada por EPT y grupo).
+    "E": {"name": "IA_NorthCentral_2020_D20", "one_source_per_window": True,
+          "points": ["USGS_IA_NorthCentral_2020_D20_VA.dbf"], "points_crs": "EPSG:6344+5703",
+          "z_factor_refs": 1.0, "target_crs": "EPSG:6344+5703", "source_in_srs": "EPSG:3857+5703",
+          "sources": [{"type": "ept", "url": f"https://usgs-lidar-public.s3.amazonaws.com/IA_NorthCentral_{k}_2020/ept.json"}
+                      for k in (1, 2, 3)],
+          "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0},
 }
 
 
@@ -94,7 +102,7 @@ def _excluded_file(path: Path) -> bool:
 
 
 def read_points(path: Path, z_factor_refs: float = 1.0) -> list[dict]:
-    """Puntos independientes: USGS va.psv (srcChkptId|X|Y|Z|Lndcover|[DEMz]|[LAZz]) o CSV de Emlid
+    """Puntos independientes: USGS va.psv o va.dbf (srcChkptId|X|Y|Z|Lndcover|[DEMz]|[LAZz]) o CSV de Emlid
     (Name, Easting, Northing, Elevation, Elevation RMS). Nunca un archivo GCP / Control."""
     if _excluded_file(path):
         raise ToolError(f"{path.name}: los archivos GCP / Control / SurveyControl no son puntos de chequeo independientes.")
@@ -113,8 +121,15 @@ def read_points(path: Path, z_factor_refs: float = 1.0) -> list[dict]:
                         "DEMz_m": float(dem) * z_factor_refs if dem is not None else None, "fuera_de_norma": False})
         con.close()
         return pts
-    if path.suffix.lower() == ".psv":
-        rows = list(csv.DictReader(open(path, encoding="utf-8"), delimiter="|"))
+    if path.suffix.lower() in (".psv", ".dbf"):
+        if path.suffix.lower() == ".dbf":   # USGS VA en dBase (E): los mismos campos que va.psv
+            from osgeo import ogr
+            ogr.UseExceptions()
+            ds = ogr.Open(str(path))
+            rows = [{k: "" if v is None else str(v) for k, v in f.items().items()} for f in ds.GetLayer()]
+            ds = None
+        else:
+            rows = list(csv.DictReader(open(path, encoding="utf-8"), delimiter="|"))
         for r in rows:
             cover = r["Lndcover"].strip().upper()
             pts.append({"id": r["srcChkptId"].strip(), "x": float(r["X"]), "y": float(r["Y"]), "z": float(r["Z"]),
