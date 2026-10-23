@@ -10575,10 +10575,10 @@
    "nota": "barrido 0/0.25/0.5/0.75 en este JSON",
    "evidencia": "offline 4512 sin densificar: k=0.5 -> kappa 0.810 (I 10.1 / II 7.5); k=0 -> 0.840 (I 14.4 / II 3.3) [exp_4512_v3I/v3J]; con semilla 2.ª: k=0.2 no cambia kappa (P1 0.886 vs P2 0.885 en 4515)",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v3I.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v3J.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_P1.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_P2.json"
+    "<SCRATCH>/exp_4512_v3I.json",
+    "<SCRATCH>/exp_4512_v3J.json",
+    "<SCRATCH>/exp_4515_P1.json",
+    "<SCRATCH>/exp_4515_P2.json"
    ]
   },
   {
@@ -10587,10 +10587,10 @@
    "nuevo": 2,
    "evidencia": "con 3 pasadas a subcelda 1/0.5/0.5 m el TIN subía al matorral: 4512 tipo II 14.7 %, 4515 7.6 % (ax0); 2 pasadas a 1 m (P4): 4512 4.8 %, 4515 3.2 %",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_ax0.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_ax0.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_P4.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_P4.json"
+    "<SCRATCH>/exp_4512_ax0.json",
+    "<SCRATCH>/exp_4515_ax0.json",
+    "<SCRATCH>/exp_4512_P4.json",
+    "<SCRATCH>/exp_4515_P4.json"
    ]
   },
   {
@@ -10605,9 +10605,9 @@
    "nuevo": 6.0,
    "evidencia": "P1 (sin densificar) vs P4 (2 pasadas, 6°, suelo 0.03): kappa 4515 0.886 -> 0.891, 4512 0.838 -> 0.841; con 10° y suelo 0.075 (v1A) el tipo II 4512 era 10 %",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v1A.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_P1.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_P4.json"
+    "<SCRATCH>/exp_4512_v1A.json",
+    "<SCRATCH>/exp_4512_P1.json",
+    "<SCRATCH>/exp_4512_P4.json"
    ]
   },
   {
@@ -10622,7 +10622,7 @@
    "nuevo": 1,
    "evidencia": "TIN de semillas con umbral fijo (exp2): 4515 kappa mínimo 0.842 -> 2.º 0.888; 4512 0.805 -> 0.841. El 5 % de las semillas mínimas queda > 0.47 m (4512) / 1.25 m (4515) bajo el MDT CNIG",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp2.py (salida en el informe)"
+    "<SCRATCH>/exp2.py (salida en el informe)"
    ]
   },
   {
@@ -10631,8 +10631,8 @@
    "nuevo": false,
    "evidencia": "4512 sin densificar: con planos tangentes tipo II 10.6 % (v3K) frente a 7.5 % (v3I)",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v3I.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v3K.json"
+    "<SCRATCH>/exp_4512_v3I.json",
+    "<SCRATCH>/exp_4512_v3K.json"
    ]
   },
   {
@@ -10641,8 +10641,8 @@
    "nuevo": 1.0,
    "nota": "se probó 0 (todas las pendientes): tipo II 4512 12.1 % (v1B) vs 10.0 % (v1A); se mantiene 1.0",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v1A.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4512_v1B.json"
+    "<SCRATCH>/exp_4512_v1A.json",
+    "<SCRATCH>/exp_4512_v1B.json"
    ]
   },
   {
@@ -10657,8 +10657,8 @@
    "nuevo": false,
    "evidencia": "Q1-Q3 (no degradar nada en pendiente > 0.7/1.0/1.5): kappa igual o peor que P4",
    "ficheros": [
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_Q1.json",
-    "C:\\Users\\MICHAE~1.ROJ\\AppData\\Local\\Temp\\claude\\D--MICHAEL-ROJAS-Dream\\f11cd127-4ae4-4ca2-878e-5af7c4dbd060\\scratchpad\\exp_4515_Q3.json"
+    "<SCRATCH>/exp_4515_Q1.json",
+    "<SCRATCH>/exp_4515_Q3.json"
    ]
   },
   {

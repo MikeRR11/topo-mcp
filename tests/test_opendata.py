@@ -103,7 +103,7 @@ def test_bench_scripts_compile_without_warnings():
     """Ningún SyntaxWarning (p. ej. barras invertidas en cadenas) en los scripts del banco y del paquete."""
     import warnings
     root = Path(__file__).resolve().parents[1]
-    for f in list((root / "bench").glob("*.py")) + list((root / "topo_mcp").glob("*.py")):
+    for f in [p for d in ("bench", "topo_mcp", "tests", "scripts") for p in (root / d).glob("*.py")]:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             compile(f.read_text(encoding="utf-8"), str(f), "exec")
