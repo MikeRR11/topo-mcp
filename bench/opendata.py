@@ -208,7 +208,7 @@ def _fetch_window(proj: dict, win: dict, out: Path) -> dict:
 def project_dir(key: str) -> Path:
     if DATA_ROOT is None:
         raise SystemExit("Define TOPO_MCP_OPENDATA con la carpeta de datos abiertos (p. ej. "
-                         "set TOPO_MCP_OPENDATA=D:\datos\opendata_val): bench/opendata.py no tiene ruta por defecto.")
+                         "set TOPO_MCP_OPENDATA=D:/datos/opendata_val): bench/opendata.py no tiene ruta por defecto.")
     return DATA_ROOT / PROJECTS[key].get("dir", key)
 
 

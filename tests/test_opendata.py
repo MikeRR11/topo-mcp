@@ -97,3 +97,13 @@ def test_one_source_per_window_rule(tmp_path):
         assert [w["k"] for w in od._dt_windows("TW", {"p2", "p3"})[0]] == []
     finally:
         od.PROJECTS.pop("TW", None)
+
+
+def test_bench_scripts_compile_without_warnings():
+    """Ningún SyntaxWarning (p. ej. barras invertidas en cadenas) en los scripts del banco y del paquete."""
+    import warnings
+    root = Path(__file__).resolve().parents[1]
+    for f in list((root / "bench").glob("*.py")) + list((root / "topo_mcp").glob("*.py")):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(f.read_text(encoding="utf-8"), str(f), "exec")
