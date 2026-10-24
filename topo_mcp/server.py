@@ -1411,31 +1411,36 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
     j.step("Leyendo la nube", 0.0)
     arr = eng.read_cloud(p)
     eng.keep_in_memory(p, arr)
-    j.step("Analizando el terreno", 0.02)
-    suggestion = profiles.suggest(p)
-    if profile != "auto":
-        suggestion["profile"] = profile
-    resolution = resolution or suggestion["recommended_dtm_resolution_m"]
-    contour_interval = contour_interval or suggestion["recommended_contour_interval_m"]
     counts = eng.class_counts(p)
     total = sum(counts.values()) or 1
     ground_pct = 100 * sum(v for k, v in counts.items() if k.startswith("2 ")) / total
     use_existing = ground == "existing" or (ground == "auto" and ground_pct >= 5)
     if ground == "existing" and ground_pct == 0:
         raise ToolError("ground='existing' pero la nube no tiene puntos de suelo (clase 2).")
+    cleaned = None
+    if not use_existing and remove_noise:
+        j.step("Limpieza de ruido", 0.02, until=0.18)
+        # Mismo criterio y valores por defecto que clean_noise (statistical + ELM), en memoria
+        t0 = time.time()
+        arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False)
+        # classify_ground lee de memoria la nube con el ruido marcado; se la cede (H37: sin copia)
+        eng.keep_in_memory(p, arr, consumable=True)
+        steps["noise"] = {"in_memory": True, "statistical": info, "pipeline": nstages,
+                          "classes": eng.class_counts_array(arr["Classification"]),
+                          "seconds": round(time.time() - t0, 1)}
+        cleaned = arr
+    # H41(b): el perfil se elige DESPUÉS de marcar el ruido (b1: con el array ya limpio; b2: sin limpieza en el flujo,
+    # analyze limpia su muestra). En E, el ruido sin clasificar elegía alta_montana / selva_densa en terreno llano.
+    j.step("Analizando el terreno", 0.18)
+    suggestion = profiles.suggest(p, arr=cleaned)
+    del cleaned
+    if profile != "auto":
+        suggestion["profile"] = profile
+    resolution = resolution or suggestion["recommended_dtm_resolution_m"]
+    contour_interval = contour_interval or suggestion["recommended_contour_interval_m"]
     if use_existing:
         steps["ground"] = {"output": cloud, "classes": counts, "note": f"suelo existente ({ground_pct:.1f} %)"}
     else:
-        if remove_noise:
-            j.step("Limpieza de ruido", 0.03, until=0.2)
-            # Mismo criterio y valores por defecto que clean_noise (statistical + ELM), en memoria
-            t0 = time.time()
-            arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False)
-            # classify_ground lee de memoria la nube con el ruido marcado; se la cede (H37: sin copia)
-            eng.keep_in_memory(p, arr, consumable=True)
-            steps["noise"] = {"in_memory": True, "statistical": info, "pipeline": nstages,
-                              "classes": eng.class_counts_array(arr["Classification"]),
-                              "seconds": round(time.time() - t0, 1)}
         j.step("Clasificación de suelo", 0.2, until=0.45)
         steps["ground"] = classify_ground(cloud, profile=suggestion["profile"], allow_large=allow_large, method=ground_method,
                                           slope=slope, window=window, allow_unknown_crs=allow_unknown_crs)
@@ -1485,7 +1490,7 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
     }
     if canon.get("warning"):
         summary.setdefault("warnings", []).append(canon["warning"])
-    for w_ in steps["ground"].get("warnings") or []:   # H41: CSF -> SMRF, teselas fallidas
+    for w_ in (suggestion.get("warnings") or []) + (steps["ground"].get("warnings") or []):   # H41
         if w_ not in summary.get("warnings", []):
             summary.setdefault("warnings", []).append(w_)
     if "noise" in steps:

@@ -123,9 +123,31 @@ def lidar_evidence(a: np.ndarray) -> dict[str, Any]:
     return ev
 
 
-def analyze(path: Path) -> dict[str, Any]:
-    """Métricas del terreno a partir de una muestra (rápido incluso en nubes grandes)."""
-    a, n_total = _sample(path)
+def _sample_array(arr: np.ndarray, target: int = 1_500_000) -> tuple[np.ndarray, int]:
+    """La misma muestra que _sample toma de un array en memoria: uno de cada 'step', empezando por el primero."""
+    return arr[::max(1, int(len(arr) // target))], int(len(arr))
+
+
+def _clean_sample(a: np.ndarray) -> np.ndarray:
+    """H41(b2): sin un array ya limpio, se marca el ruido de la propia MUESTRA con los mismos filtros que el flujo
+    (estadístico k = 8, 2,5σ y ELM de 10 m) antes de medir. Solo excluye puntos de las métricas: no cambia ninguna
+    clase de la nube. En E, el ruido sin clasificar elegía alta_montana o selva_densa en terreno llano."""
+    from . import noise
+    from . import pdal_engine as eng
+    a = a.copy()                      # la muestra puede ser una vista del array del flujo
+    noise.statistical(a, 8, 2.5)
+    return eng.run_anchored({"type": "filters.elm", "cell": 10.0}, a, 10.0, inplace=True)
+
+
+def analyze(path: Path, arr: np.ndarray | None = None) -> dict[str, Any]:
+    """Métricas del terreno a partir de una muestra (rápido incluso en nubes grandes). H41(b): se miden DESPUÉS de
+    marcar el ruido. arr: el array del flujo con el ruido ya marcado (b1, misma muestra que _sample); sin él, se
+    limpia la muestra (b2)."""
+    if arr is not None:
+        a, n_total = _sample_array(arr)
+    else:
+        a, n_total = _sample(path)
+        a = _clean_sample(a)
     cls = a["Classification"]
     keep = (cls != 7) & (cls != 18)
     a = a[keep]
@@ -181,6 +203,8 @@ def analyze(path: Path) -> dict[str, Any]:
         "relief_m": round(relief, 1),
         "z_range": [round(float(np.percentile(zf[valid], 1)), 1), round(float(np.percentile(zf[valid], 99)), 1)],
         "existing_buildings": has_buildings,
+        "extent_min_m": round(float(min(x.max() - x.min(), y.max() - y.min())), 1),
+        "noise_pct": round(100 * float(1 - keep.mean()), 2),
     }
 
 
@@ -231,12 +255,27 @@ def recommend_interval(relief_m: float) -> float:
     return 50.0
 
 
-def suggest(path: Path) -> dict[str, Any]:
-    m = analyze(path)
+PLAUSIBLE_RELIEF_FACTOR = 0.25   # H41(b3): relieve mínimo esperable = 0,25 · pendiente mediana · lado menor
+
+
+def plausibility_warning(name: str, m: dict[str, Any]) -> str | None:
+    """H41(b3): aviso (no cambia la elección) si un perfil de pendiente extrema llega con poco relieve medido."""
+    if name not in ("alta_montana", "selva_densa"):
+        return None
+    need = PLAUSIBLE_RELIEF_FACTOR * m["slope_p50_pct"] / 100 * m.get("extent_min_m", 0.0)
+    if m["relief_m"] >= need:
+        return None
+    return (f"Perfil «{name}» con pendiente mediana {m['slope_p50_pct']} % pero solo {m['relief_m']} m de relieve en "
+            f"{m.get('extent_min_m')} m (se esperarían ≥ {need:.0f} m): posible ruido sin limpiar (H41). Revisa la nube "
+            "o fija el perfil.")
+
+
+def suggest(path: Path, arr: np.ndarray | None = None) -> dict[str, Any]:
+    m = analyze(path, arr)
     name, why = choose(m)
     prof = PROFILES[name]
     spacing = 1 / math.sqrt(max(m["visible_ground_pts_m2"], 0.02))
-    return {
+    out = {
         "profile": name,
         "description": prof["descripcion"],
         "reasons": why,
@@ -246,6 +285,10 @@ def suggest(path: Path) -> dict[str, Any]:
         "recommended_dtm_resolution_m": recommend_resolution(spacing),
         "recommended_contour_interval_m": recommend_interval(m["relief_m"]),
     }
+    w = plausibility_warning(name, m)
+    if w:
+        out["warnings"] = [w]
+    return out
 
 
 def resolve(profile: str, path: Path, explicit: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
