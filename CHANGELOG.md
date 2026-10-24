@@ -6,6 +6,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Problema conocido de la v0.4.0 (H41, H42)
+
+- **Ruido abundante sin clasificar:** el perfil automático se elige ANTES de limpiar el ruido. Con mucho ruido bajo o alto puede elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF puede dar un MDT decenas de metros por debajo del suelo, **sin aviso** (H42; en E, −133 m en un punto). Con retornos inválidos (NumberOfReturns = 0), CSF aborta (H41).
+- **Mitigación hasta la v0.4.1:** `clean_noise` previo o un perfil explícito; revisa `*_confianza.tif` y la vista del MDT.
+
+### Validación
+
+- **Prueba independiente E, USGS 3DEP `IA_NorthCentral_2020_D20` (Iowa, llano), un solo uso con la v0.4.0 publicada:**
+  - NVA: 357 puntos, RMSEV1 **703,91 cm** frente a 3,74 del DEM del USGS. **NO CUMPLE** por 1 error grosero de la herramienta (NVA355, −133 m, H42). Sin NVA355: 3,54 cm (solo diagnóstico).
+  - VVA: 250 puntos, 6,21 frente a 6,92 cm, sin alarma.
+  - **3/610 puntos no evaluables (H41).**
+  - **H40 rechazado:** +0,17 cm en llano (IC 95 % [+0,06, +0,30]).
+  - «No certificable».
+- `bench/opendata.py`: proyecto E, lector del VA de USGS en .dbf y exclusión declarada de ventanas con registro de los puntos no evaluables.
+
 ## [0.4.0] - 2026-10-23
 
 Primeras medidas de exactitud ABSOLUTA con datos abiertos (ASPRS 2.ª ed., no certificables porque RMSEV2 es desconocido). USGS 3DEP: A (Cameron Peak) NVA 4,37 cm, B (Grand Teton) 6,23 y D (Hawái, prueba independiente de un solo uso con el código candidato `8f14646`) 6,98, frente a 4,94, 6,10 y 7,15 cm del DEM oficial del USGS. Sander DJI L2, informativo. Nubes DJI densas sin desbordar la memoria (H37) y 3,5× más rápido con DJI (H39: de 17,6 k a 61,6 k pts/s). Regresión al bit en las 5 teselas PNOA de la línea base `20261020_120850`.
