@@ -136,7 +136,9 @@ def _clean_sample(a: np.ndarray) -> np.ndarray:
     from . import pdal_engine as eng
     a = a.copy()                      # la muestra puede ser una vista del array del flujo
     noise.statistical(a, 8, 2.5)
-    return eng.run_anchored({"type": "filters.elm", "cell": 10.0}, a, 10.0, inplace=True)
+    a = eng.run_anchored({"type": "filters.elm", "cell": 10.0}, a, 10.0, inplace=True)
+    noise.gross_low(a)                # H42
+    return a
 
 
 def analyze(path: Path, arr: np.ndarray | None = None) -> dict[str, Any]:
