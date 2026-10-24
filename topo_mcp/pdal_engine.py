@@ -542,6 +542,39 @@ def _anchored_classes(stage: dict[str, Any], arr, cell: float, ci, rows=None):
     return cls
 
 
+def run_sanitized(stage: dict[str, Any], arr, inplace: bool = False):
+    """H41(a): filtro de clase (CSF) sobre una copia mínima: X, Y, Z, Classification, los retornos y las
+    dimensiones de su 'where', más un índice para devolver la clase a su punto en el orden original. En la
+    copia, ReturnNumber / NumberOfReturns = 0 mezclados con valores válidos se tratan como 1 (igual que H35 en
+    SMRF): CSF de PDAL abortaba con esa mezcla (USGS 3DEP, E). Los datos de la nube no se modifican. Sin
+    retornos 0, la clase resultante es la misma que con el array completo."""
+    import re
+
+    import numpy as np
+    names = arr.dtype.names
+    used = ["X", "Y", "Z", "Classification"] + [n for n in ("ReturnNumber", "NumberOfReturns") if n in names]
+    used += [n for n in names if n not in used and re.search(r"\b" + re.escape(n) + r"\b", str(stage.get("where", "")))]
+    small = np.empty(len(arr), dtype=[(n, arr.dtype[n]) for n in used] + [("TopoIdx", "u4")])
+    for n in used:
+        small[n] = arr[n]
+    small["TopoIdx"] = np.arange(len(arr), dtype="u4")
+    for dim in ("ReturnNumber", "NumberOfReturns"):
+        if dim in used:
+            zero = small[dim] == 0
+            if zero.any() and not zero.all():
+                small[dim][zero] = 1
+    out = run_on_array([stage], small)
+    del small
+    idx = out["TopoIdx"].astype(np.int64)
+    if len(out) != len(arr) or np.bincount(idx, minlength=len(arr)).max(initial=0) != 1:
+        raise ToolError(f"{stage.get('type')}: no se recuperaron todos los puntos de la copia mínima.")
+    cls = np.empty(len(arr), dtype=arr["Classification"].dtype)
+    cls[idx] = out["Classification"]
+    res = arr if inplace else arr.copy()
+    res["Classification"] = cls
+    return res
+
+
 # (ii-b, L-H33) SMRF de PDAL depende del TAMAÑO de su imagen: con la misma nube, recortar el borde cambia
 # puntos a cientos de metros. Se fija la imagen: el filtro se ejecuta siempre por teselas de una red ABSOLUTA
 # (lado CANONICAL["tile_m"], múltiplos en coordenadas del CRS) con un buffer de contexto, y cada punto toma

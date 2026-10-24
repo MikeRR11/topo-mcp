@@ -149,22 +149,35 @@ def test_fine_lattice_tiled_equals_full(tmp_path):
 
 
 def test_f3d_failure_leaves_no_partial_products(tmp_path, monkeypatch):
-    """Si una tesela falla, no queda ninguna nube ni MDT con nombre de producto final (ni temporales)."""
+    """Si F3d aborta, no queda ninguna nube ni MDT con nombre de producto final (ni temporales). Desde H41(a3) un
+    fallo de la CLASIFICACIÓN de una tesela ya no aborta (test_h41); abortan los demás fallos de una tesela (aquí, en
+    el MDT de la segunda) y que fallen todas las teselas."""
     src = make(tmp_path / "t.laz", seed=8)
     a = lasio.read(src); a["X"] += 400.0                                   # cruza la frontera de 500 m: 2 teselas
     f = tmp_path / "x.laz"; lasio.write_like(a, f, src)
-    real, calls = s.classify_ground, []
+
+    def no_partials():
+        left = sorted(p.name for p in (tmp_path / "topo_out").iterdir()) if (tmp_path / "topo_out").exists() else []
+        assert not [n for n in left if n.endswith((".laz", ".tif")) or n.endswith("_teselas_tmp")], left
+    real, calls = s._tin_h31_arrays, []
 
     def flaky(*args, **kw):
         calls.append(1)
         if len(calls) == 2:
             raise ToolError("fallo simulado en la segunda tesela")
         return real(*args, **kw)
-    monkeypatch.setattr(s, "classify_ground", flaky)
+    monkeypatch.setattr(s, "_tin_h31_arrays", flaky)
     with pytest.raises(ToolError, match="simulado"):
         s.process_terrain(str(f), resolution=1.0, contour_interval=2.0, tile_size_m=500)
-    left = sorted(p.name for p in (tmp_path / "topo_out").iterdir()) if (tmp_path / "topo_out").exists() else []
-    assert not [n for n in left if n.endswith((".laz", ".tif")) or n.endswith("_teselas_tmp")], left
+    no_partials()
+    monkeypatch.setattr(s, "_tin_h31_arrays", real)
+
+    def always(*args, **kw):
+        raise ToolError("fallo simulado en todas")
+    monkeypatch.setattr(s, "classify_ground", always)
+    with pytest.raises(ToolError, match="No quedó suelo.*simulado"):
+        s.process_terrain(str(f), resolution=1.0, contour_interval=2.0, tile_size_m=500)
+    no_partials()
 
 
 def test_canonical_choice_explicit_flow_header_and_near_threshold_warning():

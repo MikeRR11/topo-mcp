@@ -519,7 +519,6 @@ def classify_ground(path: str,
         _check_positive(cell=cell, window=window, threshold=threshold, slope=slope)
         stages.append({"type": "filters.pmf", "cell_size": cell, "slope": slope,
                        "max_window_size": window, "max_distance": threshold, "where": not_noise})
-    out = _out_cloud(p, f"suelo_{method}", output_format)
     if refine_ground:
         _check_positive(refine_cell=refine_cell, refine_threshold=refine_threshold, pit_threshold=pit_threshold)
     j.pipeline(stages)
@@ -538,6 +537,24 @@ def classify_ground(path: str,
         if reset_classes:
             c = arr["Classification"]
             arr["Classification"] = np.where((c != 7) & (c != 18), 1, c).astype(c.dtype)
+    fallback = None
+    if method == "csf":
+        # H41(a): CSF sobre una copia mínima con los retornos saneados. Si aun así falla, SMRF con los
+        # parámetros de «montana» (el SMRF más cercano) y aviso explícito: un fallo de CSF no tumba el flujo.
+        try:
+            arr = eng.run_sanitized(gstage, arr, inplace=True)
+        except ToolError as e:
+            fb = {k: profiles.PROFILES["montana"][k] for k in ("cell", "slope", "window", "threshold", "scalar")}
+            fallback = {"de": "csf", "a": "smrf/montana", "motivo": str(e)}
+            method = "smrf"
+            cell, slope, window, threshold, scalar = (fb["cell"], fb["slope"], fb["window"], fb["threshold"],
+                                                      fb["scalar"])
+            gp.update(method="smrf", **fb, fallback=fallback)
+            gstage = {"type": "filters.smrf", "cell": cell, "slope": slope, "window": window,
+                      "threshold": threshold, "scalar": scalar, "where": not_noise}
+            stages[-1] = gstage
+            j.warning(f"CSF falló ({e}); el suelo se clasificó con SMRF y los parámetros de «montana» (H41).")
+    out = _out_cloud(p, f"suelo_{method}", output_format)
     if method in ("smrf", "pmf"):
         # H33: rejilla de SMRF/PMF anclada a la red de su celda (centinelas; ver eng.run_anchored)
         c = arr["Classification"]
@@ -554,7 +571,6 @@ def classify_ground(path: str,
         arr = eng.run_canonical(gstage, arr, float(cell), float(window), cand, tile_m=canon_m, inplace=True)
     else:
         canon = {"tile_m": None, "source": f"no aplica ({method} no usa la red canónica)"}
-        arr = eng.run_on_array([gstage], arr)
     refine_info = None
     before = arr["Classification"].copy() if (refine_ground and nb_files) else None
     if refine_ground:
@@ -592,6 +608,10 @@ def classify_ground(path: str,
               "parameters": gp, "canonical": canon}
     if canon.get("warning"):
         result["warnings"] = [canon["warning"]]
+    if fallback:
+        result["fallback"] = fallback
+        result.setdefault("warnings", []).append(
+            f"CSF falló ({fallback['motivo']}); el suelo se clasificó con SMRF y los parámetros de «montana» (H41).")
     if profile_info:
         result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
     log_job("classify_ground", params, [p], [out], pipeline=stages,
@@ -884,7 +904,9 @@ def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -99
 
 def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: float,
                        max_interp_dist: float, grids: dict | None = None,
-                       unstable: Any = None) -> dict[str, Any]:
+                       unstable: Any = None, review_layers: list[dict] | None = None) -> dict[str, Any]:
+    """review_layers: [{"mask", "layer", "tipo", "aviso", "nodata"}] (H41: tesela fallida, NoData en su núcleo;
+    H42: ruido bajo a revisar). Con nodata=True las celdas quedan sin cota (nunca se interpolan) y sin confianza."""
     import numpy as np
     from scipy import ndimage
 
@@ -930,9 +952,15 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
             z[ok] = zf[ok]
             filled += int(ok.sum())
         z[mask] = nod
+        review_layers = [r for r in (review_layers or []) if r["mask"].any()]
+        forced = np.zeros_like(mask)
+        for r in review_layers:
+            if r.get("nodata"):
+                forced |= r["mask"]
+        z[forced] = nod
         ds.write(z, 1)
     conf = sibling_output(dtm, "confianza", ".tif")
-    dist = np.where(an["footprint"], an["dist"], -9999.0)
+    dist = np.where(an["footprint"] & ~forced, an["dist"], -9999.0)
     quality.write_raster(conf, dist, transform, crs)
     if unstable is not None:
         # Banda 2 (H31): 1 = TIN inestable (diagonal ambigua), 0 = estable
@@ -953,12 +981,15 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
         sr["labels"] = np.where(ul > 0, ul, sr["labels"])
         sr["zones"] = sr["zones"] + uz
         sr["stats"]["tin_inestable_poligonos"] = len(uz)
-    gaps_path = sibling_output(dtm, "huecos", ".gpkg") if (an["gaps"] or sr["zones"]) else None
+    gaps_path = sibling_output(dtm, "huecos", ".gpkg") if (an["gaps"] or sr["zones"] or review_layers) else None
     if gaps_path and an["gaps"]:
         quality.write_gaps_vector(gaps_path, an["labels"], an["gaps"], transform,
                                   crs.to_wkt() if crs else None)
     if gaps_path and sr["zones"]:
         quality.write_steep_review(gaps_path, sr["labels"], sr["zones"], transform, crs.to_wkt() if crs else None)
+    for r in review_layers:
+        quality.write_mask_layer(gaps_path, r["mask"], transform, crs.to_wkt() if crs else None, r["layer"],
+                                 r["tipo"], r["aviso"])
     j = progress.current()
     j.outputs([p for p in (conf, gaps_path) if p])
     stats = an["stats"]
@@ -967,6 +998,8 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
                   "gaps_vector": str(gaps_path) if gaps_path else None,
                   "masked_cells": int(mask.sum()), "filled_interpolated_cells": filled,
                   "interpolated_cells_left_empty": int((interp & (z == nod)).sum())})
+    for r in review_layers:
+        stats.setdefault("review_layers", {})[r["layer"]] = {"cells": int(r["mask"].sum()), "nodata": bool(r.get("nodata"))}
     stats["escarpe_revision"] = {**sr["stats"], "zonas_mayores": sorted(sr["zones"], key=lambda q: -q["area_m2"])[:10]}
     if sr["zones"]:
         stats["warnings"] = stats.get("warnings", []) + [
@@ -1452,6 +1485,9 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
     }
     if canon.get("warning"):
         summary.setdefault("warnings", []).append(canon["warning"])
+    for w_ in steps["ground"].get("warnings") or []:   # H41: CSF -> SMRF, teselas fallidas
+        if w_ not in summary.get("warnings", []):
+            summary.setdefault("warnings", []).append(w_)
     if "noise" in steps:
         summary["noise"] = {k: v for k, v in steps["noise"].items() if k != "pipeline"}
     log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],
@@ -1559,6 +1595,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         app = lasio.Appender(cloud_part, like=p)
         grids, cls_total, refine_tiles, params_used = None, {}, [], None
         unstable_g = np.zeros((h, w), bool)
+        failed_g = np.zeros((h, w), bool)
+        failed_tiles: list[dict] = []
+        tile_warnings: list[str] = []
         try:
             for k, (t, f, n) in enumerate(zip(tiles, files, npt)):
                 if n == 0:
@@ -1578,27 +1617,42 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         "y comprometida). No se ha escrito ningún producto. Libera memoria (cierra otras aplicaciones) y "
                         "repite; allow_large=True lo intenta igualmente.")
                 arr = lasio.read(f, dims=lasio.TILE_DIMS)   # H37 (palanca 2): solo las dimensiones que se usan
-                with eng.memory_scope(), eng.canonical_lattice(canon_m):
-                    if not use_existing:
-                        if remove_noise:
-                            kf = tdir / f"{f.stem}_knn.npy"
-                            md_k = np.load(kf) if kf.exists() else None
-                            arr, _, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
-                                                           origin=noise_origin, mean_d=md_k)
-                            del md_k
-                            kf.unlink(missing_ok=True)
-                        eng.keep_in_memory(f, arr, consumable=True)   # H37: classify_ground sin copia
-                        # allow_large=True: la memoria de la tesela ya se comprobó en el plan (check_tile_memory) y
-                        # su array ya está cargado; la guardia de la cabecera lo contaría dos veces (H37).
-                        with eng.memory_only_outputs():   # la nube de la tesela no se escribe: se usa de memoria
-                            g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method,
-                                                slope=slope, window=window, allow_unknown_crs=allow_unknown_crs,
-                                                allow_large=True)
-                        arr = eng.memory_array(g["output"])
-                        Path(g["output"]).unlink(missing_ok=True)
-                        params_used = g.get("parameters")
-                        refine_tiles.append({"tile": [t.i, t.j], **{q: (g.get("refine") or {}).get(q) for q in
-                                                                       ("ground_before", "ground_after")}})
+                try:
+                    with eng.memory_scope(), eng.canonical_lattice(canon_m):
+                        if not use_existing:
+                            if remove_noise:
+                                kf = tdir / f"{f.stem}_knn.npy"
+                                md_k = np.load(kf) if kf.exists() else None
+                                arr, _, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
+                                                               origin=noise_origin, mean_d=md_k)
+                                del md_k
+                                kf.unlink(missing_ok=True)
+                            eng.keep_in_memory(f, arr, consumable=True)   # H37: classify_ground sin copia
+                            # allow_large=True: la memoria de la tesela ya se comprobó en el plan (check_tile_memory) y
+                            # su array ya está cargado; la guardia de la cabecera lo contaría dos veces (H37).
+                            with eng.memory_only_outputs():   # la nube de la tesela no se escribe: se usa de memoria
+                                g = classify_ground(str(f), profile=suggestion["profile"], method=ground_method,
+                                                    slope=slope, window=window, allow_unknown_crs=allow_unknown_crs,
+                                                    allow_large=True)
+                            arr = eng.memory_array(g["output"])
+                            Path(g["output"]).unlink(missing_ok=True)
+                            params_used = g.get("parameters")
+                            refine_tiles.append({"tile": [t.i, t.j], **{q: (g.get("refine") or {}).get(q) for q in
+                                                                           ("ground_before", "ground_after")}})
+                            tile_warnings += [w_ for w_ in g.get("warnings") or [] if w_ not in tile_warnings]
+                except Exception as e:  # noqa: BLE001 - H41(a): una tesela mala no tumba el resto
+                    if isinstance(e, MemoryError):
+                        raise
+                    # La tesela queda sin suelo y su núcleo en NoData (no se interpola a través de ella); sus puntos
+                    # se entregan con la clase de entrada sin suelo (el ruido marcado en la nube se conserva).
+                    failed_tiles.append({"tile": [t.i, t.j], "error": str(e)})
+                    failed_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = True
+                    j.warning(f"Tesela {t.i},{t.j}: sin suelo por un fallo ({e}); su núcleo queda sin cota (H41).")
+                    arr = lasio.read(f, dims=lasio.TILE_DIMS)
+                    c_ = arr["Classification"]
+                    arr["Classification"] = np.where((c_ == 7) | (c_ == 18), c_, 1).astype(c_.dtype)
+                    kf = tdir / f"{f.stem}_knn.npy"
+                    kf.unlink(missing_ok=True)
                 # H37 (palanca 2): el núcleo se escribe releyendo la tesela por bloques con la clase calculada (todos
                 # los campos del original intactos); en memoria solo están las dimensiones mínimas.
                 app.copy_with_classes(f, arr["Classification"],
@@ -1635,19 +1689,29 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 f.unlink(missing_ok=True)
         finally:
             app.close()
+        if grids is None or grids["ground"].sum() == 0:
+            raise ToolError("No quedó suelo (clase 2) en ninguna tesela."
+                            + (f" Fallaron {len(failed_tiles)} teselas: {failed_tiles[0]['error']}" if failed_tiles else ""))
         # Todas las teselas terminaron: ahora sí, a sus nombres finales
         cloud_part.replace(out_cloud)
         dtm_part.replace(dtm)
     finally:
         shutil.rmtree(tdir, ignore_errors=True)   # si falló, se lleva también la nube y el MDT parciales
-    if grids is None or grids["ground"].sum() == 0:
-        raise ToolError("No quedó suelo (clase 2) en ninguna tesela.")
     labels = {f"{c} {eng.ASPRS_CLASSES.get(c, 'Usuario')}": v for c, v in sorted(cls_total.items())}
     steps["ground"] = {"output": str(out_cloud), "classes": labels, "parameters": params_used,
                        "refine_tiles": refine_tiles}
     j.step("MDT: relleno y control de huecos (global)", 0.82, until=0.85)
     filled = terrain.fill_nodata(dtm, 20)
-    gc = _apply_gap_control(out_cloud, dtm, "mask_large", 100.0, 5.0, grids=grids, unstable=unstable_g)
+    review = [{"mask": failed_g, "layer": "tesela_fallida", "tipo": "tesela_fallida", "nodata": True,
+               "aviso": "tesela sin suelo por un fallo de la clasificación: sin cota, no interpolada (H41)"}]
+    gc = _apply_gap_control(out_cloud, dtm, "mask_large", 100.0, 5.0, grids=grids, unstable=unstable_g,
+                            review_layers=review)
+    if failed_tiles:
+        steps["tiling"]["failed_tiles"] = failed_tiles
+        tile_warnings.append(f"{len(failed_tiles)} de {len(tiles)} teselas fallaron y quedan sin cota en su núcleo "
+                             "(capa tesela_fallida del GPKG de huecos, H41): "
+                             + "; ".join(f"{q['tile']}: {q['error']}" for q in failed_tiles))
+    steps["ground"]["warnings"] = tile_warnings
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",

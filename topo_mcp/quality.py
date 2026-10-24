@@ -597,6 +597,38 @@ def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transf
     return path
 
 
+def write_mask_layer(path: Path, mask: np.ndarray, transform, crs_wkt: str | None, layer_name: str,
+                     tipo: str, aviso: str) -> Path:
+    """Capa de polígonos de una máscara de celdas (H41: tesela fallida; H42: ruido bajo a revisar) en el GPKG
+    de huecos (se crea si no existe)."""
+    h, w = mask.shape
+    mem = gdal.GetDriverByName("MEM").Create("", w, h, 1, gdal.GDT_Int32)
+    mem.SetGeoTransform(transform.to_gdal())
+    if crs_wkt:
+        mem.SetProjection(crs_wkt)
+    band = mem.GetRasterBand(1)
+    band.WriteArray(mask.astype(np.int32))
+    band.SetNoDataValue(0)
+    srs = osr.SpatialReference()
+    if crs_wkt:
+        srs.ImportFromWkt(crs_wkt)
+    drv = ogr.GetDriverByName("GPKG")
+    ds = drv.Open(str(path), 1) if Path(path).exists() else drv.CreateDataSource(str(path))
+    layer = ds.CreateLayer(layer_name, srs, ogr.wkbPolygon)
+    layer.CreateField(ogr.FieldDefn("valor", ogr.OFTInteger))
+    gdal.Polygonize(band, band, layer, 0, [])
+    for name in ("tipo", "aviso"):
+        layer.CreateField(ogr.FieldDefn(name, ogr.OFTString))
+    layer.StartTransaction()
+    for f in list(layer):
+        f.SetField("tipo", tipo)
+        f.SetField("aviso", aviso)
+        layer.SetFeature(f)
+    layer.CommitTransaction()
+    ds = None
+    return path
+
+
 def _nan_filter(arr: np.ndarray, valid: np.ndarray, kind: str, size: float) -> np.ndarray:
     if kind == "gaussian":
         num = ndimage.gaussian_filter(np.where(valid, arr, 0.0), size, mode="nearest")
