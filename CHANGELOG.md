@@ -9,7 +9,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Problema conocido de la v0.4.0 (H41, H42)
 
 - **Ruido abundante sin clasificar:** el perfil automático se elige ANTES de limpiar el ruido. Con mucho ruido bajo o alto puede elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF puede dar un MDT decenas de metros por debajo del suelo, **sin aviso** (H42; en E, −133 m en un punto). Con retornos inválidos (NumberOfReturns = 0), CSF aborta (H41).
-- **Mitigación hasta la v0.4.1:** `clean_noise` previo o un perfil explícito; revisa `*_confianza.tif` y la vista del MDT.
+- **Mitigación con la v0.4.0:** `clean_noise` previo o un perfil explícito; revisa `*_confianza.tif` y la vista del MDT.
+
+### Corregido
+
+- **CSF robusto (H41a):** corre sobre una copia mínima con los retornos 0 mezclados tratados como 1 (como H35 en SMRF); si aun así falla, SMRF con los parámetros de «montana», aviso y `ground_parameters.fallback`. En F3d, una tesela que falla queda sin cota en su núcleo (no se interpola), en `tiling.failed_tiles`, en los avisos y en la capa `tesela_fallida`; el resto del lote sigue.
+- **Perfil tras limpiar el ruido (H41b):** `process_terrain` elige el perfil con el array ya limpio; sin él, `analyze` limpia su propia muestra. Aviso si un perfil de pendiente extrema llega con poco relieve. Métricas nuevas: `noise_pct`, `extent_min_m`.
+- **Ruido bajo grosero por componentes (H42-c):** celdas de 5 m con zmin > 20 m bajo su anillo exterior; una depresión con paredes (puntos a alturas intermedias en ≥ 50 % del perímetro) es real y no se toca; sin paredes es una capa fantasma y se marca como 7; los indecisos (borde, perímetro incompleto, más anchos que el buffer de F3d − anillo) no se marcan y se avisan. Puentes y cuevas («dos superficies»): aviso, sin marcar. La primera regla (7×7 con p10, `3003f29`) se sustituyó porque marcaba suelo bajo dosel (sintético de selva: 2582 puntos; D4: 921).
+- **Avisos:** W1 ruido marcado > 10 %; W2 posible ruido bajo tomado como suelo (capa `ruido_bajo_revision`); W3 todo lo que marca H42 (nº, %, caja y capa `ruido_bajo_marcado`); W4 suelo inverosímil (< 1 % o < 0,05 pts/m²); dos superficies (capa `dos_superficies`). Con W2 o W3, banda «revisión H42» al final de `*_confianza.tif` (1 = W2, 2 = W3, 3 = ambos); sin ellos, el archivo no cambia.
+
+### Problemas conocidos (residuos informados)
+
+- Capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): W2, MDT no corregido.
+- Depresión real sin ningún punto en sus paredes: se marca como ruido con W3 y su capa; hay que revisarla.
+- Ruido volumétrico masivo (> 50 %) sin clasificar: el suelo no se recupera; W4/W2 avisan (H43, v0.5).
 
 ### Validación
 

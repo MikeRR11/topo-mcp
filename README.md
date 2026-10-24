@@ -182,10 +182,12 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 
 ## Limitaciones conocidas
 
-- **Problema conocido de la v0.4.0, ruido abundante sin clasificar (H41, H42):** si la nube trae mucho ruido bajo o alto sin clasificar, el perfil automático se elige con ese ruido. Puede elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF puede producir un MDT **decenas de metros por debajo del suelo, sin aviso** (E: −133 m en un punto). Con retornos inválidos (NumberOfReturns = 0), CSF aborta. **Mitigación hasta la v0.4.1:**
-  - pasa `clean_noise` antes de clasificar, o fija un perfil explícito (`profile=...`);
-  - revisa `*_confianza.tif` y la vista del MDT;
-  - desconfía de un perfil `alta_montana` o `selva_densa` en terreno que sabes llano.
+- **Ruido abundante sin clasificar (H41, H42).** En la **v0.4.0** el perfil automático se elegía con ese ruido: podía elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF producía un MDT **decenas de metros por debajo del suelo, sin aviso** (E: −133 m en un punto); con retornos inválidos (NumberOfReturns = 0), CSF abortaba. Con la v0.4.0, pasa `clean_noise` antes de clasificar o fija el perfil (`profile=...`), y revisa `*_confianza.tif` y la vista.
+  - **Desde la versión en desarrollo:** el perfil se elige tras limpiar el ruido; CSF no aborta; el ruido bajo grosero se detecta por componentes juzgados por su anillo exterior (H42-c), y todo lo marcado o dudoso se avisa (W1-W4, capas en `*_huecos.gpkg` y banda «revisión H42» en `*_confianza.tif`).
+  - **Residuos informados:**
+    - capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): aviso W2, **MDT no corregido**;
+    - depresión real sin ningún punto en sus paredes (pozo, tajo): **se marca como ruido**, con aviso W3 y su capa: hay que revisarla;
+    - ruido volumétrico masivo (> 50 %) sin clasificar: **el suelo no se recupera**; avisa W4 (H43, previsto para la v0.5). Usa la clasificación de ruido del proveedor o fija el perfil.
 - **Memoria:** la limpieza, la clasificación y el MDT cargan la nube completa (unos 330 B por punto: 1 km² de PNOA son 4–5 GB, pero una nube de dron a 200 pts/m² serían unos 60 GB). Antes de leer, estas herramientas estiman la RAM con la cabecera y, si no cabe en la disponible, se niegan con las cifras y un tamaño de tesela sugerido: recorta (`clip`), reduce (`thin`) o usa `process_terrain`, que procesa **el mismo archivo por teselas automáticamente** cuando no cabe (`tiling='auto'`; el plan se decide al principio, con 50 m de buffer de contexto; `tile_size_m` fija el lado). Entrega una nube y un MDT continuos, como sin teselar. `allow_large=True` salta la comprobación.
 - **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
 - **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
@@ -206,7 +208,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
 - **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Las H en QGeoidCOL2023 (Res. IGAC 0515/2026) pueden diferir varios decímetros de las cotas niveladas del IGAC y de sus MDT oficiales, que están en datum Buenaventura: no se mezclan (H34; ver [fundamentos](docs/fundamentos.md)). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la batería automática (151 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
+- **Pruebas:** la batería automática (180 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
 
 ## Hoja de ruta
 
