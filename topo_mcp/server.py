@@ -274,7 +274,8 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
         j = progress.current()
         j.step("Leyendo la nube", 0.02)
         arr = eng.read_cloud(p)
-        arr, info, stages = _noise_statistical(arr, mean_k, multiplier, low_points, remove)
+        arr, info, stages = _noise_statistical(arr, mean_k, multiplier, low_points, remove,
+                                               max_width_m=_gross_low_width(eng.canonical_tile_m(eng.header_density(p))))
         info.pop("_gross_low_xy", None)
         out = _out_cloud(p, "limpia" if remove else "ruido", output_format)
         j.step("Escribiendo la nube", 0.75)
@@ -307,9 +308,17 @@ def clean_noise(path: str, method: Literal["statistical", "radius"] = "statistic
     return result
 
 
+def _gross_low_width(tile_m: float | None) -> float:
+    """H42-c: ancho máximo decidible de un componente = buffer mínimo de la red canónica − anillo. Es el mismo con y
+    sin teselado (el buffer de F3d nunca es menor), así que la decisión no depende del teselado (H38)."""
+    return noise.max_width_for(eng.canonical_buffer(0.0, tile_m))
+
+
 def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, remove: bool,
-                       threshold: float | None = None, origin: tuple[float, float] | None = None, mean_d=None):
-    """Ruido estadístico (+ ELM) sobre un array en memoria: (array, info, etapas PDAL)."""
+                       threshold: float | None = None, origin: tuple[float, float] | None = None, mean_d=None,
+                       max_width_m: float | None = None):
+    """Ruido estadístico (+ ELM + H42) sobre un array en memoria: (array, info, etapas PDAL). max_width_m: ancho
+    máximo de un componente de H42 decidible (_gross_low_width)."""
     j = progress.current()
     j.step("Ruido estadístico (paralelo)", 0.25)
     info = noise.statistical(arr, int(mean_k), float(multiplier), threshold=threshold, origin=origin, mean_d=mean_d)
@@ -319,10 +328,10 @@ def _noise_statistical(arr, mean_k: int, multiplier: float, low_points: bool, re
         arr = eng.run_anchored(stages[0], arr, 10.0, inplace=True)   # H33: rejilla de ELM anclada (H37: in situ)
         # H42: ruido bajo grosero (decenas de metros) que la estadística y ELM no ven si está agrupado
         j.step("Ruido bajo grosero (H42)", 0.65)
-        gl = noise.gross_low(arr)
+        gl = noise.gross_low(arr, max_width_m=max_width_m)
         info["_gross_low_xy"] = gl.pop("_xy", None)    # W3: posiciones de lo marcado (quien llama lo retira)
         info["gross_low"] = gl
-        stages.append({"type": "topo_mcp.noise.gross_low", **noise.GROSS_LOW})
+        stages.append({"type": "topo_mcp.noise.gross_low", **noise.GROSS_LOW, "max_width_m": gl["max_width_m"]})
     if remove:
         stages.append({"type": "filters.expression", "expression": "Classification != 7 && Classification != 18"})
         arr = eng.run_on_array(stages[-1:], arr)
@@ -1020,15 +1029,29 @@ W1_NOISE_PCT = 10.0   # H42 (DT): aviso de ruido masivo si 7 + 18 superan el 10 
 
 
 def _low_noise_review(dtm: Path, mask: Any, info: dict, gc: dict, marked_xy: Any = None,
-                      marked_info: dict | None = None) -> list[str]:
-    """H42, tras el MDT. W2: celdas con posible ruido bajo tomado como suelo (capa ruido_bajo_revision). W3: TODO lo que
-    gross_low marcó como ruido se declara (nº, %, caja y capa ruido_bajo_marcado), para que ningún borrado de terreno
-    real quede en silencio. Con W2 o W3, banda 3 «revisión H42» en _confianza (1 = W2, 2 = W3, 3 = ambos); sin ellos,
-    los productos no cambian. Devuelve los avisos."""
+                      marked_info: dict | None = None, two: Any = None) -> list[str]:
+    """H42, tras el MDT. W2: suelo muy por debajo del anillo en componentes indecisos o no resueltos (capa
+    ruido_bajo_revision). W3: TODO lo que gross_low marcó como ruido se declara (nº, %, caja y capa ruido_bajo_marcado),
+    para que ningún borrado de terreno real quede en silencio. Con W2 o W3, banda «revisión H42» al final de _confianza
+    (1 = W2, 2 = W3, 3 = ambos); sin ellos, _confianza no cambia. Dos superficies (puente, cueva, viaducto sobre una
+    depresión real con paredes): no se marca nada; aviso y capa dos_superficies. Devuelve los avisos."""
     import numpy as np
     from scipy import ndimage
     gc["low_noise_review"] = {**info, "cells": int(mask.sum())}
-    transform, w, h, crs = quality.grid_of_raster(dtm)
+    transform0, w0, h0, crs0 = quality.grid_of_raster(dtm)
+    warns0: list[str] = []
+    if two is not None and two.any():
+        gaps0 = Path(gc["gaps_vector"]) if gc.get("gaps_vector") else sibling_output(dtm, "huecos", ".gpkg")
+        quality.write_mask_layer(gaps0, two, transform0, crs0.to_wkt() if crs0 else None, "dos_superficies",
+                                 "dos_superficies", "dos superficies en la misma celda sobre una depresión con paredes "
+                                 "(puente, cueva, viaducto): no se marcó nada; revisa el MDT ahí (H42)")
+        gc["gaps_vector"] = str(gaps0)
+        warns0.append(f"Dos superficies separadas decenas de metros en {int(two.sum())} celdas del MDT, sobre una "
+                      "depresión con paredes (puente, cueva o viaducto): no se marcó nada como ruido. Revisa el MDT ahí "
+                      "(capa dos_superficies del GPKG de huecos, H42).")
+    if (two is None or not two.any()) and not mask.any() and not (marked_xy is not None and len(marked_xy)):
+        return warns0
+    transform, w, h, crs = transform0, w0, h0, crs0
     marked = np.zeros((h, w), bool)
     if marked_xy is not None and len(marked_xy):
         col = np.floor((marked_xy[:, 0] - transform.c) / transform.a).astype(np.int64)
@@ -1037,7 +1060,7 @@ def _low_noise_review(dtm: Path, mask: Any, info: dict, gc: dict, marked_xy: Any
         marked[row[ok], col[ok]] = True
         # zonas: celdas a ≤ 2,5 m de un punto marcado (los puntos sueltos forman polígonos legibles)
         marked = ndimage.binary_dilation(marked, iterations=max(1, int(np.ceil(2.5 / abs(transform.a)))))
-    warns: list[str] = []
+    warns: list[str] = warns0
     if not mask.any() and not marked.any():
         return warns
     gaps = Path(gc["gaps_vector"]) if gc.get("gaps_vector") else sibling_output(dtm, "huecos", ".gpkg")
@@ -1046,10 +1069,9 @@ def _low_noise_review(dtm: Path, mask: Any, info: dict, gc: dict, marked_xy: Any
         quality.write_mask_layer(gaps, mask, transform, wkt, "ruido_bajo_revision", "ruido_bajo_revision",
                                  "posible ruido bajo tomado como suelo (H42): revisar a mano")
         warns.append(f"Posible ruido bajo tomado como suelo en {int(mask.sum())} celdas del MDT "
-                     f"({info['ground_points_below_R']} puntos de suelo muy por debajo de la referencia local; "
-                     f"{info['dtm_cells_below_p10_all']} celdas del MDT bajo la referencia de todos los puntos): el MDT "
-                     "puede estar decenas de metros por debajo del terreno ahí. Revísalo (capa ruido_bajo_revision del "
-                     "GPKG de huecos, banda 3 de _confianza; H42).")
+                     f"({info['ground_points_below_ring']} puntos de suelo a más de 20 m bajo el terreno que los rodea, "
+                     "en zonas que H42 no pudo decidir): el MDT puede estar decenas de metros por debajo del terreno "
+                     "ahí. Revísalo (capa ruido_bajo_revision del GPKG de huecos, banda «revisión H42» de _confianza).")
     if marked.any():
         mi = marked_info or {}
         quality.write_mask_layer(gaps, marked, transform, wkt, "ruido_bajo_marcado", "ruido_bajo_marcado",
@@ -1522,7 +1544,8 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
         j.step("Limpieza de ruido", 0.02, until=0.18)
         # Mismo criterio y valores por defecto que clean_noise (statistical + ELM), en memoria
         t0 = time.time()
-        arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False)
+        gl_width = _gross_low_width(eng.current_canonical_tile() or eng.canonical_tile_m(eng.header_density(p)))
+        arr, info, nstages = _noise_statistical(arr, 8, 2.5, True, False, max_width_m=gl_width)
         gl_xy = info.pop("_gross_low_xy", None)
         # classify_ground lee de memoria la nube con el ruido marcado; se la cede (H37: sin copia)
         eng.keep_in_memory(p, arr, consumable=True)
@@ -1559,10 +1582,12 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
             arr_c = lasio.read(Path(cloud), dims=("X", "Y", "Z", "Classification"))
         with rasterio.open(dtm) as ds:
             z_d, T_d, nod_d = ds.read(1), ds.transform, ds.nodata if ds.nodata is not None else -9999.0
-        m_low, i_low = noise.low_review(arr_c, z_d, T_d, nod_d)
+        m_low, m_two, i_low = noise.low_review(arr_c, z_d, T_d, nod_d, max_width_m=_gross_low_width(
+            eng.current_canonical_tile() or eng.canonical_tile_m(eng.header_density(p))))
         del arr_c, z_d
         steps.setdefault("warnings", []).extend(_low_noise_review(
-            Path(dtm), m_low, i_low, gc, gl_xy, (steps.get("noise") or {}).get("statistical", {}).get("gross_low")))
+            Path(dtm), m_low, i_low, gc, gl_xy, (steps.get("noise") or {}).get("statistical", {}).get("gross_low"),
+            two=m_two))
     return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution,
                            contour_interval, contour_format, contour_smooth_px, min_closed_length)
 
@@ -1721,6 +1746,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         unstable_g = np.zeros((h, w), bool)
         failed_g = np.zeros((h, w), bool)
         lowrev_g = np.zeros((h, w), bool)          # W2 (H42)
+        two_g = np.zeros((h, w), bool)             # dos superficies (H42-c)
         gl_xy_tiles: list = []                      # W3 (H42): lo marcado por gross_low en cada núcleo
         gl_n_tiles = 0
         lowrev_info: dict[str, int] = {}
@@ -1752,7 +1778,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                                 kf = tdir / f"{f.stem}_knn.npy"
                                 md_k = np.load(kf) if kf.exists() else None
                                 arr, ninfo, _ = _noise_statistical(arr, 8, 2.5, True, False, threshold=noise_thr,
-                                                                   origin=noise_origin, mean_d=md_k)
+                                                                   origin=noise_origin, mean_d=md_k,
+                                                                   max_width_m=_gross_low_width(canon_m))
                                 xy_k = ninfo.pop("_gross_low_xy", None)
                                 if xy_k is not None:          # W3: solo lo marcado en el núcleo de la tesela
                                     xy_k = xy_k[_tiling.core_mask({"X": xy_k[:, 0], "Y": xy_k[:, 1]}, t, tiles)]
@@ -1798,7 +1825,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                                           transform, w, h, into=grids)
                 gpts = _ground_mod.tin_points(arr[arr["Classification"] == 2])
                 # W2 (H42): lo que necesita los puntos se calcula aquí, con la tesela y su buffer, antes de liberarla
-                low_prep = noise.low_review_prepare(arr[["X", "Y", "Z", "Classification"]])
+                low_prep = noise.low_review_prepare(arr[["X", "Y", "Z", "Classification"]],
+                                                    max_width_m=_gross_low_width(canon_m))
                 # H37: el TIN y H31 solo necesitan los puntos de suelo; la tesela y su núcleo se liberan antes
                 # (con nubes DJI, el pico de la tesela estaba en H31 con todo esto aún en memoria).
                 del arr, core_m, cc
@@ -1816,8 +1844,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     z, unst, _ = _tin_h31_arrays(gpts, z, tT, face, resolution, mesh=tin_pipe.meshes[0])
                     del tin_pipe
                     unstable_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = unst
-                    m_low, i_low = noise.low_review_apply(low_prep, z, tT, -9999.0)
+                    m_low, m_two, i_low = noise.low_review_apply(low_prep, z, tT, -9999.0)
                     lowrev_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] |= m_low
+                    two_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] |= m_two
                     for q_, v_ in i_low.items():
                         lowrev_info[q_] = lowrev_info.get(q_, 0) + v_
                     with rasterio.open(dtm_part, "r+") as ds:
@@ -1858,8 +1887,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         marked_info = {"marked": int(len(xy_all)), "pct": round(100 * len(xy_all) / max(nn_total, 1), 4),
                        "bbox": [round(float(v), 2) for v in (*xy_all.min(axis=0), *xy_all.max(axis=0))]}
     steps.setdefault("warnings", []).extend(_low_noise_review(
-        dtm, lowrev_g & ~failed_g, lowrev_info or {"ground_points_below_R": 0, "dtm_cells_below_p10_all": 0}, gc,
-        xy_all, marked_info))
+        dtm, lowrev_g & ~failed_g, lowrev_info or {"ground_points_below_ring": 0, "two_surfaces_cells": 0}, gc,
+        xy_all, marked_info, two=two_g & ~failed_g))
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",
