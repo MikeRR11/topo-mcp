@@ -6,51 +6,49 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
-### Problema conocido de la v0.4.0 (H41, H42)
+## [0.4.1] - 2026-10-26
 
-- **Ruido abundante sin clasificar:** el perfil automático se elige ANTES de limpiar el ruido. Con mucho ruido bajo o alto puede elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF puede dar un MDT decenas de metros por debajo del suelo, **sin aviso** (H42; en E, −133 m en un punto). Con retornos inválidos (NumberOfReturns = 0), CSF aborta (H41).
-- **Mitigación con la v0.4.0:** `clean_noise` previo o un perfil explícito; revisa `*_confianza.tif` y la vista del MDT.
+Corrige los dos errores silenciosos graves de la v0.4.0 con ruido sin clasificar: el perfil elegido con ruido (H41) y el ruido bajo grosero tomado como suelo (H42; en E, un MDT 133 m por debajo sin aviso). Avisos nuevos para todo lo marcado o dudoso. Prueba independiente F (USGS Iowa occidental): NVA 3,97 cm frente a 4,54 del DEM del USGS. **Se publica con dos dispensas del usuario, declaradas como problemas conocidos:** H45/H46 (dosel en gargantas, sin aviso) y H30 (ruido bajo somero).
 
 ### Corregido
 
-- **CSF robusto (H41a):** corre sobre una copia mínima con los retornos 0 mezclados tratados como 1 (como H35 en SMRF); si aun así falla, SMRF con los parámetros de «montana», aviso y `ground_parameters.fallback`. En F3d, una tesela que falla queda sin cota en su núcleo (no se interpola), en `tiling.failed_tiles`, en los avisos y en la capa `tesela_fallida`; el resto del lote sigue.
-- **Perfil tras limpiar el ruido (H41b):** `process_terrain` elige el perfil con el array ya limpio; sin él, `analyze` limpia su propia muestra. Aviso si un perfil de pendiente extrema llega con poco relieve. Métricas nuevas: `noise_pct`, `extent_min_m`.
-- **Ruido bajo grosero por componentes (H42-c):** celdas de 5 m con zmin > 20 m bajo su anillo exterior; una depresión con paredes (puntos a alturas intermedias en ≥ 50 % del perímetro) es real y no se toca; sin paredes es una capa fantasma y se marca como 7; los indecisos (borde, perímetro incompleto, más anchos que el buffer de F3d − anillo) no se marcan y se avisan. Puentes y cuevas («dos superficies»): aviso, sin marcar. La primera regla (7×7 con p10, `3003f29`) se sustituyó porque marcaba suelo bajo dosel (sintético de selva: 2582 puntos; D4: 921).
-- **Avisos:** W1 ruido marcado > 10 %; W2 posible ruido bajo tomado como suelo (capa `ruido_bajo_revision`); W3 todo lo que marca H42 (nº, %, caja y capa `ruido_bajo_marcado`); W4 suelo inverosímil (< 1 % o < 0,05 pts/m²); dos superficies (capa `dos_superficies`). Con W2 o W3, banda «revisión H42» al final de `*_confianza.tif` (1 = W2, 2 = W3, 3 = ambos); sin ellos, el archivo no cambia.
+- **CSF robusto (H41a):** corre sobre una copia mínima con los retornos 0 mezclados tratados como 1 (como H35 en SMRF); si aun así falla, SMRF con los parámetros de «montana», aviso y `ground_parameters.fallback`. En F3d, una tesela que falla queda sin cota en su núcleo (no se interpola), en `tiling.failed_tiles`, en los avisos y en la capa `tesela_fallida`; el resto del lote sigue. Validado de forma sintética (F no tiene retornos inválidos).
+- **Perfil tras limpiar el ruido (H41b):** `process_terrain` elige el perfil con el array ya limpio; sin él, `analyze` limpia su propia muestra. Aviso si un perfil de pendiente extrema llega con poco relieve. Métricas nuevas: `noise_pct`, `extent_min_m`. **Validado con datos naturales en F:** las 9 ventanas en las que la v0.4.0 elegía `alta_montana` (CSF) por ruido bajo pasan a llano u ondulado, y 10 de las 11 discrepantes coinciden con el perfil de la nube sin ruido.
+- **Ruido bajo grosero por componentes (H42-c):** celdas de 5 m con zmin > 20 m bajo su anillo exterior; una depresión con paredes (puntos a alturas intermedias en ≥ 50 % del perímetro) es real y no se toca; sin paredes es una capa fantasma y se marca como 7; los indecisos (borde, perímetro incompleto, más anchos que el buffer de F3d − anillo) no se marcan y se avisan. La primera regla (7×7 con p10, `3003f29`) se sustituyó porque marcaba suelo bajo dosel (sintético de selva: 2582 puntos; D4: 921).
 
 ### Añadido
 
+- **Avisos:** W1 ruido marcado > 10 %; W2 posible ruido bajo tomado como suelo (capa `ruido_bajo_revision`); W3 todo lo que marca H42 (nº, %, caja y capa `ruido_bajo_marcado`); W4 suelo inverosímil (< 1 % o < 0,05 pts/m²); dos superficies, para puentes y cuevas sobre una depresión real (capa `dos_superficies`, sin marcar nada).
+- **Banda «revisión H42»** al final de `*_confianza.tif` (1 = W2, 2 = W3, 3 = ambos), solo cuando hay W2 o W3; sin ellos, el archivo no cambia.
 - **Capa `depresiones_profundas`** (solo salida, no cambia clases ni MDT): las depresiones de más de 20 m que H42-c juzga reales, con su línea en el resultado (número, profundidad y fracción de paredes). El ruido volumétrico puede pasar por «paredes» (D4 166: un componente de ruido del USGS sin ningún aviso); ahora nunca queda en silencio.
+- `bench/opendata.py`: proyectos E y F (F en dos husos, F14 y F15), lector del VA del USGS en .dbf y exclusión declarada de ventanas con registro de los puntos no evaluables.
 
-### Validación (regresión del candidato, sin exactitud)
+### Validación
 
-- **PNOA, frente a la base `20261020_120850`:** 4515, 4667, 4614 y 300-4610 al bit. 4512: los 11 puntos de ruido bajo del CNIG pasan a 7 y, por H44, cambian 9314 clases en las 3 teselas canónicas cuya entrada los contiene (y 1 punto a 0,94 m de su frontera, por el refinado). MDT en celdas medidas: 2496 de 734 522 distintas, |Δ| mediana 0,025 m, p95 0,26, máx 2,83. Ninguna métrica de suelo frente al CNIG empeora más de 0,05 pp; tipo I 16,06 → 16,05 %, RMSE del MDT 0,1994 → 0,1989 m.
-- **A y B:** MDT de todas las ventanas al bit.
-- **D (gastado; no se miró ninguna exactitud):** al bit salvo las 8 ventanas de D4 con ruido del USGS marcado (409 puntos, todos 7 del proveedor) y las 3 con cambio de perfil (D4 142 y 223, D5 326: montana o llano → ondulado, al limpiar el ruido antes de medir la pendiente).
-- **Conteo previo:** H42-c marca 420 puntos en PNOA, A, B y D; los 420 son ruido para el proveedor (CNIG o USGS); 0 de otra clase.
-- **Nueva línea base oficial:** `bench/results/20261026_095616_actual.json` (código `4ea1417`, árbol limpio), SHA256 `f2071bbc2d00336e6d940d90ec80451f6d168509062308a98570ebc93dfc4651`.
+- **Prueba independiente F, USGS 3DEP `IA_WesternIA_2020_D21`** (Iowa occidental, dos husos UTM; un solo uso con el código `cd7b297`; 390 ventanas de 150 m):
+  - NVA: 232 puntos, RMSEV1 **3,97 cm** (sesgo −0,04) frente a 4,54 del DEM del USGS. VVA: 162 puntos, **7,90 cm** (sesgo +2,50) frente a 8,63, sin alarma. Cumple los criterios 1, 2, 3 y 5.
+  - 1 error grosero en la VVA (VVA1410, +48 cm), de los datos: la nube del USGS da +65 y su DEM +59. Se lista y no se elimina.
+  - VVA1515: no evaluable (sin nube). «No certificable» (RMSEV2 desconocido).
+  - 0 abortos; H41b validado (ver «Corregido»). Criterio de ruido (e'): 28 celdas con ruido bajo somero tomado como suelo (H30), idéntico a la v0.4.0; **dispensado por el usuario**.
+- **Prueba independiente E, USGS 3DEP `IA_NorthCentral_2020_D20`** (Iowa, llano), un solo uso **con la v0.4.0 publicada**: NVA 357 puntos, RMSEV1 **703,91 cm** frente a 3,74 del DEM: **NO CUMPLE** por 1 error grosero de la herramienta (NVA355, −133 m, H42, corregido en esta versión). Sin NVA355: 3,54 cm (solo diagnóstico). VVA 6,21 frente a 6,92 cm. 3/610 puntos no evaluables (H41). **H40 rechazado:** +0,17 cm en llano (IC 95 % [+0,06, +0,30]).
+- **Prueba de estrés G, USGS Hawái 2017** (6 ventanas de 500 m, sin exactitud): H42-c marca 17 puntos, todos ruido del proveedor. El criterio «ningún error > 20 m sin aviso» no se cumple en G5 por H45/H46 (ver «Problemas conocidos»); **dispensado por el usuario**.
+- **Regresión del candidato (sin exactitud):**
+  - PNOA, frente a la base `20261020_120850`: 4515, 4667, 4614 y 300-4610 al bit. En 4512, los 11 puntos de ruido bajo del CNIG pasan a 7 y, por H44, cambian 9314 clases en las 3 teselas canónicas cuya entrada los contiene. Ninguna métrica de suelo frente al CNIG empeora más de 0,05 pp (tipo I 16,06 → 16,05 %; RMSE del MDT 0,1994 → 0,1989 m).
+  - A y B: MDT de todas las ventanas al bit. D (gastado; sin mirar su exactitud): al bit salvo las 8 ventanas de D4 con ruido del USGS marcado y las 3 con cambio de perfil.
+  - Conteo previo: H42-c marca 420 puntos en PNOA, A, B y D; los 420 son ruido para el proveedor (CNIG o USGS).
+  - **Nueva línea base oficial:** `bench/results/20261026_095616_actual.json` (código `4ea1417`, árbol limpio), SHA256 `f2071bbc2d00336e6d940d90ec80451f6d168509062308a98570ebc93dfc4651`.
 
-### Problemas conocidos (residuos informados)
+### Problemas conocidos
 
 - **Gargantas y cañadas con dosel denso (H45/H46, SIN aviso; v0.5, prioridad 1):** la limpieza de ruido y el refinado pueden borrar el poco suelo que penetra, y el MDT puede seguir el dosel 20–40 m por encima, sin aviso y con las celdas como «medidas».
   - En G5 (Wailuku, Hawái 2017): 7327 celdas > 20 m sin aviso, mediana +24,3 m. En sus celdas con error > 5 m, de 598 puntos de suelo del proveedor: 211 los marca la estadística, 288 el test de pozos del refinado, y solo 10 quedan como suelo. La v0.4.0 tiene el mismo error.
   - Mitigación: revisar perfiles o la clase de suelo del proveedor, y comparar con un MDT oficial.
-  - El umbral de la prueba G se dispensó por decisión del usuario para esta limitación.
-- **Sensibilidad de SMRF a la entrada (H44, abierto):** cambios mínimos de la entrada pueden cambiar el MDT de la tesela canónica que los contiene; en PNOA 4512, mediana 3 cm, máx 2,8 m.
-
+  - **El umbral de la prueba G se dispensó por decisión del usuario** para esta limitación.
+- **Ruido bajo somero (H30):** puede entrar como suelo y dejar pozos de 1–4 m. En F: 28 celdas en 12 de 390 ventanas, idéntico a la v0.4.0. **El criterio (e') de F se dispensó por decisión del usuario.**
+- **Sensibilidad de SMRF a la entrada (H44, abierto):** cambios mínimos de la entrada pueden cambiar el MDT de la tesela canónica que los contiene; en PNOA 4512, mediana 3 cm, máx 2,8 m; en F, quitar 4 puntos de ruido cambió el MDT hasta 8,1 m.
+- **Ruido volumétrico masivo** (> 50 %) sin clasificar: el suelo no se recupera; W4/W2 avisan (H43, v0.5).
 - Capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): W2, MDT no corregido.
 - Depresión real sin ningún punto en sus paredes: se marca como ruido con W3 y su capa; hay que revisarla.
-- Ruido volumétrico masivo (> 50 %) sin clasificar: el suelo no se recupera; W4/W2 avisan (H43, v0.5).
-
-### Validación
-
-- **Prueba independiente E, USGS 3DEP `IA_NorthCentral_2020_D20` (Iowa, llano), un solo uso con la v0.4.0 publicada:**
-  - NVA: 357 puntos, RMSEV1 **703,91 cm** frente a 3,74 del DEM del USGS. **NO CUMPLE** por 1 error grosero de la herramienta (NVA355, −133 m, H42). Sin NVA355: 3,54 cm (solo diagnóstico).
-  - VVA: 250 puntos, 6,21 frente a 6,92 cm, sin alarma.
-  - **3/610 puntos no evaluables (H41).**
-  - **H40 rechazado:** +0,17 cm en llano (IC 95 % [+0,06, +0,30]).
-  - «No certificable».
-- `bench/opendata.py`: proyecto E, lector del VA de USGS en .dbf y exclusión declarada de ventanas con registro de los puntos no evaluables.
 
 ## [0.4.0] - 2026-10-23
 
