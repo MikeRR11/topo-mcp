@@ -174,8 +174,13 @@ def _no_h42_effect(tmp_path, x, y, z, monkeypatch, name, allow=()):
 @pytest.mark.parametrize("width,aligned", [(15.0, False), (5.0, True)])
 def test_t7_real_ravine_with_walls_is_not_marked(tmp_path, monkeypatch, width, aligned):
     """T7 / T7c: quebrada real de 40 m de fondo (15 m, o 5 m alineada con la red) CON paredes muestreadas: componente
-    real, 0 puntos marcados, sin avisos y el MDT igual al bit que sin H42."""
-    _no_h42_effect(tmp_path, *_ravine(np.random.default_rng(4), width, aligned, True), monkeypatch, "q")
+    real, 0 puntos marcados, sin W2/W3 y el MDT igual al bit que sin H42. Sale en la capa depresiones_profundas, con su
+    línea en el resultado (solo salida)."""
+    r = _no_h42_effect(tmp_path, *_ravine(np.random.default_rng(4), width, aligned, True), monkeypatch, "q")
+    assert _warn(r, "depresiones de más de 20 m juzgadas reales")
+    deep = r["gap_control"]["low_noise_review"]["deep_depressions"]
+    assert deep and all(30 < d["depth_m"] < 45 and d["walls_frac"] >= 0.5 for d in deep)
+    assert ogr.Open(r["gap_control"]["gaps_vector"]).GetLayerByName("depresiones_profundas").GetFeatureCount() >= 1
 
 
 def test_t7c_ravine_without_walls_is_never_deleted_silently(tmp_path):
@@ -238,13 +243,14 @@ def test_t10_colombian_rainforest_is_untouched(tmp_path):
     x, y, z = (np.concatenate([q[i] for q in parts]) for i in range(3))
     r = _terrain(_write(tmp_path / "t.laz", x, y, z))
     assert r["noise"]["statistical"]["gross_low"]["marked"] == 0
-    assert not _warn(r, "Posible ruido bajo") and not _warn(r, "H42 marcó")
+    assert not _warn(r, "Posible ruido bajo") and not _warn(r, "H42 marcó") and not _warn(r, "depresiones de más")
 
 
 def test_t9_clean_mountain_is_untouched(tmp_path, monkeypatch):
     """T9: montaña limpia (60 % con ondas de 15 m): 0 marcados, sin avisos."""
-    _no_h42_effect(tmp_path, *_ground(np.random.default_rng(13),
-                                      zf=lambda x, y: 300 + 0.6 * (x - X0) + 15 * np.sin((y - Y0) / 12)), monkeypatch, "m")
+    r = _no_h42_effect(tmp_path, *_ground(np.random.default_rng(13),
+                                          zf=lambda x, y: 300 + 0.6 * (x - X0) + 15 * np.sin((y - Y0) / 12)), monkeypatch, "m")
+    assert not _warn(r, "depresiones de más") and not r["gap_control"]["low_noise_review"]["deep_depressions"]
 
 
 def test_t13_volumetric_noise_under_whole_window_is_not_silent(tmp_path):

@@ -1029,7 +1029,7 @@ W1_NOISE_PCT = 10.0   # H42 (DT): aviso de ruido masivo si 7 + 18 superan el 10 
 
 
 def _low_noise_review(dtm: Path, mask: Any, info: dict, gc: dict, marked_xy: Any = None,
-                      marked_info: dict | None = None, two: Any = None) -> list[str]:
+                      marked_info: dict | None = None, two: Any = None, deep: Any = None) -> list[str]:
     """H42, tras el MDT. W2: suelo muy por debajo del anillo en componentes indecisos o no resueltos (capa
     ruido_bajo_revision). W3: TODO lo que gross_low marcó como ruido se declara (nº, %, caja y capa ruido_bajo_marcado),
     para que ningún borrado de terreno real quede en silencio. Con W2 o W3, banda «revisión H42» al final de _confianza
@@ -1049,6 +1049,25 @@ def _low_noise_review(dtm: Path, mask: Any, info: dict, gc: dict, marked_xy: Any
         warns0.append(f"Dos superficies separadas decenas de metros en {int(two.sum())} celdas del MDT, sobre una "
                       "depresión con paredes (puente, cueva o viaducto): no se marcó nada como ruido. Revisa el MDT ahí "
                       "(capa dos_superficies del GPKG de huecos, H42).")
+    if deep is not None and deep.any():
+        # Depresiones reales de más de 20 m (solo salida: no cambia clases ni MDT). Un componente juzgado «real» puede
+        # ser ruido volumétrico que llena la banda intermedia (H43); nunca queda en silencio.
+        from scipy import ndimage as _nd
+        dd = info.get("deep_depressions") or []
+        n_dep = int(_nd.label(deep, np.ones((3, 3), bool))[1])
+        gaps0 = Path(gc["gaps_vector"]) if gc.get("gaps_vector") else sibling_output(dtm, "huecos", ".gpkg")
+        quality.write_mask_layer(gaps0, deep, transform0, crs0.to_wkt() if crs0 else None, "depresiones_profundas",
+                                 "depresion_profunda", "depresión de más de 20 m con paredes, juzgada real (H42-c): no se "
+                                 "marcó nada; si no esperabas una depresión ahí, puede ser ruido volumétrico (H43)")
+        gc["gaps_vector"] = str(gaps0)
+        depths = [d["depth_m"] for d in dd]
+        walls = [d["walls_frac"] for d in dd if d.get("walls_frac") is not None]
+        warns0.append(f"{n_dep} depresiones de más de 20 m juzgadas reales"
+                      + (f" (profundidad {min(depths):g}-{max(depths):g} m" if depths else "")
+                      + (f"; paredes en el {100 * min(walls):.0f}-{100 * max(walls):.0f} % del perímetro)" if walls else
+                         (")" if depths else ""))
+                      + ": no se marcó nada. Revísalas si no esperabas una depresión ahí: puede ser ruido volumétrico "
+                      "(capa depresiones_profundas del GPKG de huecos, H42-c/H43).")
     if (two is None or not two.any()) and not mask.any() and not (marked_xy is not None and len(marked_xy)):
         return warns0
     transform, w, h, crs = transform0, w0, h0, crs0
@@ -1585,9 +1604,10 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
         m_low, m_two, i_low = noise.low_review(arr_c, z_d, T_d, nod_d, max_width_m=_gross_low_width(
             eng.current_canonical_tile() or eng.canonical_tile_m(eng.header_density(p))))
         del arr_c, z_d
+        m_deep = i_low.pop("_deep_mask")
         steps.setdefault("warnings", []).extend(_low_noise_review(
             Path(dtm), m_low, i_low, gc, gl_xy, (steps.get("noise") or {}).get("statistical", {}).get("gross_low"),
-            two=m_two))
+            two=m_two, deep=m_deep))
     return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution,
                            contour_interval, contour_format, contour_smooth_px, min_closed_length)
 
@@ -1747,6 +1767,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         failed_g = np.zeros((h, w), bool)
         lowrev_g = np.zeros((h, w), bool)          # W2 (H42)
         two_g = np.zeros((h, w), bool)             # dos superficies (H42-c)
+        deep_g = np.zeros((h, w), bool)            # depresiones reales > 20 m (solo salida)
+        deep_l: set = set()
         gl_xy_tiles: list = []                      # W3 (H42): lo marcado por gross_low en cada núcleo
         gl_n_tiles = 0
         lowrev_info: dict[str, int] = {}
@@ -1847,6 +1869,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                     m_low, m_two, i_low = noise.low_review_apply(low_prep, z, tT, -9999.0)
                     lowrev_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] |= m_low
                     two_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] |= m_two
+                    deep_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] |= i_low.pop("_deep_mask")
+                    for d_ in i_low.pop("deep_depressions"):
+                        deep_l.add((d_["depth_m"], d_["walls_frac"]))
                     for q_, v_ in i_low.items():
                         lowrev_info[q_] = lowrev_info.get(q_, 0) + v_
                     with rasterio.open(dtm_part, "r+") as ds:
@@ -1886,9 +1911,11 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     if xy_all is not None and len(xy_all):
         marked_info = {"marked": int(len(xy_all)), "pct": round(100 * len(xy_all) / max(nn_total, 1), 4),
                        "bbox": [round(float(v), 2) for v in (*xy_all.min(axis=0), *xy_all.max(axis=0))]}
+    review_info = {**(lowrev_info or {"ground_points_below_ring": 0, "two_surfaces_cells": 0}),
+                   "deep_depressions": [{"depth_m": a_, "walls_frac": b_} for a_, b_ in sorted(deep_l)]}
     steps.setdefault("warnings", []).extend(_low_noise_review(
-        dtm, lowrev_g & ~failed_g, lowrev_info or {"ground_points_below_ring": 0, "two_surfaces_cells": 0}, gc,
-        xy_all, marked_info, two=two_g & ~failed_g))
+        dtm, lowrev_g & ~failed_g, review_info, gc, xy_all, marked_info, two=two_g & ~failed_g,
+        deep=deep_g & ~failed_g))
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",

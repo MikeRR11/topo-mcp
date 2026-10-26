@@ -307,15 +307,20 @@ def low_review_prepare(arr: np.ndarray, p: dict | None = None, max_width_m: floa
     x, y, z = arr["X"][nn], arr["Y"][nn], arr["Z"][nn]
     ground = c[nn] == 2
     low = np.zeros(nn.sum(), bool)
-    two_xy = []
+    two_xy, deep = [], []
     for k in comps:
         if k["status"] in ("indeciso", "fantasma"):
             low |= k["cells"].ravel()[g.key] & ground & (z < k["R"] - p["depth_m"])
         if k["status"] == "real" and k.get("two_surfaces"):
             tc = k["two_cells"].ravel()[g.key]
             two_xy.append(np.c_[x[tc], y[tc]])
+        if k["status"] == "real" and np.isfinite(k["R"]):
+            # depresión real de más de depth (solo salida): esquina SO de sus celdas, profundidad y paredes
+            ys, xs = np.nonzero(k["cells"])
+            deep.append({"corners": np.c_[g.x0 + xs * g.cell, g.y0 + ys * g.cell], "cell": g.cell,
+                         "depth_m": round(float(k["R"] - k["level"]), 1), "walls_frac": k.get("walls_frac")})
     return {"low_x": x[low].copy(), "low_y": y[low].copy(),
-            "two_xy": np.concatenate(two_xy) if two_xy else np.empty((0, 2)),
+            "two_xy": np.concatenate(two_xy) if two_xy else np.empty((0, 2)), "deep": deep,
             "components": {s_: sum(k["status"] == s_ for k in comps) for s_ in ("fantasma", "real", "indeciso")}}
 
 
@@ -329,15 +334,27 @@ def _cells_of(xy_x, xy_y, transform, hh, ww) -> np.ndarray:
 
 
 def low_review_apply(prep: dict | None, z_dtm: np.ndarray, transform, nodata: float):
-    """Sobre una ventana del MDT: (máscara W2, máscara de dos superficies, conteos)."""
+    """Sobre una ventana del MDT: (máscara W2, máscara de dos superficies, conteos). En los conteos, '_deep_mask' (celdas
+    de las depresiones reales de más de depth, solo salida) y 'deep_depressions' (profundidad y paredes de cada una que
+    toca la ventana); quien llama retira '_deep_mask'."""
     hh, ww = z_dtm.shape
-    info = {"ground_points_below_ring": 0, "two_surfaces_cells": 0}
+    info = {"ground_points_below_ring": 0, "two_surfaces_cells": 0, "deep_depressions": [],
+            "_deep_mask": np.zeros((hh, ww), bool)}
     if prep is None:
         return np.zeros((hh, ww), bool), np.zeros((hh, ww), bool), info
     w2 = _cells_of(prep["low_x"], prep["low_y"], transform, hh, ww)
     two = _cells_of(prep["two_xy"][:, 0], prep["two_xy"][:, 1], transform, hh, ww)
     info["ground_points_below_ring"] = int(len(prep["low_x"]))
     info["two_surfaces_cells"] = int(two.sum())
+    for d in prep.get("deep", []):
+        m = np.zeros((hh, ww), bool)
+        for x0, y0 in d["corners"]:      # celdas del MDT cuyo centro cae en la celda de 5 m
+            c0 = int(np.ceil((x0 - transform.c) / transform.a - 0.5)); c1 = int(np.ceil((x0 + d["cell"] - transform.c) / transform.a - 0.5))
+            r0 = int(np.ceil((y0 + d["cell"] - transform.f) / transform.e - 0.5)); r1 = int(np.ceil((y0 - transform.f) / transform.e - 0.5))
+            m[max(r0, 0):max(min(r1, hh), 0), max(c0, 0):max(min(c1, ww), 0)] = True
+        if m.any():
+            info["_deep_mask"] |= m
+            info["deep_depressions"].append({"depth_m": d["depth_m"], "walls_frac": d["walls_frac"], "cells": int(m.sum())})
     return w2, two, info
 
 
