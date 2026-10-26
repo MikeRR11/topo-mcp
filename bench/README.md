@@ -497,7 +497,9 @@ Criterios declarados:
 
 ## (ii-b): SMRF por teselas canónicas y TIN con posición general (resuelve L-H33)
 
-**Línea base OFICIAL:** `results/20261020_120850_actual.json`, código `647bfce` con el árbol limpio, SHA256 `61a6b3b7c03925b14feeec4adb71d72c2c4240016bf88986fa5bc11e45918257`. Deltas frente a `153724` (el criterio 2 se reevaluó sobre esta base y CUMPLE):
+**Línea base OFICIAL (desde el candidato v0.4.1, 2026-10-26):** `results/20261026_095616_actual.json`, código `4ea1417` con el árbol limpio, SHA256 `f2071bbc2d00336e6d940d90ec80451f6d168509062308a98570ebc93dfc4651`. Frente a la anterior (`20261020_120850`): 4515, 4667, 4614 y 300-4610 al bit; en 4512, H42-c marca 11 puntos de ruido bajo del CNIG y, por la sensibilidad de SMRF a la entrada de su tesela canónica (H44), cambian 9314 clases en 3 teselas canónicas, sin empeorar ninguna métrica de suelo más de 0,05 pp (tipo I 16,06 → 16,05 %; RMSE del MDT 0,1994 → 0,1989 m).
+
+**Línea base anterior:** `results/20261020_120850_actual.json`, código `647bfce` con el árbol limpio, SHA256 `61a6b3b7c03925b14feeec4adb71d72c2c4240016bf88986fa5bc11e45918257`. Deltas frente a `153724` (el criterio 2 se reevaluó sobre esta base y CUMPLE):
 
 | Tesela | Tipo I | Tipo II | Kappa | Veto (límite) | Medidas p95 | Interpoladas p95 (mismas celdas) |
 |---|---|---|---|---|---|---|

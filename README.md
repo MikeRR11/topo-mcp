@@ -114,11 +114,11 @@ topo-mcp/
 
 Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por defecto (`clean_noise` → `classify_ground` → `create_surface`). Detalle y método en [`bench/README.md`](bench/README.md).
 
-**Calibración** (línea base oficial `bench/results/20261020_120850_actual.json`):
+**Calibración** (línea base oficial `bench/results/20261026_095616_actual.json`, candidato v0.4.1; en 4512 cambia por H42-c y H44, el resto al bit frente a `20261020_120850`):
 
 | Tesela PNOA | Terreno (perfil) | Kappa | Tipo I | Tipo II | MDT, celdas medidas p95 | MDT, celdas interpoladas p95 |
 |---|---|---|---|---|---|---|
-| 260-4512 (Cataluña 2021) | montaña con bosque (`montana`) | 0,833 | 16,1 % | 2,8 % | 0,170 m | 0,619 m |
+| 260-4512 (Cataluña 2021) | montaña con bosque (`montana`) | 0,834 | 16,1 % | 2,8 % | 0,170 m | 0,619 m |
 | 260-4515 (Cataluña 2021) | montaña con bosque (`montana`) | 0,867 | 13,5 % | 2,0 % | 0,167 m | 1,306 m |
 | 714-4667 (Aragón 2023) | periurbano llano (`llano`) | 0,768 | 5,4 % | 1,1 % | 0,032 m | 0,538 m |
 | 671-4614 (Aragón 2023) | periurbano llano (`llano`) | 0,787 | 10,6 % | 1,0 % | 0,044 m | 0,638 m |
@@ -188,6 +188,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
     - capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): aviso W2, **MDT no corregido**;
     - depresión real sin ningún punto en sus paredes (pozo, tajo): **se marca como ruido**, con aviso W3 y su capa: hay que revisarla;
     - ruido volumétrico masivo (> 50 %) sin clasificar: **el suelo no se recupera**; avisa W4 (H43, previsto para la v0.5). Usa la clasificación de ruido del proveedor o fija el perfil.
+    - el ruido volumétrico puede ocupar las alturas intermedias y hacerse pasar por las paredes de una depresión real: no se marca nada, pero toda depresión de más de 20 m juzgada real sale en la capa `depresiones_profundas` del GPKG de huecos, con su línea en el resultado (número, profundidad y fracción de paredes). Revísala si no esperabas una depresión ahí.
 - **Memoria:** la limpieza, la clasificación y el MDT cargan la nube completa (unos 330 B por punto: 1 km² de PNOA son 4–5 GB, pero una nube de dron a 200 pts/m² serían unos 60 GB). Antes de leer, estas herramientas estiman la RAM con la cabecera y, si no cabe en la disponible, se niegan con las cifras y un tamaño de tesela sugerido: recorta (`clip`), reduce (`thin`) o usa `process_terrain`, que procesa **el mismo archivo por teselas automáticamente** cuando no cabe (`tiling='auto'`; el plan se decide al principio, con 50 m de buffer de contexto; `tile_size_m` fija el lado). Entrega una nube y un MDT continuos, como sin teselar. `allow_large=True` salta la comprobación.
 - **Clasificación sobre el suelo:** es geométrica y orientativa. Para entregables, revisa las edificaciones y la vegetación en CloudCompare.
 - **Curvas de nivel:** se suavizan regenerándolas desde el MDT; no se puede suavizar un archivo de curvas ya existente ni simplificar sus vértices. Ver [Refinar después](docs/flujo-de-trabajo.md#refinar-después-suavizar-curvas-como-en-global-mapper).
@@ -198,6 +199,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Llano no validado (H26):** con el perfil `llano` se pierde suelo en taludes y terraplenes (tipo I del 35–40 % con pendiente 15–100 %; en Lleida, 15,8 % incluso por debajo del 15 %). `refine_threshold=0.15` recupera la mitad, a cambio de más vegetación y peores celdas interpoladas ([parámetros](docs/parametros.md)).
 - **Ruido bajo somero (H30):** el ruido del CNIG a pocos centímetros bajo el terreno (p50 −0,14 m) se toma como suelo y hunde la envolvente; la limpieza tipo *Below surface* no lo distingue.
 - **Reproducibilidad ante el recorte (L-H33, resuelto):** SMRF se ejecuta por teselas canónicas y el TIN usa una perturbación determinista de 1 µm. Recortar la nube no cambia nada fuera de un radio de contexto de 10 m alrededor de lo que cambió. **CSF no es invariante al recorte.**
+  - **Sensibilidad de SMRF a la entrada (H44, abierto):** el radio de 10 m vale para recortar, no para cambiar puntos. Cambios mínimos de la entrada pueden cambiar el MDT de toda la tesela canónica que los contiene (núcleo + buffer): en PNOA 4512, marcar 11 puntos de ruido bajo de 3,1 M cambió la clase de 9314 en 3 teselas canónicas; MDT en celdas medidas: mediana 3 cm, máx 2,8 m. Las métricas frente al CNIG no empeoraron.
   - El lado de la red es de 500 m hasta 100 pts/m²; en nubes densas baja a 250, 125 o 62,5 m, según la densidad de cabecera y con umbrales fijos (H37). Una nube y un recorte suyo en clases de densidad distintas usan redes distintas.
   - F3d es idéntico a la nube entera salvo a menos de 1 m del borde EXTERIOR de la nube (TIN de semillas del refinado, H38); en DJI densa, hasta unos 400 puntos en ese metro. La invariancia al recorte es exacta salvo en ese mismo metro del borde exterior.
   - **Entregas por partes de un mismo proyecto:** con `canonical_tile_m='auto'`, cada archivo elige su red por su densidad de cabecera. Cerca de un umbral, dos partes pueden caer en redes distintas, y la herramienta lo avisa. Fija `canonical_tile_m` igual en todas; `process_batch` ya elige una sola red para todo el lote.

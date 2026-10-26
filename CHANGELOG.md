@@ -18,7 +18,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Ruido bajo grosero por componentes (H42-c):** celdas de 5 m con zmin > 20 m bajo su anillo exterior; una depresión con paredes (puntos a alturas intermedias en ≥ 50 % del perímetro) es real y no se toca; sin paredes es una capa fantasma y se marca como 7; los indecisos (borde, perímetro incompleto, más anchos que el buffer de F3d − anillo) no se marcan y se avisan. Puentes y cuevas («dos superficies»): aviso, sin marcar. La primera regla (7×7 con p10, `3003f29`) se sustituyó porque marcaba suelo bajo dosel (sintético de selva: 2582 puntos; D4: 921).
 - **Avisos:** W1 ruido marcado > 10 %; W2 posible ruido bajo tomado como suelo (capa `ruido_bajo_revision`); W3 todo lo que marca H42 (nº, %, caja y capa `ruido_bajo_marcado`); W4 suelo inverosímil (< 1 % o < 0,05 pts/m²); dos superficies (capa `dos_superficies`). Con W2 o W3, banda «revisión H42» al final de `*_confianza.tif` (1 = W2, 2 = W3, 3 = ambos); sin ellos, el archivo no cambia.
 
+### Añadido
+
+- **Capa `depresiones_profundas`** (solo salida, no cambia clases ni MDT): las depresiones de más de 20 m que H42-c juzga reales, con su línea en el resultado (número, profundidad y fracción de paredes). El ruido volumétrico puede pasar por «paredes» (D4 166: un componente de ruido del USGS sin ningún aviso); ahora nunca queda en silencio.
+
+### Validación (regresión del candidato, sin exactitud)
+
+- **PNOA, frente a la base `20261020_120850`:** 4515, 4667, 4614 y 300-4610 al bit. 4512: los 11 puntos de ruido bajo del CNIG pasan a 7 y, por H44, cambian 9314 clases en las 3 teselas canónicas cuya entrada los contiene (y 1 punto a 0,94 m de su frontera, por el refinado). MDT en celdas medidas: 2496 de 734 522 distintas, |Δ| mediana 0,025 m, p95 0,26, máx 2,83. Ninguna métrica de suelo frente al CNIG empeora más de 0,05 pp; tipo I 16,06 → 16,05 %, RMSE del MDT 0,1994 → 0,1989 m.
+- **A y B:** MDT de todas las ventanas al bit.
+- **D (gastado; no se miró ninguna exactitud):** al bit salvo las 8 ventanas de D4 con ruido del USGS marcado (409 puntos, todos 7 del proveedor) y las 3 con cambio de perfil (D4 142 y 223, D5 326: montana o llano → ondulado, al limpiar el ruido antes de medir la pendiente).
+- **Conteo previo:** H42-c marca 420 puntos en PNOA, A, B y D; los 420 son ruido para el proveedor (CNIG o USGS); 0 de otra clase.
+- **Nueva línea base oficial:** `bench/results/20261026_095616_actual.json` (código `4ea1417`, árbol limpio), SHA256 `f2071bbc2d00336e6d940d90ec80451f6d168509062308a98570ebc93dfc4651`.
+
 ### Problemas conocidos (residuos informados)
+
+- **Sensibilidad de SMRF a la entrada (H44, abierto):** cambios mínimos de la entrada pueden cambiar el MDT de la tesela canónica que los contiene; en PNOA 4512, mediana 3 cm, máx 2,8 m.
 
 - Capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): W2, MDT no corregido.
 - Depresión real sin ningún punto en sus paredes: se marca como ruido con W3 y su capa; hay que revisarla.
