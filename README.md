@@ -182,6 +182,11 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 
 ## Limitaciones conocidas
 
+- **Gargantas y cañadas con dosel denso (H45/H46, SIN aviso; corrección prevista en la v0.5, prioridad 1):** en gargantas y cañadas con dosel denso, la limpieza de ruido y el refinado pueden borrar el poco suelo que penetra, y el MDT puede seguir el dosel **20–40 m por encima, SIN aviso**. Las celdas aparecen como «medidas» en `*_confianza.tif`.
+  - **Medido en G** (USGS Hawái 2017, garganta del Wailuku en Hilo, G5): 7327 celdas con más de 20 m de error sin ningún aviso, mediana +24,3 m frente al MDT de suelo del proveedor.
+  - **Cómo se pierde el suelo:** en las celdas de G5 con error > 5 m, de 598 puntos de suelo del proveedor, la limpieza estadística de ruido marca 211 (sobre todo como ruido alto), el test de pozos del refinado pasa 288 a ruido bajo, 89 quedan sin clasificar y solo 10 acaban como suelo. La v0.4.0 tiene el mismo error.
+  - **Mitigación:** en esos relieves no confíes en el MDT sin revisar perfiles o la clase de suelo del proveedor (`ground='existing'` si la trae); compáralo con un MDT oficial.
+  - El umbral de la prueba G («ningún error > 20 m sin aviso») **se dispensó por decisión del usuario** para esta limitación, que queda declarada aquí. Un aviso de solo salida (W5) no cumplió los criterios declarados.
 - **Ruido abundante sin clasificar (H41, H42).** En la **v0.4.0** el perfil automático se elegía con ese ruido: podía elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF producía un MDT **decenas de metros por debajo del suelo, sin aviso** (E: −133 m en un punto); con retornos inválidos (NumberOfReturns = 0), CSF abortaba. Con la v0.4.0, pasa `clean_noise` antes de clasificar o fija el perfil (`profile=...`), y revisa `*_confianza.tif` y la vista.
   - **Desde la versión en desarrollo:** el perfil se elige tras limpiar el ruido; CSF no aborta; el ruido bajo grosero se detecta por componentes juzgados por su anillo exterior (H42-c), y todo lo marcado o dudoso se avisa (W1-W4, capas en `*_huecos.gpkg` y banda «revisión H42» en `*_confianza.tif`).
   - **Residuos informados:**

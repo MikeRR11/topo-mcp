@@ -32,6 +32,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Problemas conocidos (residuos informados)
 
+- **Gargantas y cañadas con dosel denso (H45/H46, SIN aviso; v0.5, prioridad 1):** la limpieza de ruido y el refinado pueden borrar el poco suelo que penetra, y el MDT puede seguir el dosel 20–40 m por encima, sin aviso y con las celdas como «medidas».
+  - En G5 (Wailuku, Hawái 2017): 7327 celdas > 20 m sin aviso, mediana +24,3 m. En sus celdas con error > 5 m, de 598 puntos de suelo del proveedor: 211 los marca la estadística, 288 el test de pozos del refinado, y solo 10 quedan como suelo. La v0.4.0 tiene el mismo error.
+  - Mitigación: revisar perfiles o la clase de suelo del proveedor, y comparar con un MDT oficial.
+  - El umbral de la prueba G se dispensó por decisión del usuario para esta limitación.
 - **Sensibilidad de SMRF a la entrada (H44, abierto):** cambios mínimos de la entrada pueden cambiar el MDT de la tesela canónica que los contiene; en PNOA 4512, mediana 3 cm, máx 2,8 m.
 
 - Capa fantasma densa más ancha que el ancho decidible (40 m; 10 m con la red fina de DJI): W2, MDT no corregido.
