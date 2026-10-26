@@ -98,6 +98,17 @@ PROJECTS: dict[str, dict] = {
               "alto sin clasificar y CSF rechaza retornos inválidos de la nube USGS). Se informan como NO EVALUABLES POR "
               "FALLO DE LA HERRAMIENTA: 3 de 610 puntos (0,5 %), 2 NVA y 1 VVA. No son puntos con error, ni se ocultan. "
               "La ventana 050 se procesa normalmente. Si cualquier otra ventana falla, la corrida PARA y se informa.")},
+    # F (validación de H41 y prueba independiente de un solo uso, §11 y bloque «F y G» de validacion_datos_abiertos.md):
+    # USGS 3DEP IA_WesternIA_2020_D21, puntos en dos husos (UTM 14N y 15N, un .dbf por huso con su EPSG). Ventanas de 150
+    # m descargadas por la DT en opendata_val/F; un EPT por ventana, el de más puntos. Se evalúa como un solo proyecto.
+    **{f"F{z}": {"name": f"IA_WesternIA_2020_D21 (UTM {z}N)", "dir": "F", "fetch_by_key": True,
+                 "one_source_per_window": True,
+                 "points": [f"USGS_IA_WesternIA_2020_D21_{epsg}_VA.dbf"], "points_crs": f"EPSG:{epsg}+5703",
+                 "z_factor_refs": 1.0, "target_crs": f"EPSG:{epsg}+5703", "source_in_srs": "EPSG:3857+5703",
+                 "sources": [{"type": "ept", "url": f"https://usgs-lidar-public.s3.amazonaws.com/IA_Western_{k}_2020/ept.json"}
+                             for k in (1, 2, 3)],
+                 "resolution": 0.5, "class_cm": 10.0, "rmsev2_cm": "desconocido", "criterios": "AB", "ventana_m": 150.0}
+       for z, epsg in ((14, 6343), (15, 6344))},
 }
 
 
