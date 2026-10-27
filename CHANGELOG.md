@@ -6,6 +6,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Documentación
+
+- **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
+  - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm), pero en estudio (H47).
+  - VVA: 39 puntos, **11,15 cm** frente a 12,02, sin alarma. TG010 sin cota.
+  - 1 error grosero (TG001, +38,1 cm), listado y no eliminado. «No certificable» (RMSEV2 desconocido).
+  - 52 puntos sin nube (31 de las Cascadas fuera de la nube de 2021 y 21 en ventanas vacías): el relieve abrupto no está representado.
+- **Limitaciones actualizadas:**
+  - H45/H46 ya no figura como «corrección prevista en la v0.5»: queda sin corrección. Las zonas de perfil asistidas que se probaron (experimentales, no publicadas) empeoraron la exactitud en H donde no hacía falta y crearon errores de borde sin aviso. H no midió H45, porque no tiene gargantas con dosel.
+  - H43 figura sin corrección.
+
 ## [0.4.1] - 2026-10-26
 
 Corrige los dos errores silenciosos graves de la v0.4.0 con ruido sin clasificar: el perfil elegido con ruido (H41) y el ruido bajo grosero tomado como suelo (H42; en E, un MDT 133 m por debajo sin aviso). Avisos nuevos para todo lo marcado o dudoso. Prueba independiente F (USGS Iowa occidental): NVA 3,97 cm frente a 4,54 del DEM del USGS. **Se publica con dos dispensas del usuario, declaradas como problemas conocidos:** H45/H46 (dosel en gargantas, sin aviso) y H30 (ruido bajo somero).
