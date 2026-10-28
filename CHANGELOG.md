@@ -6,11 +6,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+
+- **La VVA de H se comparaba con el DEM sobre puntos distintos:** nuestra cifra usaba 39 puntos (TG010 no tiene cota nuestra) y la del DEM, 40. Sobre los mismos 39 puntos, el DEM da 10,99 cm (no 12,02): nuestro MDT queda ligeramente peor que el DEM, no mejor. La alarma de la VVA no cambia (11,15 < 1,5 × 10,99).
+- `bench/opendata.py`: las referencias de caja negra (DEMz y LAZz) y la alarma de la VVA se calculan sobre los MISMOS puntos que el MDT. La referencia con todos los puntos se informa aparte, en `referencias_caja_negra_todos_los_puntos`, y hay una prueba con un punto sin cota. En A, B, D, E y F todos los puntos tienen cota, así que ninguna cifra publicada cambia.
+
 ### Documentación
 
 - **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
   - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm), pero en estudio (H47).
-  - VVA: 39 puntos, **11,15 cm** frente a 12,02, sin alarma. TG010 sin cota.
+  - VVA: 39 puntos, **11,15 cm** frente a 10,99 del DEM en los mismos 39 puntos (12,02 con TG010), sin alarma. TG010 sin cota nuestra: hueco enmascarado.
   - 1 error grosero (TG001, +38,1 cm), listado y no eliminado. «No certificable» (RMSEV2 desconocido).
   - 52 puntos sin nube (31 de las Cascadas fuera de la nube de 2021 y 21 en ventanas vacías): el relieve abrupto no está representado.
 - **Limitaciones actualizadas:**

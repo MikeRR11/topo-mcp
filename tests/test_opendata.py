@@ -129,6 +129,23 @@ def test_read_points_dbf_same_as_psv(tmp_path):
     assert od.read_points(tmp_path / "va.dbf") == od.read_points(psv)
 
 
+def test_references_use_the_same_points_as_the_dtm():
+    """H (DT, 2026-10-28): un punto sin cota del MDT (hueco enmascarado) no entra en el RMSE del DEM con el que se
+    compara ni en la alarma de la VVA; con todos los puntos se informa aparte."""
+    def p(i, err, dem):
+        return {"id": f"V{i}", "cover": "VVA", "z": 100.0, "error_m": err, "DEMz_m": 100.0 + dem, "LAZz_m": None,
+                "excluido": None, "fuera_de_norma": False}
+    pts = [p(0, 0.10, 0.10), p(1, -0.10, -0.10), p(2, float("nan"), 0.50)]
+    same = od._ref_stats(pts, "DEMz_m", "desconocido")["VVA"]
+    allp = od._ref_stats(pts, "DEMz_m", "desconocido", same_points=False)["VVA"]
+    assert same["n"] == 2 and same["RMSEV1_cm"] == 10.0
+    assert allp["n"] == 3 and allp["RMSEV1_cm"] == 30.0                              # √((10² + 10² + 50²)/3)
+    res = {"NVA": {}, "VVA": {"usados": {"n": 2, "RMSEV1_cm": 14.0, "p95_abs_cm": 14.0}},
+           "referencias_caja_negra": {"DEMz": {"VVA": same}}}
+    assert od.criteria(res, {"criterios": "AB"})["3_VVA"]["alarma_1_5x"] is False    # 14 < 1,5 × 10 (con 3 puntos: no)
+    assert od._ref_stats(pts, "LAZz_m", "desconocido") == {}                           # sin la referencia: nada
+
+
 def test_bench_scripts_compile_without_warnings():
     """Ningún SyntaxWarning (p. ej. barras invertidas en cadenas) en los scripts del banco y del paquete."""
     import warnings

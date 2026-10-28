@@ -475,10 +475,18 @@ def _reset_classes(src: Path) -> Path:
     return out
 
 
-def _ref_stats(pts: list[dict], key: str, rmsev2) -> dict:
-    """Estadística de una Z de referencia (LAZz o DEMz) frente a los puntos, con las mismas reglas."""
+def _used(p: dict) -> bool:
+    """Punto que entra en la estadística del MDT (los «usados» de accuracy.evaluate)."""
+    return bool(np.isfinite(p.get("error_m", np.nan)) and not p.get("excluido") and not p.get("fuera_de_norma"))
+
+
+def _ref_stats(pts: list[dict], key: str, rmsev2, same_points: bool = True) -> dict:
+    """Estadística de una Z de referencia (LAZz o DEMz) frente a los puntos, con las mismas reglas. same_points (por
+    defecto): solo los puntos que se usan para el MDT, para comparar sobre el MISMO conjunto (en H, TG010 sin cota
+    nuestra daba un DEM de 12,02 cm con 40 puntos frente a 10,99 con los 39 evaluados). Con False, todos los que traen
+    la referencia (se informa aparte)."""
     sub = [dict(p, error_m=p[key] - p["z"], excluido=None, fuera_de_norma=False, aviso_pendiente=False, cell="ref")
-           for p in pts if p.get(key) is not None]
+           for p in pts if p.get(key) is not None and (not same_points or _used(p))]
     if not sub:
         return {}
     return {c: accuracy._stats(np.array([p["error_m"] for p in sub if p["cover"] == c]),
@@ -518,7 +526,12 @@ def run(key: str) -> dict:
     res = accuracy.evaluate(sampled, proj["class_cm"], proj["rmsev2_cm"])
     res.update({"proyecto": proj["name"], "transformacion": tinfo, "ventanas": windows_out,
                 "referencias_caja_negra": {"LAZz": _ref_stats(sampled, "LAZz_m", proj["rmsev2_cm"]),
-                                           "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"])}})
+                                           "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"])},
+                "referencias_caja_negra_todos_los_puntos": {
+                    "rotulo": "informativa: la referencia en todos los puntos que la traen, también los que no tienen "
+                              "cota del MDT; los criterios usan solo los puntos evaluados",
+                    "LAZz": _ref_stats(sampled, "LAZz_m", proj["rmsev2_cm"], same_points=False),
+                    "DEMz": _ref_stats(sampled, "DEMz_m", proj["rmsev2_cm"], same_points=False)}})
     if excl:
         if len({p["ventana"] for p in no_eval}) != len(excl):
             raise SystemExit(f"{key}: no aparecieron todas las ventanas excluidas declaradas. PARADA.")
