@@ -688,12 +688,34 @@ def canonical_core_index(x, y, tile_m: float | None = None):
     return np.floor(x / t).astype(np.int32), np.floor(y / t).astype(np.int32)
 
 
+# H39 (palanca 1): las teselas canónicas son independientes (cada una lee la clase de ENTRADA de sus vecinas y todas
+# se escriben al final) y PDAL suelta el GIL en execute, así que se procesan en hilos, con el mismo resultado al bit.
+# Antes de lanzar cada tesela, la guardia de memoria suma lo estimado para las que están en vuelo con la misma
+# constante y el mismo margen que F3d (batch.TILE_BYTES_PER_POINT_PEAK, MEMORY_MARGIN_BYTES); si no cabe otra, espera.
+# La primera se lanza siempre, como en la v0.4.1: sin RAM para más, k = 1 y nunca hay una negativa nueva.
+# TOPO_MCP_CANONICAL_THREADS=1 fija k = 1 (pruebas, máquinas compartidas); TOPO_MCP_THREADS (lotes) también lo acota.
+CANONICAL_THREADS_MAX = 4
+
+
+def canonical_threads() -> int:
+    """Hilos para las teselas canónicas (k): 1..CANONICAL_THREADS_MAX, sin pasar de los hilos del proceso."""
+    def env_int(name: str, default: int) -> int:
+        try:
+            return int(os.environ.get(name, default))
+        except ValueError:
+            return default
+    own = env_int("TOPO_MCP_THREADS", -1)
+    cap = (os.cpu_count() or 1) if own <= 0 else own
+    return max(1, min(env_int("TOPO_MCP_CANONICAL_THREADS", CANONICAL_THREADS_MAX), CANONICAL_THREADS_MAX, cap))
+
+
 def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candidates=None,
                   tile_m: float | None = None, inplace: bool = False):
     """Ejecuta el filtro (smrf/pmf) por teselas canónicas de lado tile_m (por defecto 500 m; ver
     CANONICAL), cada una anclada como en run_anchored. Devuelve el array con la clase de cada candidato
     tomada de la tesela de su núcleo; los no candidatos conservan su clase (como con el 'where' del
-    filtro). inplace=True escribe en 'arr' (sin copia completa, H37)."""
+    filtro). inplace=True escribe en 'arr' (sin copia completa, H37). Con varias teselas, hasta
+    canonical_threads() a la vez si la memoria lo permite (H39); el resultado no depende de k."""
     import numpy as np
     ci = np.flatnonzero(candidates) if candidates is not None else np.arange(len(arr))
     out = arr if inplace else arr.copy()
@@ -703,19 +725,69 @@ def run_canonical(stage: dict[str, Any], arr, cell: float, window: float, candid
     b = canonical_buffer(window, t)
     x, y = arr["X"][ci], arr["Y"][ci]
     ti, tj = canonical_core_index(x, y, t)
-    new = {}
-    for i, j in sorted(set(zip(ti.tolist(), tj.tolist()))):
-        inbox = (x >= i * t - b) & (x < (i + 1) * t + b) & (y >= j * t - b) & (y < (j + 1) * t + b)
+    keys = sorted(set(zip(ti.tolist(), tj.tolist())))
+
+    def inbox_of(i, j):
+        return (x >= i * t - b) & (x < (i + 1) * t + b) & (y >= j * t - b) & (y < (j + 1) * t + b)
+
+    def unit(i, j, inbox):
         sub_idx = ci[inbox]
         # Clase de cada punto de la tesela (con su buffer), en el orden de sub_idx: _anchored_classes la
         # devuelve por índice (TopoIdx), sin copiar el array completo.
         cls = _anchored_classes(stage, arr, cell, np.arange(sub_idx.size), rows=sub_idx)
         core = (ti[inbox] == i) & (tj[inbox] == j)
-        new[(i, j)] = (sub_idx[core], cls[core])
+        return sub_idx[core], cls[core]
+
+    k = canonical_threads()
+    if k == 1 or len(keys) == 1:
+        new = {(i, j): unit(i, j, inbox_of(i, j)) for i, j in keys}
+    else:
+        new = _run_units_threaded(keys, inbox_of, unit, k)
     # Se escribe al final: cada tesela lee la clase de ENTRADA de sus vecinas (con inplace también).
-    for rows, cls in new.values():
+    for key in keys:
+        rows, cls = new[key]
         out["Classification"][rows] = cls
     return out
+
+
+def _run_units_threaded(keys, inbox_of, unit, k: int) -> dict:
+    """Teselas canónicas en hasta k hilos, lanzadas en el orden de 'keys'. Cada lanzamiento pasa la guardia:
+    memoria disponible ahora − lo estimado para las teselas en vuelo ≥ lo de esta + margen; si no, espera a que
+    termine una. Si falla alguna, no se lanzan más, se esperan las que están en vuelo y se relanza el error de la
+    primera en el orden de 'keys' (la misma que en serie)."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+    import numpy as np
+
+    from . import batch
+    new, errors, inflight = {}, {}, {}
+
+    def collect(done):
+        for f in done:
+            key = inflight.pop(f)[0]
+            try:
+                new[key] = f.result()
+            except BaseException as e:  # noqa: BLE001 - se relanza tras esperar a las demás
+                errors[key] = e
+
+    def busy() -> int:
+        return sum(est for _, est in inflight.values())
+
+    with ThreadPoolExecutor(max_workers=k) as ex:
+        for i, j in keys:
+            inbox = inbox_of(i, j)
+            est = int(np.count_nonzero(inbox)) * batch.TILE_BYTES_PER_POINT_PEAK
+            while inflight and not errors and (len(inflight) >= k or
+                                               batch.free_ram_bytes() - busy() < est + batch.MEMORY_MARGIN_BYTES):
+                collect(wait(inflight, return_when=FIRST_COMPLETED)[0])
+            if errors:
+                break
+            inflight[ex.submit(unit, i, j, inbox)] = ((i, j), est)
+            del inbox
+        collect(wait(inflight)[0])
+    if errors:
+        raise errors[min(errors)]
+    return new
 
 
 def reader_metadata(path: Path) -> dict[str, Any]:
