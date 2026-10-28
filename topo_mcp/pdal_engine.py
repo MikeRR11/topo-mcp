@@ -517,8 +517,7 @@ def _anchored_classes(stage: dict[str, Any], arr, cell: float, ci, rows=None):
             zero = small[dim] == 0
             if zero.any() and not zero.all():
                 small[dim][zero] = 1
-    # H39 (palanca 3): ci viene ordenado y sin repetidos (flatnonzero o arange): si son todas las filas, vistas sin copia
-    x, y = (small["X"][:-2], small["Y"][:-2]) if len(ci) == n_rows else (small["X"][ci], small["Y"][ci])
+    x, y = small["X"][ci], small["Y"][ci]
     iw, isth = int(np.argmin(x)), int(np.argmin(y))
     ax, ay = np.floor(x[iw] / cell) * cell, np.floor(y[isth] / cell) * cell
     ztop = float(np.max(small["Z"][:-2])) + 1000.0
@@ -532,13 +531,13 @@ def _anchored_classes(stage: dict[str, Any], arr, cell: float, ci, rows=None):
     small["Classification"][-2:] = 1
     out = run_on_array([stage], small)
     del small
-    idx = out["TopoIdx"]                          # u4: indexa sin pasarlo a int64 (H39, palanca 3)
+    idx = out["TopoIdx"].astype(np.int64)
     sent = idx >= n_rows
     if int(sent.sum()) != 2 or len(out) != n_rows + 2:
         raise ToolError("Anclaje de la rejilla: no se recuperaron los centinelas.")
     if (out["Classification"][sent] == 2).any():
         raise ToolError("Anclaje de la rejilla: un centinela quedó como suelo (no debería ocurrir).")
-    cls = col("Classification") if rows is not None else arr["Classification"].copy()   # con rows ya es copia
+    cls = col("Classification").copy()
     cls[idx[~sent]] = out["Classification"][~sent]
     return cls
 
