@@ -14,13 +14,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Documentación
 
 - **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
-  - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm), pero en estudio (H47).
+  - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm); la causa es H47.
   - VVA: 39 puntos, **11,15 cm** frente a 10,99 del DEM en los mismos 39 puntos (12,02 con TG010), sin alarma. TG010 sin cota nuestra: hueco enmascarado.
   - 1 error grosero (TG001, +38,1 cm), listado y no eliminado. «No certificable» (RMSEV2 desconocido).
   - 52 puntos sin nube (31 de las Cascadas fuera de la nube de 2021 y 21 en ventanas vacías): el relieve abrupto no está representado.
 - **Limitaciones actualizadas:**
   - H45/H46 ya no figura como «corrección prevista en la v0.5»: queda sin corrección. Las zonas de perfil asistidas que se probaron (experimentales, no publicadas) empeoraron la exactitud en H donde no hacía falta y crearon errores de borde sin aviso. H no midió H45, porque no tiene gargantas con dosel.
   - H43 figura sin corrección.
+- **H47 diagnosticado** (incluye H40): nueva limitación «Sesgo positivo en terreno abierto». Donde sobre el terreno hay una capa densa de retornos únicos de pocos centímetros, el MDT queda en su medio y no en su borde inferior: de +0,9 a +1,9 cm frente al suelo del proveedor en A, D4, D5 y H. Frente al control el signo no lo fija el método (H +2,2, D5 +2,8, D4 +0,0, A −1,4 cm), así que no se corrige por defecto. La naturaleza física de la capa no está determinada. Sustituye a la limitación de H40.
 
 ## [0.4.1] - 2026-10-26
 

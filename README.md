@@ -162,7 +162,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - Nuestro MDT está al nivel de la nube publicada (RMSEV1 de la propia nube del USGS: 4,98 cm en A, 6,28 en B, 7,07 en D). No «mejora» la medición: la limita la nube.
 - **D se evalúa como un solo proyecto** (148 NVA y 114 VVA, como estaba declarado antes de la corrida). Por huso UTM, solo por el CRS:
   - D4 (UTM 4N, 119 NVA): NVA 7,21 / 7,48 cm, sesgo +0,03; VVA 14,83 / 16,40 cm.
-  - **D5 (UTM 5N, n = 29 < 30): sesgo de la NVA +2,76 cm, ≥ 25 % de X; LAZz +1,0 y DEMz +1,2.** NVA 5,95 / 5,55 cm; VVA 12,30 / 13,81 cm. Por sí sola no es una prueba válida (§7.13), pero ese sesgo es en parte nuestro: ver H40 en las limitaciones.
+  - **D5 (UTM 5N, n = 29 < 30): sesgo de la NVA +2,76 cm, ≥ 25 % de X; LAZz +1,0 y DEMz +1,2.** NVA 5,95 / 5,55 cm; VVA 12,30 / 13,81 cm. Por sí sola no es una prueba válida (§7.13), pero ese sesgo es en parte nuestro: ver H47 en las limitaciones.
 - Perfiles elegidos en D con la regla H36: llano, ondulado y montaña; ninguna ventana como fotogrametría.
 - **F, con la v0.4.1** (390 ventanas de 150 m; criterios declarados antes de abrir):
   - **H41b validado con datos naturales:** las 9 ventanas en las que la v0.4.0 elegía `alta_montana` (CSF) por ruido bajo pasan a llano u ondulado, y 10 de las 11 ventanas con perfil discrepante coinciden con el de la nube sin ruido.
@@ -171,9 +171,9 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **E, tal como resulta:** la NVA no cumple los criterios 1 y 2 por un solo punto. NVA355 no se elimina; la cifra sin él (3,54 cm frente a 3,74 del DEM) es solo diagnóstico.
   - **Causa, nuestra (H42):** la ventana 302 trae 1915 puntos de ruido bajo, entre ~100 y 180 m bajo el suelo, que el USGS ya marcó como clases 7 y 18. Reclasificada desde cero, el perfil automático la toma por `alta_montana`, CSF toma ese ruido como suelo y el MDT queda 133 m por debajo, **sin aviso**. Otras 6 ventanas de Iowa salieron `alta_montana` por la misma causa, sin error grosero en sus puntos.
   - **3/610 puntos no evaluables (H41):** en 3 ventanas con más del 50 % de ruido alto y retornos inválidos, la v0.4.0 elige `selva_densa` y CSF aborta. Se excluyeron antes de abrir E, por declaración, y se informan.
-  - **H40 rechazado:** en 212 NVA de celda medida con perfil `llano`, nuestro MDT queda +0,17 cm sobre la nube del USGS (IC 95 % [+0,06, +0,30], mediana +0,05).
+  - **H40 rechazado:** en 212 NVA de celda medida con perfil `llano`, nuestro MDT queda +0,17 cm sobre la nube del USGS (IC 95 % [+0,06, +0,30], mediana +0,05). Su explicación está en H47 (limitaciones).
 - **H, con la v0.4.1** (82 ventanas de 150 m; NAD83(2011) / UTM 10N + NAVD88; MDT a 0,5 m):
-  - **El sesgo de la NVA (+2,2 cm) cumple el criterio (< 2,5 cm), pero es mayor que el del DEM del proveedor; está en estudio (H47).** El IC 95 % es una t de Student sobre los 58 NVA.
+  - **El sesgo de la NVA (+2,2 cm) cumple el criterio (< 2,5 cm), pero es mayor que el del DEM del proveedor; la causa está en las limitaciones (H47).** El IC 95 % es una t de Student sobre los 58 NVA.
   - **El relieve abrupto no está representado:** 31 puntos de las Cascadas quedan fuera de la nube de 2021 y otros 21 caen en ventanas vacías. Se informan «sin nube» y no se evalúan.
   - No hay gargantas con dosel (0 celdas con más de 20 m de error frente al suelo del proveedor): H no mide H45.
 
@@ -223,11 +223,16 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Memoria con nubes DJI densas (H37):** a 1450 pts/m², cada tesela de F3d (62,5 m + 50 m de buffer a cada lado) reúne unos 38 M de puntos y necesita unos 13 GB. Con menos RAM, la herramienta se niega antes de escribir nada.
 - **TIN inestable (H31):** en paredones, unas pocas celdas (< 0,2 % del MDT) tienen una cota arbitraria entre dos triangulaciones igual de válidas, hasta varios metros. La banda 2 de `*_confianza.tif` y la capa `escarpe_revision` las marcan.
 - **Perfiles:** `montana` está calibrado con PNOA y `llano` se probó con PNOA pero no está validado (H26). Los demás (`ondulado`, `alta_montana`, `selva_densa`, `urbano` y **`fotogrametria`, NO VALIDADO**) son valores de partida. `urbano` solo se elige automáticamente si la nube ya trae edificios clasificados (> 3 % de clase 6).
-- **Sesgo positivo en terreno abierto con el perfil `llano` (H40, rechazado en E):** en D5 (Hawái, n = 29) nuestra NVA quedaba +1,6 a +1,8 cm por encima de la nube y del DEM del USGS. La prueba declarada en E (Iowa, 212 NVA en llano) da +0,17 cm (IC 95 % [+0,06, +0,30]): por debajo del umbral de rechazo de +0,5 cm.
+- **Sesgo positivo en terreno abierto (H47, incluye H40; sin corrección):** donde sobre el terreno hay una capa densa de retornos únicos de unos pocos centímetros, nuestra clasificación toma casi toda la capa como suelo y el MDT queda en su medio, no en su borde inferior.
+  - **Frente al suelo del proveedor:** de +0,9 a +1,9 cm en A, D4, D5 y H, donde el proveedor tomó el borde inferior. Donde la capa es escasa o se reparte a los dos lados del suelo (B, E, F), la diferencia queda entre −0,5 y +0,2 cm. Por eso el sesgo de D5 no apareció en E (H40).
+  - **Frente a los puntos de control, el signo no lo fija el método:** sesgo de la NVA +2,2 cm en H y +2,8 en D5, pero +0,0 en D4 y −1,4 en A, donde el suelo del proveedor queda por debajo del control.
+  - **No se corrige por defecto:** tomar el borde inferior acercaría el MDT al control en H y D5, pero lo alejaría en D4 y A. La nube no permite distinguir un caso del otro.
+  - **La naturaleza física de la capa no está determinada:** pasto o rastrojo corto sobre el suelo, o ruido de distancia del sensor. En ambos casos la capa tiene retorno único y la misma intensidad que el suelo.
+  - El análisis entre proyectos es exploratorio (datos ya usados). Se declara como predicción para la prueba de campo en Colombia (F4).
 - **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
 - **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Las H en QGeoidCOL2023 (Res. IGAC 0515/2026) pueden diferir varios decímetros de las cotas niveladas del IGAC y de sus MDT oficiales, que están en datum Buenaventura: no se mezclan (H34; ver [fundamentos](docs/fundamentos.md)). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la batería automática (180 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
+- **Pruebas:** la batería automática (181 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
 
 ## Hoja de ruta
 
