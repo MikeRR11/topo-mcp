@@ -89,8 +89,10 @@ def test_missing_grid_refused(tmp_path):
             f"try:\n    s.reproject({str(src)!r}, target_crs='EPSG:9377+11513')\n    print('SIN_ERROR')\n"
             "except ToolError as e:\n    print('TOOLERROR', e)\n")
     envv = {**os.environ, "PROJ_DATA": str(iso), "PROJ_LIB": str(iso), "PROJ_NETWORK": "OFF",
-            "PROJ_USER_WRITABLE_DIRECTORY": str(iso), "TOPO_MCP_UI_AUTOOPEN": "0"}
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=envv, timeout=300)
+            "PROJ_USER_WRITABLE_DIRECTORY": str(iso), "TOPO_MCP_UI_AUTOOPEN": "0",
+            "PYTHONIOENCODING": "utf-8"}                   # el hijo escribe en UTF-8 aunque el padre corra con -X utf8 o sin él
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=envv, timeout=300)
     assert "TOOLERROR" in r.stdout and GRID in r.stdout, (r.stdout, r.stderr[-2000:])
 
 
