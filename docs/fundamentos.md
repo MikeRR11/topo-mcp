@@ -220,6 +220,10 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
       - el rectángulo subestima la densidad de las nubes de forma irregular (en Sander, la unión de cuadrados ocupa el 80 % del rectángulo). La red puede quedar un nivel por encima de lo que pediría la densidad real; si entonces la tesela no cabe, lo para la guardia de tesela mínima con su error claro.
     - **Coste:** cada tesela canónica clasifica también su buffer. SMRF procesa ((t + 2·b)/t)² veces los puntos: 1,4× con 500 m y b = 50; con 62,5 m, 6,8× con b = 50 y 4,6× con el buffer fino de 36 m (H39, palanca 5).
     - **Tamaño de las teselas de F3d (H39):** el plan usa el mayor múltiplo de la red canónica que cabe en la RAM disponible (`tiling.tile_side` con `TILE_BYTES_PER_POINT_PEAK`). Con DJI a ~1200 pts/m² y ~11 GB libres, eso es 62,5 m (una tesela de 125 m reuniría ~49 M de puntos, ~13 GB). Con más RAM el lado sube solo, y el sobrecoste por buffer de F3d baja, sin cambiar el resultado (la red canónica es la misma).
+    - **Teselas canónicas en hilos (H39):** son independientes: cada una lee la clase de ENTRADA de sus vecinas, y todas se escriben al final. Por eso se procesan hasta 2 a la vez (`CANONICAL_THREADS_MAX`), con el mismo resultado al bit.
+      - Antes de lanzar cada una, la guardia comprueba que lo estimado para las que están en vuelo (`TILE_BYTES_PER_POINT_PEAK` por punto, más el margen) cabe en la RAM disponible. Si no cabe, espera a que termine otra; la primera se lanza siempre.
+      - `TOPO_MCP_CANONICAL_THREADS=1` fija 1 hilo.
+      - Con 4 hilos no se gana: hay contención dentro de PDAL y el pico de memoria sube mucho.
 
 ---
 

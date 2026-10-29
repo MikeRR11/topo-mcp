@@ -694,7 +694,9 @@ def canonical_core_index(x, y, tile_m: float | None = None):
 # constante y el mismo margen que F3d (batch.TILE_BYTES_PER_POINT_PEAK, MEMORY_MARGIN_BYTES); si no cabe otra, espera.
 # La primera se lanza siempre, como en la v0.4.1: sin RAM para más, k = 1 y nunca hay una negativa nueva.
 # TOPO_MCP_CANONICAL_THREADS=1 fija k = 1 (pruebas, máquinas compartidas); TOPO_MCP_THREADS (lotes) también lo acota.
-CANONICAL_THREADS_MAX = 4
+# Tope 2 (regla R2 de la DT, declarada antes de medir): en el recorte DJI de 11,6 M puntos, k = 2 dio +10,8 % frente a
+# la v0.4.1 y k = 4 fue un 1,6 % más lento que k = 2 (contención dentro de PDAL), con +84 % de pico total frente a +20 %.
+CANONICAL_THREADS_MAX = 2
 
 
 def canonical_threads() -> int:

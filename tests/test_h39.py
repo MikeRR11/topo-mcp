@@ -1,4 +1,4 @@
-"""H39 (palanca 1): teselas canónicas en hilos. El resultado es idéntico al bit con cualquier k, la guardia de
+"""H39 (palanca 1): teselas canónicas en hilos (tope k = 2). El resultado es idéntico al bit con cualquier k, la guardia de
 memoria decide la concurrencia antes de lanzar cada tesela y, sin RAM para más, k = 1 sin ninguna negativa nueva."""
 
 from __future__ import annotations
@@ -52,13 +52,14 @@ def _concurrency_probe(monkeypatch, delay=0.15):
 def test_canonical_threads_env(monkeypatch):
     monkeypatch.delenv("TOPO_MCP_CANONICAL_THREADS", raising=False)
     monkeypatch.delenv("TOPO_MCP_THREADS", raising=False)
-    assert 1 <= eng.canonical_threads() <= eng.CANONICAL_THREADS_MAX == 4
+    assert 1 <= eng.canonical_threads() <= eng.CANONICAL_THREADS_MAX == 2     # tope k <= 2 (R2)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "1")
     assert eng.canonical_threads() == 1                        # forma de fijar k = 1
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "16")
-    assert eng.canonical_threads() == min(4, eng.os.cpu_count() or 1)   # tope k <= 4
-    monkeypatch.setenv("TOPO_MCP_THREADS", "2")                # lotes: los hilos del proceso lo acotan
-    assert eng.canonical_threads() == 2
+    assert eng.canonical_threads() == min(2, eng.os.cpu_count() or 1)
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)
+    monkeypatch.setenv("TOPO_MCP_THREADS", "3")                # lotes: los hilos del proceso lo acotan
+    assert eng.canonical_threads() == min(3, eng.os.cpu_count() or 1)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "x")
     monkeypatch.setenv("TOPO_MCP_THREADS", "x")
     assert 1 <= eng.canonical_threads() <= 4
@@ -68,6 +69,7 @@ def test_canonical_threads_env(monkeypatch):
 def test_threads_identical_to_serial_and_concurrent(tmp_path, monkeypatch):
     """k = 1 frente a k = 2 y k = 4, 3 veces cada uno: idéntico al bit; con RAM de sobra hay solape real."""
     a = _cloud(tmp_path)
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)        # el mecanismo admite hasta 4 (el producto, 2)
     monkeypatch.setattr(batch, "free_ram_bytes", lambda: 64 * 1024 ** 3)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "1")
     ref = eng.run_canonical(ST, a, 1.0, 18.0, None, tile_m=62.5)["Classification"]
@@ -80,6 +82,7 @@ def test_threads_identical_to_serial_and_concurrent(tmp_path, monkeypatch):
             got = eng.run_canonical(ST, a.copy(), 1.0, 18.0, None, tile_m=62.5, inplace=True)
             assert np.array_equal(got["Classification"], ref)
     st = _concurrency_probe(monkeypatch)
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)        # el mecanismo admite hasta 4 (el producto, 2)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "4")
     got = eng.run_canonical(ST, a, 1.0, 18.0, None, tile_m=62.5)
     assert np.array_equal(got["Classification"], ref) and st["max"] >= 2
@@ -95,6 +98,7 @@ def test_low_ram_means_one_thread_and_no_new_refusal(tmp_path, monkeypatch):
         ref = lasio.read(Path(s.classify_ground(str(src), profile="montana")["output"]))
     for f in Path(src).parent.joinpath("topo_out").glob("*"):
         f.unlink()
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)        # el mecanismo admite hasta 4 (el producto, 2)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "4")
     monkeypatch.setattr(batch, "free_ram_bytes", lambda: 1024 ** 3 + 5_000_000)
     st = _concurrency_probe(monkeypatch, delay=0.05)
@@ -117,6 +121,7 @@ def test_guard_counts_inflight_estimates(tmp_path, monkeypatch):
     bpp, margin = batch.TILE_BYTES_PER_POINT_PEAK, batch.MEMORY_MARGIN_BYTES
     ram = 2 * biggest * bpp + margin
     monkeypatch.setattr(batch, "free_ram_bytes", lambda: ram)
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)        # el mecanismo admite hasta 4 (el producto, 2)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "4")
     inflight, seen, lock = [], [], threading.Lock()
     orig = eng._anchored_classes
@@ -155,6 +160,7 @@ def test_threaded_error_is_first_in_order(tmp_path, monkeypatch):
         return orig(stage, arr, cell, ci, rows=rows)
     monkeypatch.setattr(eng, "_anchored_classes", flaky)
     monkeypatch.setattr(batch, "free_ram_bytes", lambda: 64 * 1024 ** 3)
+    monkeypatch.setattr(eng, "CANONICAL_THREADS_MAX", 4)        # el mecanismo admite hasta 4 (el producto, 2)
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "4")
     with pytest.raises(RuntimeError, match=f"tesela \\({keys[1][0]}, {keys[1][1]}\\)"):
         eng.run_canonical(ST, a, 1.0, 18.0, None, tile_m=62.5)
