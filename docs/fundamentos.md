@@ -223,6 +223,7 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
     - **Teselas canónicas en hilos (H39):** son independientes: cada una lee la clase de ENTRADA de sus vecinas, y todas se escriben al final. Por eso se procesan hasta 2 a la vez (`CANONICAL_THREADS_MAX`), con el mismo resultado al bit.
       - Antes de lanzar cada una, la guardia comprueba que lo estimado para las que están en vuelo (`TILE_BYTES_PER_POINT_PEAK` por punto, más el margen) cabe en la RAM disponible. Si no cabe, espera a que termine otra; la primera se lanza siempre.
       - `TOPO_MCP_CANONICAL_THREADS=1` fija 1 hilo.
+      - En `process_batch` con más de 1 proceso, cada proceso usa 1 hilo: `plan_workers` reparte la RAM sin el pico del segundo hilo y la guardia de un proceso no ve lo que reservan los demás.
       - Con 4 hilos no se gana: hay contención dentro de PDAL y el pico de memoria sube mucho.
 
 ---

@@ -100,8 +100,13 @@ def plan_workers(points: list[int], requested: int | None = None) -> dict[str, A
             "est_peak_gb_per_worker": round(peak / 1e9, 1), "free_ram_gb": round(free_ram_bytes() / 1e9, 1)}
 
 
-def _worker(path: str, kwargs: dict[str, Any], threads: int) -> dict[str, Any]:
+def _worker(path: str, kwargs: dict[str, Any], threads: int, single_canonical: bool = False) -> dict[str, Any]:
     os.environ["TOPO_MCP_THREADS"] = str(threads)
+    if single_canonical:
+        # H39 (C1 de la DT): con varios procesos, cada uno con k = 1 en las teselas canónicas. plan_workers reparte la
+        # RAM sin el pico del segundo hilo, la guardia de un proceso no ve lo que reservan los demás y agotar la
+        # memoria comprometida mata el proceso sin traza (H37). Con un solo proceso, k = 2 sigue.
+        os.environ["TOPO_MCP_CANONICAL_THREADS"] = "1"
     os.environ["GDAL_NUM_THREADS"] = str(threads)
     os.environ["TOPO_MCP_UI_AUTOOPEN"] = "0"           # el panel ya lo abrió el proceso principal
     os.environ.setdefault("TOPO_MCP_CLIENT", "lote")
@@ -130,7 +135,7 @@ def run(paths: list[Path], points: list[int], kwargs: dict[str, Any], workers: i
                 on_done(len(results), len(paths), results[-1])
     else:
         with ProcessPoolExecutor(max_workers=plan["workers"]) as ex:
-            futs = [ex.submit(_worker, str(p), kwargs, plan["threads_per_worker"]) for p in paths]
+            futs = [ex.submit(_worker, str(p), kwargs, plan["threads_per_worker"], True) for p in paths]
             for f in as_completed(futs):
                 results.append(f.result())
                 if on_done:

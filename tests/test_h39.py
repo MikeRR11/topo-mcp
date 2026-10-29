@@ -1,5 +1,6 @@
 """H39 (palanca 1): teselas canónicas en hilos (tope k = 2). El resultado es idéntico al bit con cualquier k, la guardia de
-memoria decide la concurrencia antes de lanzar cada tesela y, sin RAM para más, k = 1 sin ninguna negativa nueva."""
+memoria decide la concurrencia antes de lanzar cada tesela y, sin RAM para más, k = 1 sin ninguna negativa nueva. En
+lotes con varios procesos, k = 1 en cada uno (C1)."""
 
 from __future__ import annotations
 
@@ -167,3 +168,53 @@ def test_threaded_error_is_first_in_order(tmp_path, monkeypatch):
     monkeypatch.setenv("TOPO_MCP_CANONICAL_THREADS", "1")       # en serie, el mismo error
     with pytest.raises(RuntimeError, match=f"tesela \\({keys[1][0]}, {keys[1][1]}\\)"):
         eng.run_canonical(ST, a, 1.0, 18.0, None, tile_m=62.5)
+
+
+@pytest.mark.skipif((eng.os.cpu_count() or 1) < 4, reason="hacen falta 2 procesos con 2 hilos cada uno")
+def test_batch_workers_force_one_canonical_thread(monkeypatch):
+    """C1: en process_batch con más de 1 proceso, cada hijo hace las teselas canónicas con k = 1; con 1, k = 2. Un
+    ejecutor falso recibe lo mismo que se serializaría al hijo y corre el _worker real con el entorno aislado."""
+    import json
+    import os
+    from concurrent.futures import Future
+
+    seen = []
+
+    def fake_terrain(path, **kw):
+        seen.append((path, eng.canonical_threads()))
+        return None, json.dumps({"products": {}})
+
+    class FakePool:
+        def __init__(self, max_workers):
+            self.max_workers = max_workers
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def submit(self, fn, *args):
+            env0 = dict(os.environ)            # proceso nuevo: lo que cambie el hijo no vuelve al padre
+            f = Future()
+            try:
+                f.set_result(fn(*args))
+            finally:
+                os.environ.clear(); os.environ.update(env0)
+            return f
+
+    for name in ("TOPO_MCP_CANONICAL_THREADS", "TOPO_MCP_THREADS", "GDAL_NUM_THREADS", "TOPO_MCP_UI_AUTOOPEN",
+                 "TOPO_MCP_CLIENT"):                       # _worker los fija; se restauran al terminar
+        monkeypatch.setenv(name, os.environ.get(name, "x"))
+    monkeypatch.delenv("TOPO_MCP_CANONICAL_THREADS")
+    monkeypatch.setattr(s, "process_terrain", fake_terrain)
+    monkeypatch.setattr(batch, "ProcessPoolExecutor", FakePool)
+    monkeypatch.setattr(batch, "free_ram_bytes", lambda: 64 * 1024 ** 3)
+    r = batch.run([Path("a.laz"), Path("b.laz")], [1_000_000] * 2, {}, 2)
+    assert r["plan"]["workers"] == 2 and r["plan"]["threads_per_worker"] >= 2 and r["ok"] == 2
+    assert [k for _, k in seen] == [1, 1]
+    assert "TOPO_MCP_CANONICAL_THREADS" not in os.environ
+    seen.clear()
+    r = batch.run([Path("a.laz"), Path("b.laz")], [1_000_000] * 2, {}, 1)
+    assert r["plan"]["workers"] == 1 and r["ok"] == 2
+    assert [k for _, k in seen] == [2, 2]

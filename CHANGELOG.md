@@ -11,6 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Teselas canónicas de SMRF en 2 hilos (H39, palanca 1):** son independientes y PDAL suelta el GIL, así que se procesan a la vez. El resultado es idéntico al bit.
   - **Guardia de memoria:** antes de lanzar cada tesela suma lo estimado para las que están en vuelo, con la misma constante y el mismo margen que F3d. La primera tesela se lanza siempre, así que sin RAM para más se procesa como antes, con 1 hilo, y ninguna nube que la v0.4.1 procesa queda rechazada.
   - `TOPO_MCP_CANONICAL_THREADS=1` fija 1 hilo (pruebas, máquinas compartidas).
+  - **`process_batch` con más de 1 proceso usa 1 hilo por proceso**: el reparto de RAM entre procesos no cuenta el segundo hilo y la guardia de un proceso no ve lo que reservan los demás. Con 1 proceso, 2 hilos.
   - **Recorte DJI de 11,6 M puntos** (8 núcleos, 16 hilos lógicos), en corridas intercaladas con la v0.4.1, mediana de 3: de 54,6 k a **60,5 k pts/s (+10,8 %)**.
     - Pico de memoria: el de cada tesela es el de la v0.4.1, y el total sube de 261 a 314 B por punto (+20 %).
     - Con 4 hilos fue un 1,6 % más lento que con 2, por contención dentro de PDAL, y con +84 % de pico total: el tope es 2.
