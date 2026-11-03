@@ -11,7 +11,7 @@ import numpy as np
 import rasterio
 import shapely
 from osgeo import gdal, ogr, osr
-from rasterio.features import geometry_mask
+from rasterio.features import geometry_mask, rasterize
 from rasterio.warp import Resampling, reproject
 from shapely import wkt as shapely_wkt
 from shapely.geometry import LineString, mapping
@@ -456,14 +456,28 @@ def _read_aligned(reference: Path, other: Path) -> np.ma.MaskedArray:
     return np.ma.masked_invalid(dst)
 
 
-def _polygon_mask(ds, polygon_wkt: str | None) -> np.ndarray | None:
+def _polygon_weights(ds, polygon_wkt: str | None) -> np.ndarray | None:
+    """Fracción del área de cada celda dentro del polígono (H50): 1 en las interiores, 0 fuera y, en las que toca su
+    contorno, la intersección exacta celda ∩ polígono / área de la celda. Así el volumen y la cobertura usan el área
+    real del polígono y no el centro de la celda (con un polígono alineado con las celdas, todas valen 0 o 1)."""
     if not polygon_wkt:
         return None
     geom = shapely_wkt.loads(polygon_wkt)
     if geom.geom_type not in ("Polygon", "MultiPolygon"):
         raise ToolError("El área de cálculo debe ser POLYGON o MULTIPOLYGON.")
-    # True = fuera del polígono
-    return geometry_mask([mapping(geom)], out_shape=(ds.height, ds.width), transform=ds.transform)
+    shape, T = (ds.height, ds.width), ds.transform
+    touched = ~geometry_mask([mapping(geom)], out_shape=shape, transform=T, all_touched=True)
+    edge = rasterize([mapping(geom.boundary)], out_shape=shape, transform=T, all_touched=True, fill=0,
+                     default_value=1, dtype="uint8").astype(bool)
+    w = (touched & ~edge).astype("float64")
+    r, c = np.nonzero(edge)
+    if r.size:
+        x0, y0 = T.c + c * T.a + r * T.b, T.f + c * T.d + r * T.e
+        x1, y1 = x0 + T.a + T.b, y0 + T.d + T.e
+        cells = shapely.box(np.minimum(x0, x1), np.minimum(y0, y1), np.maximum(x0, x1), np.maximum(y0, y1))
+        shapely.prepare(geom)
+        w[r, c] = np.clip(shapely.area(shapely.intersection(cells, geom)) / abs(T.a * T.e), 0.0, 1.0)
+    return w
 
 
 def volume(surface: Path, base_elevation: float | None = None, base_surface: Path | None = None,
@@ -481,9 +495,9 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     with rasterio.open(surface) as ds:
         top = ds.read(1, masked=True).astype("float64")
         cell = abs(ds.res[0] * ds.res[1])
-        outside = _polygon_mask(ds, polygon_wkt)
+        weights = _polygon_weights(ds, polygon_wkt)
         nodata = ds.nodata if ds.nodata is not None else -9999.0
-    if outside is None:
+    if weights is None:
         # Sin polígono, el área de cálculo es la huella de datos: las celdas válidas con sus huecos
         # INTERIORES rellenos. El exterior sin dato de un levantamiento no cuenta; un hueco
         # interior (p. ej. enmascarado por mask_large) sí falta en la cobertura.
@@ -491,7 +505,7 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         aoi = ndimage.binary_fill_holes(~np.ma.getmaskarray(top))
         aoi_type = "huella"
     else:
-        aoi, aoi_type = ~outside, "poligono"
+        aoi, aoi_type = weights > 0, "poligono"
     if not aoi.any():
         raise ToolError("El polígono no cae dentro del ráster (¿mismo CRS?)." if polygon_wkt
                         else "La superficie no tiene celdas con dato.")
@@ -502,8 +516,11 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     else:
         ref = np.ma.masked_array(np.full(top.shape, float(base_elevation)))
         ref_label = f"cota {base_elevation}"
-    gaps = {"surface_nodata_m2": round(float((np.ma.getmaskarray(top) & aoi).sum() * cell), 3),
-            "base_nodata_m2": round(float((np.ma.getmaskarray(ref) & ~np.ma.getmaskarray(top) & aoi).sum() * cell), 3)}
+    def _area(m):
+        """Área de las celdas m del área de cálculo; con polígono, ponderada por la fracción dentro (H50)."""
+        return float((m & aoi).sum() * cell) if weights is None else float(weights[m & aoi].sum() * cell)
+    gaps = {"surface_nodata_m2": round(_area(np.ma.getmaskarray(top)), 3),
+            "base_nodata_m2": round(_area(np.ma.getmaskarray(ref) & ~np.ma.getmaskarray(top)), 3)}
     filled = 0
     if fill_nodata:
         def _fill(a):
@@ -519,9 +536,10 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     valid = diff.count()
     if valid == 0:
         raise ToolError("No hay celdas válidas en el área de cálculo.")
-    valid_area = valid * cell
+    valid_area = valid * cell if weights is None else _area(~np.ma.getmaskarray(diff))
     coverage = 100.0 * valid_area / aoi_area if aoi_area > 0 else 0.0
     report = {"aoi_tipo": aoi_type, "aoi_area_m2": round(aoi_area, 3),
+              **({} if weights is None else {"aoi_area_ponderada_m2": round(float(weights.sum() * cell), 3)}),
               "nodata_area_m2": round(max(aoi_area - valid_area, 0.0), 3), "cobertura_pct": round(coverage, 2),
               **gaps, "filled_cells": filled}
     if coverage < min_coverage_pct and not allow_partial:
@@ -530,8 +548,9 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
             f"superficie {gaps['surface_nodata_m2']} m², base {gaps['base_nodata_m2']} m², o polígono fuera del ráster). "
             "Las celdas sin dato no tienen volumen y lo subestimarían. Usa un polígono dentro del área con datos, "
             "fill_nodata=True (interpola los huecos, se declara) o allow_partial=True (volumen parcial, se declara).")
-    cut = float(np.ma.sum(np.ma.clip(diff, 0, None)) * cell)
-    fill = float(-np.ma.sum(np.ma.clip(diff, None, 0)) * cell)
+    w = 1.0 if weights is None else weights      # H50: cada celda del borde cuenta por su fracción dentro
+    cut = float(np.ma.sum(np.ma.clip(diff, 0, None) * w) * cell)
+    fill = float(-np.ma.sum(np.ma.clip(diff, None, 0) * w) * cell)
     warnings = []
     if coverage < min_coverage_pct:
         warnings.append(f"Volumen PARCIAL: solo el {coverage:.1f} % del área tiene datos (allow_partial).")
