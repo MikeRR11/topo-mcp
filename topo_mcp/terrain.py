@@ -499,7 +499,8 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     Un hueco abierto al borde de la huella no se detecta: en ese caso usa un polígono. Las celdas sin dato de la
     superficie o de la base, y la parte del polígono fuera del ráster, no tienen volumen: si cubren
     más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
-    fill_nodata (se interpolan antes los huecos de las superficies, y se informa)."""
+    fill_nodata (se interpolan antes los huecos de las superficies, y se informa). Con polígono, cada celda del borde
+    cuenta por la fracción de su área dentro (H50, _polygon_weights)."""
     if (base_elevation is None) == (base_surface is None):
         raise ToolError("Indica una sola referencia: base_elevation (cota) o base_surface (ráster).")
     with rasterio.open(surface) as ds:

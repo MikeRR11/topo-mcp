@@ -33,6 +33,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Volúmenes con polígono no alineado con las celdas (H50).** **Cambia los volúmenes y la cobertura de `compute_volume` con polígonos que no siguen los bordes de las celdas.** Sin polígono, o con uno alineado, el resultado es idéntico al bit.
+  - **Antes:** una celda contaba entera si su centro caía dentro, pero la cobertura se dividía por el área exacta del polígono. Con 200 círculos de 5–12 m de radio sobre un acopio en un ráster completo, a 1 m se rechazaban 33 por «cobertura < 99 %», con coberturas del 95,9 al 103,9 %. A 0,5 m se rechazaba 1.
+  - **Ahora:** cada celda del borde cuenta por la fracción de su área dentro del polígono, con la intersección exacta por filas. Con esos mismos 200 círculos, 0 rechazos y cobertura del 100,00 %.
+  - **Prisma de techo plano** cortado por 49 polígonos girados: el error del volumen baja del 32,7 % (máximo; mediana 1,4 %) al 0,0072 %.
+  - El área del polígono que sale del ráster es exacta, y la detección de H18 no cambia.
+  - `coverage` informa además `aoi_area_ponderada_m2`.
+  - Tiempo con un polígono de 1 km² a 0,5 m: 0,7–0,8 s, frente a 0,3 s de la máscara por centro.
 - **La VVA de H se comparaba con el DEM sobre puntos distintos:** nuestra cifra usaba 39 puntos (TG010 no tiene cota nuestra) y la del DEM, 40. Sobre los mismos 39 puntos, el DEM da 10,99 cm (no 12,02): nuestro MDT queda ligeramente peor que el DEM, no mejor. La alarma de la VVA no cambia (11,15 < 1,5 × 10,99).
 - `bench/opendata.py`: las referencias de caja negra (DEMz y LAZz) y la alarma de la VVA se calculan sobre los MISMOS puntos que el MDT. La referencia con todos los puntos se informa aparte, en `referencias_caja_negra_todos_los_puntos`, y hay una prueba con un punto sin cota. En A, B, D, E y F todos los puntos tienen cota, así que ninguna cifra publicada cambia.
 

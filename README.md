@@ -28,7 +28,7 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad |
 | **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical |
 | **Exactitud** | `check_accuracy`: exactitud vertical absoluta del MDT contra puntos de chequeo GNSS según ASPRS 2.ª ed. (2023): NVA con aprobado o rechazo, VVA tal como resulta, RMSEV con el error del levantamiento, sesgo, errores groseros listados (no eliminados), pendiente ≤ 10 % y frase de informe de la §7.15.1 |
-| **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP), perfiles longitudinales, volúmenes de corte y relleno, diferencias entre superficies |
+| **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP), perfiles longitudinales, volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada), diferencias entre superficies |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
 Hay 27 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).

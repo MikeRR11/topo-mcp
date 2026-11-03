@@ -1340,7 +1340,10 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     del ráster) no tienen volumen. Si dejan sin datos más del 1 % del área de cálculo (el polígono
     o, sin él, la huella de datos de la superficie con sus huecos interiores), falla en vez de subestimar el volumen: usa un polígono dentro del
     área con datos, fill_nodata=True (interpola antes los huecos y lo declara) o allow_partial=True
-    (volumen parcial, declarado). El resultado informa coverage (área, sin dato, cobertura_pct)."""
+    (volumen parcial, declarado). El resultado informa coverage (área, sin dato, cobertura_pct).
+    Con polígono (H50), cada celda del borde cuenta por la fracción de su área dentro del polígono, en el volumen
+    y en la cobertura; coverage informa aoi_area_m2 (área exacta del polígono) y aoi_area_ponderada_m2 (la suma
+    de las fracciones de las celdas del ráster; menor si el polígono sale del ráster)."""
     params = dict(locals())
     started = time.time()
     s = resolve_input(surface)
