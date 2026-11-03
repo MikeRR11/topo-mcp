@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 import rasterio
+import shapely
 from osgeo import gdal, ogr, osr
 from rasterio.features import geometry_mask
 from rasterio.warp import Resampling, reproject
@@ -96,14 +97,16 @@ def raster_stats(path: Path) -> dict[str, Any]:
 
 def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
              index_every: int = 5, smooth_sigma_px: float = 0.0,
-             min_closed_length: float = 0.0, max_change: float | None = None) -> dict[str, Any]:
+             min_closed_length: float = 0.0, max_change: float | None = None,
+             simplify_tolerance_m: float = 0.0) -> dict[str, Any]:
     """smooth_sigma_px: suavizado gaussiano del MDT (en celdas) solo para generar las curvas;
     el MDT en disco no cambia. min_closed_length: descarta bucles cerrados más cortos (m),
-    típicos de rugosidad o micro-relieve que no aporta a la cartografía."""
+    típicos de rugosidad o micro-relieve que no aporta a la cartografía. simplify_tolerance_m (H49):
+    Douglas-Peucker sobre los vértices de cada curva, después de ese filtro (ver simplify_contours)."""
     if interval <= 0:
         raise ToolError("El intervalo debe ser positivo.")
-    if smooth_sigma_px < 0 or min_closed_length < 0:
-        raise ToolError("smooth_sigma_px y min_closed_length no pueden ser negativos.")
+    if smooth_sigma_px < 0 or min_closed_length < 0 or simplify_tolerance_m < 0:
+        raise ToolError("smooth_sigma_px, min_closed_length y simplify_tolerance_m no pueden ser negativos.")
     src = gdal.Open(str(raster))
     smooth_stats: dict[str, Any] = {}
     if smooth_sigma_px > 0:
@@ -146,6 +149,7 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         f.SetWidth(12)
         dst_layer.CreateField(f)
     n = n_index = dropped = 0
+    kept = []                                   # (elev, geometría) tras el filtro de bucles pequeños
     layer.ResetReading()
     for feat in layer:
         geom = feat.GetGeometryRef()
@@ -155,11 +159,21 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
             if closed and geom.Length() < min_closed_length:
                 dropped += 1
                 continue
-        elev = feat.GetField("ELEV")
+        kept.append((feat.GetField("ELEV"), geom.Clone()))
+    v_before = sum(g.GetPointCount() for _, g in kept)
+    simp = {"vertices_before": v_before, "vertices_after": v_before, "simplify_tolerance_m": simplify_tolerance_m,
+            "unsimplified_by_contact": 0}
+    if simplify_tolerance_m > 0:
+        coords = [np.array(g.GetPoints(), dtype=float) for _, g in kept]
+        new, simp["unsimplified_by_contact"] = simplify_contours(coords, simplify_tolerance_m)
+        kept = [(e, g if c is None else ogr.CreateGeometryFromWkb(shapely.to_wkb(shapely.LineString(c))))
+                for (e, g), c in zip(kept, new)]
+        simp["vertices_after"] = sum(g.GetPointCount() for _, g in kept)
+    for elev, geom in kept:
         k = round((elev - base) / interval)
         is_index = index_every > 0 and k % index_every == 0
         out_feat = ogr.Feature(dst_layer.GetLayerDefn())
-        out_feat.SetGeometry(geom.Clone())
+        out_feat.SetGeometry(geom)
         if drv_name == "DXF":
             out_feat.SetField("Layer", "CURVA_MAESTRA" if is_index else "CURVA_INTERMEDIA")
         else:
@@ -171,7 +185,90 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
     dst = None
     return {"file": str(out), "contours": n, "index_contours": n_index,
             "dropped_small_loops": dropped, "smooth_sigma_px": smooth_sigma_px, **smooth_stats,
-            "interval": interval, "z_range": [round(zmin, 3), round(zmax, 3)]}
+            "interval": interval, "z_range": [round(zmin, 3), round(zmax, 3)],
+            **simp, "file_bytes": out.stat().st_size}
+
+
+def _dp_keep(xy: np.ndarray, i0: int, i1: int, tol: float, keep: np.ndarray) -> None:
+    """Douglas-Peucker entre los vértices i0 e i1 (ya conservados), con distancia al SEGMENTO: marca en keep los que
+    se apartan más de tol. Así cada tramo original queda a ≤ tol del simplificado, y viceversa (Hausdorff ≤ tol)."""
+    stack = [(i0, i1)]
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        p, v, x = xy[a], xy[b] - xy[a], xy[a + 1:b]
+        vv = float(v @ v)
+        t = np.clip(((x - p) @ v) / vv, 0.0, 1.0) if vv > 0 else np.zeros(len(x))
+        d = np.hypot(*(x - p - t[:, None] * v).T)
+        m = int(np.argmax(d))
+        if d[m] > tol:
+            keep[a + 1 + m] = True
+            stack += [(a, a + 1 + m), (a + 1 + m, b)]
+
+
+def simplify_line(coords: np.ndarray, tol: float) -> np.ndarray:
+    """Vértices conservados de una curva (subconjunto de los de entrada, con su Z intacta). Un bucle cerrado se parte
+    en el vértice más lejano del inicio y sigue cerrado, con ≥ 4 vértices (3 distintos)."""
+    xy = coords[:, :2]
+    n = len(xy)
+    keep = np.zeros(n, dtype=bool)
+    keep[[0, n - 1]] = True
+    closed = n > 3 and np.allclose(xy[0], xy[-1], atol=1e-6, rtol=0)
+    if not closed:
+        _dp_keep(xy, 0, n - 1, tol, keep)
+        return coords[keep]
+    k = int(np.argmax(np.hypot(*(xy - xy[0]).T)))
+    keep[k] = True
+    _dp_keep(xy, 0, k, tol, keep)
+    _dp_keep(xy, k, n - 1, tol, keep)
+    if keep.sum() < 4:                          # un bucle pequeño frente a tol: el vértice más lejano de su cuerda
+        best = None
+        for a, b in ((0, k), (k, n - 1)):
+            if b - a < 2:
+                continue
+            p, v, x = xy[a], xy[b] - xy[a], xy[a + 1:b]
+            d = np.abs(v[0] * (x[:, 1] - p[1]) - v[1] * (x[:, 0] - p[0]))
+            m = int(np.argmax(d))
+            if best is None or d[m] > best[0]:
+                best = (d[m], a + 1 + m)
+        keep[best[1]] = True
+    return coords[keep]
+
+
+def simplify_contours(coords: list[np.ndarray], tol: float) -> tuple[list[np.ndarray | None], int]:
+    """Simplifica cada curva y solo acepta la simplificada si no se corta a sí misma ni toca a ninguna otra curva en
+    su estado final. El orden es el de las curvas: cada candidata se compara con las anteriores ya decididas y con las
+    siguientes tal como son, así que cada par se comprueba en su estado final. La que no cumple se queda sin simplificar
+    (no se reduce la tolerancia). Devuelve, por curva, los vértices nuevos (None = sin cambio) y cuántas no se aceptaron.
+    Las vecinas posibles se buscan con las cajas de las originales ampliadas en 2·tol: cada simplificada está a ≤ tol
+    de su original."""
+    orig = [shapely.LineString(c[:, :2]) for c in coords]
+    current = list(orig)
+    tree = shapely.STRtree(orig)
+    out: list[np.ndarray | None] = []
+    refused = 0
+    for i, c in enumerate(coords):
+        s = simplify_line(c, tol)
+        if len(s) == len(c):
+            out.append(None)
+            continue
+        cand = shapely.LineString(s[:, :2])
+        ok = cand.is_simple
+        if ok:
+            shapely.prepare(cand)
+            x0, y0, x1, y1 = orig[i].bounds
+            for jj in tree.query(shapely.box(x0 - 2 * tol, y0 - 2 * tol, x1 + 2 * tol, y1 + 2 * tol)):
+                if jj != i and cand.intersects(current[jj]):
+                    ok = False
+                    break
+        if ok:
+            current[i] = cand
+            out.append(s)
+        else:
+            refused += 1
+            out.append(None)
+    return out, refused
 
 
 def _smoothed_copy(src, sigma: float, max_change: float | None = None, stats: dict | None = None):

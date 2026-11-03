@@ -6,6 +6,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Añadido
+
+- **Simplificación de vértices de las curvas (H49, paso 1):** `simplify_tolerance_m` en `make_contours` y `process_terrain`, por defecto 0, que deja las curvas idénticas a la v0.4.1.
+  - Douglas-Peucker sobre cada curva, después del filtro de bucles pequeños. Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y la desviación en planta es ≤ la tolerancia. Sale el mismo número de curvas, y los bucles siguen cerrados.
+  - **Sin contactos:** una curva simplificada solo se acepta si no se corta a sí misma ni toca a ninguna otra curva. Si no cumple, se deja sin simplificar (no se reduce la tolerancia) y se cuenta en `unsimplified_by_contact`.
+  - El resultado informa `vertices_before`, `vertices_after` y `file_bytes`.
+  - **Tesela PNOA 4512** (1 km², MDT de 1 m, curvas de 1 m), con 0,5 m: de 374 991 a 50 078 vértices (−87 %), GPKG de 9,5 a 1,5 MB y DXF de 12,9 a 1,8 MB; 13 de 513 curvas quedaron sin simplificar por contacto. En el recorte DJI (MDT de 0,25 m, curvas de 0,5 m), con 0,125 m: −85 % de vértices.
+
 ### Rendimiento
 
 - **Teselas canónicas de SMRF en 2 hilos (H39, palanca 1):** son independientes y PDAL suelta el GIL, así que se procesan a la vez. El resultado es idéntico al bit.

@@ -313,6 +313,12 @@ Generalización cartográfica (el MDT en disco no se modifica):
 - max_change (m): tope de lo que el suavizado puede apartar una celda del MDT entregado (por
   defecto 0,5 × interval), para que las curvas no contradigan el MDT. El resultado informa
   smooth_max_dev_m y el % de celdas recortadas por el tope.
+- simplify_tolerance_m (H49): quita vértices con Douglas-Peucker (0 = sin simplificar). Se conservan
+  vértices de la curva original, con su cota exacta, y ninguno se aparta más de la tolerancia en planta;
+  los bucles siguen cerrados. Una curva que tocaría a otra o a sí misma se deja sin simplificar.
+  Con 0,5 × celda (0,5 m en un MDT de 1 m, curvas de 1 m, tesela PNOA de 1 km²): −87 % de vértices y
+  −84/−86 % de archivo GPKG/DXF. El resultado informa vertices_before / vertices_after, file_bytes y
+  unsimplified_by_contact.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -323,6 +329,7 @@ Generalización cartográfica (el MDT en disco no se modifica):
 | `smooth_sigma_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
 | `max_change` | número (opcional) | — |
+| `simplify_tolerance_m` | número | `0.0` |
 | `output_format` | `gpkg` \| `dxf` \| `shp` \| `geojson` | `gpkg` |
 | `allow_unknown_crs` | sí/no | `False` |
 
@@ -457,15 +464,17 @@ análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curva
 - ground 'auto': si la nube ya trae suelo clasificado (>= 5 % de clase 2, p. ej. datos
   oficiales PNOA/IGAC) se usa tal cual; si no, se clasifica. 'reclassify' fuerza la
   clasificación propia; 'existing' exige la existente.
-contour_smooth_px y min_closed_length controlan la generalización de curvas (ver make_contours).
+contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la generalización de curvas (ver
+make_contours).
 No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
 sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
 La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
 clasificada (<nombre>_suelo_<método>.laz; la de ruido no queda en disco). El resultado es
 idéntico al flujo paso a paso, y el ruido se informa en noise.
 Teselado (F3d): con tiling='auto', si la nube no cabe en la RAM disponible se procesa por
-teselas automáticamente (el plan se decide al principio, con margen), con un buffer de
-tile_buffer_m (50 m) de contexto que luego se descarta; tile_size_m fuerza el teselado con ese
+teselas automáticamente (el plan se decide al principio, con margen), con un buffer de contexto que luego
+se descarta: el de las teselas canónicas de SMRF (máx(50 m, 2·window); con la red fina de ≤ 125 m,
+máx(20 m, 2·window), H39) o tile_buffer_m si es mayor; tile_size_m fuerza el teselado con ese
 lado. Se entregan los mismos productos que sin teselar (una nube y un MDT continuos), y el
 plan se informa en tiling. tiling='none' exige que quepa entera.
 canonical_tile_m (H37): red canónica de SMRF ('auto' = por la densidad de cabecera; ver classify_ground).
@@ -488,9 +497,10 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
 | `contour_smooth_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
+| `simplify_tolerance_m` | número | `0.0` |
 | `tiling` | `auto` \| `none` | `auto` |
 | `tile_size_m` | número (opcional) | — |
-| `tile_buffer_m` | número | `50.0` |
+| `tile_buffer_m` | número (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
 | `allow_large` | sí/no | `False` |
 | `canonical_tile_m` | número o texto | `auto` |
