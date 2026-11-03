@@ -431,19 +431,24 @@ def _print(r: dict) -> None:
 
 
 def git_state() -> dict:
-    """Commit que generó el resultado y si había cambios sin confirmar en el código."""
+    """Commit que generó el resultado y si había cambios sin confirmar en el código. Si git falla, FALLA: un resultado
+    sin commit conocido no se puede reproducir (antes devolvía hash vacío o None sin avisar)."""
+    import re
     import subprocess
 
     def g(*a):
-        return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout
-    try:
-        # Sin strip(): en --porcelain la 1.ª columna puede ser un espacio y forma parte del estado.
-        # Código y configuración que determinan el resultado (no bench/results ni tests/).
-        dirty = [l for l in g("status", "--porcelain", "--", "topo_mcp", "bench/*.py", "bench/configs.json").splitlines() if l]
-        return {"hash": g("rev-parse", "HEAD").strip(), "dirty": bool(dirty),
-                "dirty_files": [l[3:] for l in dirty][:30]}
-    except Exception:  # noqa: BLE001
-        return {"hash": None}
+        try:
+            return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as e:
+            detail = getattr(e, "stderr", "") or e
+            raise RuntimeError(f"git {' '.join(a)} falló en {ROOT}: {str(detail).strip()[:300]}") from e
+    # Sin strip(): en --porcelain la 1.ª columna puede ser un espacio y forma parte del estado.
+    # Código y configuración que determinan el resultado (no bench/results ni tests/).
+    dirty = [l for l in g("status", "--porcelain", "--", "topo_mcp", "bench/*.py", "bench/configs.json").splitlines() if l]
+    h = g("rev-parse", "HEAD").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", h):
+        raise RuntimeError(f"git rev-parse HEAD no devolvió un hash: {h[:80]!r}")
+    return {"hash": h, "dirty": bool(dirty), "dirty_files": [l[3:] for l in dirty][:30]}
 
 
 def main() -> None:
