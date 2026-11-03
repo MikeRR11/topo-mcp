@@ -475,8 +475,18 @@ def _polygon_weights(ds, polygon_wkt: str | None) -> np.ndarray | None:
         x0, y0 = T.c + c * T.a + r * T.b, T.f + c * T.d + r * T.e
         x1, y1 = x0 + T.a + T.b, y0 + T.d + T.e
         cells = shapely.box(np.minimum(x0, x1), np.minimum(y0, y1), np.maximum(x0, x1), np.maximum(y0, y1))
-        shapely.prepare(geom)
-        w[r, c] = np.clip(shapely.area(shapely.intersection(cells, geom)) / abs(T.a * T.e), 0.0, 1.0)
+        area = np.empty(r.size)
+        gx0, _, gx1, _ = geom.bounds
+        # Cada celda se interseca con el polígono recortado a SU fila (pocos vértices), no con el polígono entero: es la
+        # misma área, porque la celda está dentro de la franja, y es mucho más rápido con polígonos de muchos vértices.
+        for row in np.unique(r):
+            k = np.nonzero(r == row)[0]
+            ylo, yhi = sorted((T.f + row * T.e, T.f + (row + 1) * T.e))
+            piece = shapely.clip_by_rect(geom, gx0, ylo, gx1, yhi)
+            if not piece.is_valid:                        # clip_by_rect no garantiza validez: intersección exacta
+                piece = geom.intersection(shapely.box(gx0, ylo, gx1, yhi))
+            area[k] = shapely.area(shapely.intersection(cells[k], piece))
+        w[r, c] = np.clip(area / abs(T.a * T.e), 0.0, 1.0)
     return w
 
 
