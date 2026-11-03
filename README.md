@@ -210,10 +210,17 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
   - El umbral de la prueba G («ningún error > 20 m sin aviso») **se dispensó por decisión del usuario** para esta limitación, que queda declarada aquí. Un aviso de solo salida (W5) no cumplió los criterios declarados.
   - **Sin corrección.** Se probaron zonas de perfil asistidas (experimentales, no publicadas). En una validación independiente (H) empeoraron la exactitud donde no hacía falta y crearon errores de borde sin aviso. H no tenía gargantas con dosel (0 celdas con más de 20 m de error), así que no midió H45.
 - **Errores de 5–11 m sin aviso en celdas interpoladas (H54, abierto):** en el proyecto colombiano de la validación, 6 de 53 280 bloques interpolados de 10 m tienen un error de 5,5 a 11,0 m sin ningún aviso (14 si se exige que el aviso solape el bloque, no solo que lo toque).
-  - En los 6, nuestro MDT queda más alto que la referencia.
-  - Dos de ellos están en una tesela de perfil `urbano`.
-  - La causa está en estudio.
-  - **Mitigación:** revisa las zonas interpoladas con la banda 1 de `*_confianza.tif` (distancia en m al suelo propio más cercano) y con perfiles (`extract_profile`).
+  - En los 6, nuestro MDT queda más alto que la referencia. Hay dos mecanismos, diagnosticados sin cambiar código.
+  - **H54a, dosel denso en ladera (4 bloques, 5,5–6,5 m):**
+    - el suelo del proveedor es escaso (de 2 a 12 puntos en 100 m²) y queda 5–7 m por debajo del nuestro;
+    - tomamos como suelo parte de su vegetación (clase 5), y la limpieza de ruido marca como atípico parte de su suelo escaso.
+    - Es la misma familia que H45/H46.
+    - **Mitigación:** con una clasificación del proveedor fiable, usa `ground='existing'`; si no, revisa con perfiles (`extract_profile`) las laderas con dosel denso.
+  - **H54b, edificio más ancho que la ventana de SMRF (2 bloques, 9,6–11,0 m):**
+    - un tejado de unos 50 m de ancho queda como suelo;
+    - con el perfil `urbano`, la ventana es de 35 m, y el filtro no puede quitar un objeto más ancho que ella.
+    - **Mitigación:** fija `window` mayor que el edificio más ancho, o usa la clasificación del proveedor si trae los edificios (clase 6).
+  - **Por qué no hay aviso:** el suelo falso es denso, así que no deja huecos, y la banda 1 de `*_confianza.tif` (distancia al suelo propio) vale ≤ 2 m, o 0 en el tejado. **La banda 1 no sirve para encontrar estos casos.**
 - **Ruido bajo somero (H30):** el ruido bajo somero (1–3 m bajo el suelo) puede entrar como suelo y dejar pozos de 1–4 m. En F: 28 celdas en 12 de 390 ventanas, idéntico a la v0.4.0 (son puntos que el USGS etiqueta como ruido alto, clase 18, aunque están bajo el suelo). El criterio (e') de F se dispensó por decisión del usuario.
 - **Ruido abundante sin clasificar (H41, H42; corregidos en la v0.4.1).** En la **v0.4.0** el perfil automático se elegía con ese ruido: podía elegir `alta_montana` o `selva_densa` en terreno llano, y su filtro CSF producía un MDT **decenas de metros por debajo del suelo, sin aviso** (E: −133 m en un punto); con retornos inválidos (NumberOfReturns = 0), CSF abortaba. Con la v0.4.0, pasa `clean_noise` antes de clasificar o fija el perfil (`profile=...`), y revisa `*_confianza.tif` y la vista.
   - **Desde la v0.4.1:** el perfil se elige tras limpiar el ruido (H41b, validado con datos naturales en F); CSF no aborta (H41a, validado de forma sintética); el ruido bajo grosero se detecta por componentes juzgados por su anillo exterior (H42-c), y todo lo marcado o dudoso se avisa (W1-W4, capas en `*_huecos.gpkg` y banda «revisión H42» en `*_confianza.tif`).

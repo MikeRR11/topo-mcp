@@ -56,6 +56,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Documentación
 
+- **Limitación H54 en el README, con su diagnóstico:**
+  - H54a, dosel denso en ladera: tomamos como suelo parte de la vegetación del proveedor y su suelo escaso cae como ruido (familia H45/H46). Mitigación: `ground='existing'` con una clasificación fiable, y perfiles en las laderas con dosel.
+  - H54b, edificio más ancho que la ventana de SMRF (35 m en el perfil `urbano`): el tejado queda como suelo. Mitigación: `window` mayor que el edificio más ancho.
+  - Se retira la mitigación «revisar con la banda 1 de `*_confianza.tif`»: en estos casos el suelo falso es denso y la banda 1 no los señala.
 - **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
   - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm); la causa es H47.
   - VVA: 39 puntos, **11,15 cm** frente a 10,99 del DEM en los mismos 39 puntos (12,02 con TG010), sin alarma. TG010 sin cota nuestra: hueco enmascarado.
