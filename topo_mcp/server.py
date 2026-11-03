@@ -1231,10 +1231,13 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
       smooth_max_dev_m y el % de celdas recortadas por el tope.
     - simplify_tolerance_m (H49): quita vértices con Douglas-Peucker (0 = sin simplificar). Se conservan
       vértices de la curva original, con su cota exacta, y ninguno se aparta más de la tolerancia en planta;
-      los bucles siguen cerrados. Una curva que tocaría a otra o a sí misma se deja sin simplificar.
-      Con 0,5 × celda (0,5 m en un MDT de 1 m, curvas de 1 m, tesela PNOA de 1 km²): −87 % de vértices y
-      −84/−86 % de archivo GPKG/DXF. El resultado informa vertices_before / vertices_after, file_bytes y
-      unsimplified_by_contact."""
+      los bucles siguen cerrados. Tope vertical por tramo: ningún tramo se aparta del MDT entregado más que
+      max(0,5 × interval, lo que ya se apartaba la curva sin simplificar), medido cada 0,1 × celda; el que se
+      pasa conserva más vértices originales. Una curva que tocaría a otra o a sí misma se deja sin simplificar.
+      Con 0,5 × celda (0,5 m en un MDT de 1 m, curvas de 1 m, tesela PNOA de 1 km²): −91 % de vértices y
+      −88/−90 % de archivo GPKG/DXF; |MDT − cota| a lo largo de las curvas: p95 de 0,16 a 0,24 m, máximo igual
+      (0,65 m). El resultado informa vertices_before / vertices_after, file_bytes, unsimplified_by_contact,
+      segments_split_by_dtm y dtm_misfit_before / dtm_misfit_after (p95, máximo y % > media equidistancia)."""
     params = dict(locals())
     started = time.time()
     r = resolve_input(raster)

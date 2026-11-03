@@ -2,7 +2,7 @@
 Con tolerancia 0, las curvas son las de GDAL tras el filtro de bucles; con tolerancia, los vértices son un subconjunto de
 los de entrada (con su Z), la desviación en planta es ≤ la tolerancia, sale el mismo número de curvas, los bucles siguen
 cerrados, ninguna curva toca a otra ni a sí misma y ninguna se aparta del MDT entregado más que
-max(0,5 × equidistancia, lo que ya se apartaba sin simplificar) (C1)."""
+max(0,5 × equidistancia, lo que ya se apartaba sin simplificar), medido por tramo (C1-A)."""
 
 from __future__ import annotations
 
@@ -106,18 +106,18 @@ def test_steep_slope_no_crossings_where_naive_dp_crosses(tmp_path):
 
 
 def test_steep_slope_vertical_cap(tmp_path):
-    """C1: en una ladera empinada, el DP ingenuo aparta curvas del MDT más de media equidistancia. Con el tope, cada
-    curva simplificada se queda a ≤ max(0,5 × equidistancia, su propio máximo sin simplificar) del MDT entregado, medido
-    cada ½ celda; las que no cumplen quedan enteras y se cuentan."""
+    """C1-A: en una ladera empinada, el DP ingenuo aparta curvas del MDT más de media equidistancia. Con el tope por
+    tramo, cada curva simplificada se queda a ≤ max(0,5 × equidistancia, su propio máximo sin simplificar) del MDT
+    entregado, medido cada 0,1 × celda; los tramos que no cumplen se parten (y se cuentan)."""
     dem, tol, iv = _slope(tmp_path), 1.0, 1.0
     _, base = _curves(tmp_path, dem, 0.0)
     smp = terrain._DtmSampler(dem)
-    lim = [max(0.5 * iv, smp.misfit(c, 0.5).max(initial=0.0)) for c, _ in base]
-    naive = [smp.misfit(terrain.simplify_line(c, tol), 0.5).max(initial=0.0) for c, _ in base]
+    lim = [max(0.5 * iv, smp.misfit(c, 0.1).max(initial=0.0)) for c, _ in base]
+    naive = [smp.misfit(terrain.simplify_line(c, tol), 0.1).max(initial=0.0) for c, _ in base]
     assert max(naive) > 0.5 * iv and sum(n > m for n, m in zip(naive, lim)) > 0      # sin el tope se supera
     r, got = _curves(tmp_path, dem, tol)
-    assert r["unsimplified_by_dtm"] > 0 and r["vertices_after"] < r["vertices_before"]
-    assert all(smp.misfit(c, 0.5).max(initial=0.0) <= m + 1e-9 for (c, _), m in zip(got, lim))
+    assert all(smp.misfit(c, 0.1).max(initial=0.0) <= m + 1e-9 for (c, _), m in zip(got, lim))
+    assert r["segments_split_by_dtm"] > 0 and r["vertices_after"] < r["vertices_before"]
     before, after = r["dtm_misfit_before"], r["dtm_misfit_after"]
     assert after["max_m"] <= max(0.5 * iv, before["max_m"]) + 1e-3 and after["p95_m"] is not None
 
@@ -158,6 +158,6 @@ def test_make_contours_reports_and_validates(tmp_path):
     r = s.make_contours(str(dem), interval=1.0, smooth_sigma_px=0.0, simplify_tolerance_m=0.5, output_format="dxf")
     assert r["simplify_tolerance_m"] == 0.5 and r["vertices_after"] < r["vertices_before"]
     assert r["file_bytes"] == Path(r["file"]).stat().st_size and "unsimplified_by_contact" in r
-    assert "unsimplified_by_dtm" in r and set(r["dtm_misfit_after"]) == {"p95_m", "max_m", "pct_over_half_interval"}
+    assert "segments_split_by_dtm" in r and set(r["dtm_misfit_after"]) == {"p95_m", "max_m", "pct_over_half_interval"}
     with pytest.raises(ToolError, match="no pueden ser negativos"):
         s.make_contours(str(dem), interval=1.0, simplify_tolerance_m=-1.0)

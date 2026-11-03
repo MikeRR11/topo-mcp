@@ -211,7 +211,7 @@ Para una guía práctica de cuándo suavizar las curvas y cuándo refinar el MDT
 | `index_every` | `5` | Cada cuántas curvas hay una maestra: con `interval=1` hay maestras cada 5 m. Las maestras se identifican redondeando `(cota − base) / interval`. `0` desactiva las maestras. |
 | `smooth_sigma_px` | `1.0` | Sigma del suavizado gaussiano, **en celdas**. `0` = curvas sin suavizar. |
 | `min_closed_length` | 10 × celda | Descarta los bucles **cerrados** más cortos que esto (m). Las curvas abiertas, que tocan un borde o un vacío, nunca se descartan. `0` conserva todos. |
-| `simplify_tolerance_m` | `0` | Douglas-Peucker sobre los vértices de cada curva, después del filtro de bucles (m, en planta). Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y ninguno se aparta más de la tolerancia. Los bucles siguen cerrados. Una curva que tocaría a otra o a sí misma se deja entera (se informa en `unsimplified_by_contact`). `0` = sin simplificar. |
+| `simplify_tolerance_m` | `0` | Douglas-Peucker sobre los vértices de cada curva, después del filtro de bucles (m, en planta). Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y ninguno se aparta más de la tolerancia. Los bucles siguen cerrados. Ningún tramo se aparta del MDT entregado más que max(0,5 × `interval`, lo que ya se apartaba la curva sin simplificar), medido cada 0,1 × celda: el que se pasa conserva más vértices (`segments_split_by_dtm`). Una curva que tocaría a otra o a sí misma se deja entera (`unsimplified_by_contact`). `0` = sin simplificar. |
 
 Recomendaciones:
 
@@ -220,7 +220,9 @@ Recomendaciones:
 - **Micro-relieve real** (montículos, hoyos, acopios pequeños): `min_closed_length=0`, porque estos bucles son información.
 - Como `smooth_sigma_px` se expresa en celdas, el suavizado real es `smooth_sigma_px × resolución`. Si cambias la resolución del MDT, revisa este valor.
 - Con un intervalo pequeño sobre una celda grande en terreno llano, las curvas salen dentadas. Sube el intervalo o la resolución, en lugar de compensar solo con más suavizado.
-- **Archivos para CAD (DXF):** `simplify_tolerance_m` de 0,5 × celda quita los vértices de más del trazado celda a celda sin cambiar la forma a la escala del MDT. En una tesela PNOA de 1 km² (MDT de 1 m, curvas de 1 m) con 0,5 m: de 374 991 a 50 078 vértices (−87 %) y de 12,9 a 1,8 MB en DXF.
+- **Archivos para CAD (DXF):** `simplify_tolerance_m` de 0,5 × celda quita los vértices de más del trazado celda a celda sin cambiar la forma a la escala del MDT. En una tesela PNOA de 1 km² (MDT de 1 m, curvas de 1 m) con 0,5 m:
+  - de 374 991 a 35 037 vértices (−91 %) y de 12,9 a 1,3 MB en DXF;
+  - **efecto vertical:** |MDT − cota| a lo largo de las curvas pasa de un p95 de 0,16 a 0,24 m. El máximo no cambia (0,65 m), y lo que supera media equidistancia pasa del 0,02 al 0,04 % de la longitud. El resultado lo informa en `dtm_misfit_before` y `dtm_misfit_after`.
 - `process_terrain` expone los mismos controles como `contour_smooth_px`, `min_closed_length` y `simplify_tolerance_m`.
 
 ## 6. Refinamiento del MDT (`refine_dtm`)

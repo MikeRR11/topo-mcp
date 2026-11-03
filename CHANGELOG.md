@@ -10,9 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Simplificación de vértices de las curvas (H49, paso 1):** `simplify_tolerance_m` en `make_contours` y `process_terrain`, por defecto 0, que deja las curvas idénticas a la v0.4.1.
   - Douglas-Peucker sobre cada curva, después del filtro de bucles pequeños. Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y la desviación en planta es ≤ la tolerancia. Sale el mismo número de curvas, y los bucles siguen cerrados.
+  - **Tope vertical por tramo:** un tramo simplificado solo se acepta si, a lo largo de él, |MDT − cota| no supera max(0,5 × equidistancia, lo que ya se apartaba la curva sin simplificar). Se mide contra el MDT entregado, no contra la copia suavizada para las curvas, cada 0,1 × celda. El tramo que se pasa se parte en su vértice más alejado, como en el propio Douglas-Peucker; los partidos se cuentan en `segments_split_by_dtm`.
   - **Sin contactos:** una curva simplificada solo se acepta si no se corta a sí misma ni toca a ninguna otra curva. Si no cumple, se deja sin simplificar (no se reduce la tolerancia) y se cuenta en `unsimplified_by_contact`.
-  - El resultado informa `vertices_before`, `vertices_after` y `file_bytes`.
-  - **Tesela PNOA 4512** (1 km², MDT de 1 m, curvas de 1 m), con 0,5 m: de 374 991 a 50 078 vértices (−87 %), GPKG de 9,5 a 1,5 MB y DXF de 12,9 a 1,8 MB; 13 de 513 curvas quedaron sin simplificar por contacto. En el recorte DJI (MDT de 0,25 m, curvas de 0,5 m), con 0,125 m: −85 % de vértices.
+  - El resultado informa `vertices_before`, `vertices_after`, `file_bytes` y la discrepancia con el MDT antes y después (`dtm_misfit_before`, `dtm_misfit_after`: p95, máximo y % de la longitud por encima de media equidistancia).
+  - **Tesela PNOA 4512** (1 km², MDT de 1 m, curvas de 1 m), con 0,5 m:
+    - de 374 991 a 35 037 vértices (−91 %), GPKG de 9,5 a 1,2 MB y DXF de 12,9 a 1,3 MB;
+    - |MDT − cota|: p95 de 0,16 a 0,24 m, máximo igual (0,65 m), por encima de media equidistancia del 0,02 al 0,04 % de la longitud;
+    - 1762 tramos partidos por el tope, 0 curvas sin simplificar por contacto.
+  - **Recorte DJI** (MDT de 0,25 m, curvas de 0,5 m), con 0,125 m: −85 % de vértices; p95 de 0,05 a 0,07 m, máximo de 0,23 a 0,25 m (media equidistancia).
 
 ### Rendimiento
 

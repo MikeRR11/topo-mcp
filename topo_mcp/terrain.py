@@ -162,16 +162,18 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         kept.append((feat.GetField("ELEV"), geom.Clone()))
     v_before = sum(g.GetPointCount() for _, g in kept)
     simp = {"vertices_before": v_before, "vertices_after": v_before, "simplify_tolerance_m": simplify_tolerance_m,
-            "unsimplified_by_contact": 0, "unsimplified_by_dtm": 0}
+            "unsimplified_by_contact": 0, "segments_split_by_dtm": 0}
     if simplify_tolerance_m > 0:
         coords = [np.array(g.GetPoints(), dtype=float) for _, g in kept]
-        # C1 (H49): tope vertical contra el MDT ENTREGADO (no la copia suavizada, como en H23), muestreado cada ½ celda
+        # C1-A (H49): tope vertical por tramo contra el MDT ENTREGADO (no la copia suavizada, como en H23), muestreado
+        # cada 0,1 × celda; L = max(0,5 × equidistancia, el máximo de la curva sin simplificar), que la original cumple
         dtm = _DtmSampler(raster)
-        step = 0.5 * dtm.cell
+        step = 0.1 * dtm.cell
         d0 = [dtm.misfit(c, step) for c in coords]
-        limit = [max(0.5 * interval, float(d.max()) if d.size else 0.0) for d in d0]
-        new, simp["unsimplified_by_contact"], simp["unsimplified_by_dtm"] = simplify_contours(
-            coords, simplify_tolerance_m, lambda i, s: dtm.misfit(s, step).max(initial=0.0) <= limit[i])
+        limit = [max(0.5 * interval, d.max(initial=0.0)) for d in d0]
+        new, simp["unsimplified_by_contact"], simp["segments_split_by_dtm"] = simplify_contours(
+            coords, simplify_tolerance_m,
+            lambda i: (lambda pq: dtm.misfit(pq, step).max(initial=0.0) <= limit[i]))
         d1 = [d if c is None else dtm.misfit(c, step) for d, c in zip(d0, new)]
         simp["dtm_misfit_before"], simp["dtm_misfit_after"] = _misfit_stats(d0, interval), _misfit_stats(d1, interval)
         kept = [(e, g if c is None else ogr.CreateGeometryFromWkb(shapely.to_wkb(shapely.LineString(c))))
@@ -197,10 +199,15 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
             **simp, "file_bytes": out.stat().st_size}
 
 
-def _dp_keep(xy: np.ndarray, i0: int, i1: int, tol: float, keep: np.ndarray) -> None:
+def _dp_keep(coords: np.ndarray, i0: int, i1: int, tol: float, keep: np.ndarray, seg_ok=None) -> int:
     """Douglas-Peucker entre los vértices i0 e i1 (ya conservados), con distancia al SEGMENTO: marca en keep los que
-    se apartan más de tol. Así cada tramo original queda a ≤ tol del simplificado, y viceversa (Hausdorff ≤ tol)."""
+    se apartan más de tol. Así cada tramo original queda a ≤ tol del simplificado, y viceversa (Hausdorff ≤ tol).
+    seg_ok(vértices (2, 3)): además, un tramo que cumple en planta solo se acepta si cumple el tope vertical; si no, se
+    parte igual, en el vértice original más alejado de la cuerda (converge a la curva original, que lo cumple).
+    Devuelve cuántos tramos se partieron por seg_ok."""
+    xy = coords[:, :2]
     stack = [(i0, i1)]
+    n_split = 0
     while stack:
         a, b = stack.pop()
         if b - a < 2:
@@ -210,60 +217,67 @@ def _dp_keep(xy: np.ndarray, i0: int, i1: int, tol: float, keep: np.ndarray) -> 
         t = np.clip(((x - p) @ v) / vv, 0.0, 1.0) if vv > 0 else np.zeros(len(x))
         d = np.hypot(*(x - p - t[:, None] * v).T)
         m = int(np.argmax(d))
-        if d[m] > tol:
+        split = d[m] > tol
+        if not split and seg_ok is not None and not seg_ok(coords[[a, b]]):
+            split = True
+            n_split += 1
+        if split:
             keep[a + 1 + m] = True
             stack += [(a, a + 1 + m), (a + 1 + m, b)]
+    return n_split
 
 
-def simplify_line(coords: np.ndarray, tol: float) -> np.ndarray:
+def simplify_line(coords: np.ndarray, tol: float, seg_ok=None, stats: dict | None = None) -> np.ndarray:
     """Vértices conservados de una curva (subconjunto de los de entrada, con su Z intacta). Un bucle cerrado se parte
-    en el vértice más lejano del inicio y sigue cerrado, con ≥ 4 vértices (3 distintos)."""
+    en el vértice más lejano del inicio y sigue cerrado, con ≥ 4 vértices (3 distintos). seg_ok: tope vertical por
+    tramo (ver _dp_keep); en stats["segments_split_by_dtm"] se suman los tramos partidos por él."""
     xy = coords[:, :2]
     n = len(xy)
     keep = np.zeros(n, dtype=bool)
     keep[[0, n - 1]] = True
     closed = n > 3 and np.allclose(xy[0], xy[-1], atol=1e-6, rtol=0)
     if not closed:
-        _dp_keep(xy, 0, n - 1, tol, keep)
-        return coords[keep]
-    k = int(np.argmax(np.hypot(*(xy - xy[0]).T)))
-    keep[k] = True
-    _dp_keep(xy, 0, k, tol, keep)
-    _dp_keep(xy, k, n - 1, tol, keep)
-    if keep.sum() < 4:                          # un bucle pequeño frente a tol: el vértice más lejano de su cuerda
+        spans = [(0, n - 1)]
+    else:
+        k = int(np.argmax(np.hypot(*(xy - xy[0]).T)))
+        keep[k] = True
+        spans = [(0, k), (k, n - 1)]
+    n_split = sum(_dp_keep(coords, a, b, tol, keep, seg_ok) for a, b in spans)
+    if closed and keep.sum() < 4:              # un bucle pequeño frente a tol: el vértice más lejano de su cuerda
         best = None
-        for a, b in ((0, k), (k, n - 1)):
+        for a, b in spans:
             if b - a < 2:
                 continue
             p, v, x = xy[a], xy[b] - xy[a], xy[a + 1:b]
             d = np.abs(v[0] * (x[:, 1] - p[1]) - v[1] * (x[:, 0] - p[0]))
             m = int(np.argmax(d))
             if best is None or d[m] > best[0]:
-                best = (d[m], a + 1 + m)
-        keep[best[1]] = True
+                best = (d[m], a + 1 + m, a, b)
+        _, m, a, b = best
+        keep[m] = True                          # y sus dos mitades vuelven a pasar por los dos controles
+        n_split += _dp_keep(coords, a, m, tol, keep, seg_ok) + _dp_keep(coords, m, b, tol, keep, seg_ok)
+    if stats is not None:
+        stats["segments_split_by_dtm"] = stats.get("segments_split_by_dtm", 0) + n_split
     return coords[keep]
 
 
-def simplify_contours(coords: list[np.ndarray], tol: float, vertical_ok=None) -> tuple[list[np.ndarray | None], int, int]:
-    """Simplifica cada curva y solo acepta la simplificada si cumple el tope vertical (vertical_ok(i, vértices), si se
-    da) y no se corta a sí misma ni toca a ninguna otra curva en su estado final. El orden es el de las curvas: cada
-    candidata se compara con las anteriores ya decididas y con las siguientes tal como son, así que cada par se comprueba
-    en su estado final. La que no cumple se queda sin simplificar (no se reduce la tolerancia). Devuelve, por curva, los
-    vértices nuevos (None = sin cambio) y cuántas no se aceptaron por contacto y por el tope vertical.
+def simplify_contours(coords: list[np.ndarray], tol: float, seg_ok_for=None) -> tuple[list[np.ndarray | None], int, int]:
+    """Simplifica cada curva (con el tope vertical por tramo seg_ok_for(i), si se da) y solo acepta la simplificada si
+    no se corta a sí misma ni toca a ninguna otra curva en su estado final. El orden es el de las curvas: cada candidata
+    se compara con las anteriores ya decididas y con las siguientes tal como son, así que cada par se comprueba en su
+    estado final. La que no cumple se queda sin simplificar (no se reduce la tolerancia). Devuelve, por curva, los
+    vértices nuevos (None = sin cambio), cuántas no se aceptaron por contacto y cuántos tramos partió el tope vertical.
     Las vecinas posibles se buscan con las cajas de las originales ampliadas en 2·tol: cada simplificada está a ≤ tol
     de su original."""
     orig = [shapely.LineString(c[:, :2]) for c in coords]
     current = list(orig)
     tree = shapely.STRtree(orig)
     out: list[np.ndarray | None] = []
-    refused = refused_dtm = 0
+    refused = 0
+    stats = {"segments_split_by_dtm": 0}
     for i, c in enumerate(coords):
-        s = simplify_line(c, tol)
+        s = simplify_line(c, tol, None if seg_ok_for is None else seg_ok_for(i), stats)
         if len(s) == len(c):
-            out.append(None)
-            continue
-        if vertical_ok is not None and not vertical_ok(i, s):
-            refused_dtm += 1
             out.append(None)
             continue
         cand = shapely.LineString(s[:, :2])
@@ -281,11 +295,11 @@ def simplify_contours(coords: list[np.ndarray], tol: float, vertical_ok=None) ->
         else:
             refused += 1
             out.append(None)
-    return out, refused, refused_dtm
+    return out, refused, stats["segments_split_by_dtm"]
 
 
 class _DtmSampler:
-    """MDT en memoria para medir |MDT bilineal − cota| a lo largo de las curvas (C1 de H49). Sin dato -> NaN."""
+    """MDT en memoria para medir |MDT bilineal − cota| a lo largo de las curvas (C1-A de H49). Sin dato -> NaN."""
 
     def __init__(self, raster: Path):
         with rasterio.open(raster) as ds:
@@ -296,8 +310,15 @@ class _DtmSampler:
             self.cell = min(abs(ds.res[0]), abs(ds.res[1]))
 
     def misfit(self, coords: np.ndarray, step: float) -> np.ndarray:
-        """|MDT − cota| en los puntos de la curva densificada a ≤ step (la cota es la de su nivel); sin los NaN."""
-        xy = np.asarray(shapely.segmentize(shapely.LineString(coords[:, :2]), step).coords)
+        """|MDT − cota| en los puntos de la curva densificada a ≤ step (la cota es la de su nivel); sin los NaN. Cada
+        segmento se reparte en ceil(longitud / step) partes iguales, así que un tramo se muestrea igual suelto que dentro
+        de la curva: la curva original cumple por construcción el máximo medido sobre ella."""
+        p = coords[:, :2]
+        seg = np.diff(p, axis=0)
+        k = np.maximum(1, np.ceil(np.hypot(*seg.T) / step).astype(int))
+        idx = np.repeat(np.arange(len(seg)), k)
+        f = (np.arange(k.sum()) - np.repeat(np.cumsum(k) - k, k)) / np.repeat(k, k)
+        xy = np.vstack([p[:-1][idx] + f[:, None] * seg[idx], p[-1:]])
         inv, a = self.inv, self.a
         c = inv.a * xy[:, 0] + inv.b * xy[:, 1] + inv.c - 0.5
         r = inv.d * xy[:, 0] + inv.e * xy[:, 1] + inv.f - 0.5
