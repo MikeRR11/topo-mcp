@@ -144,6 +144,17 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 | T4, Eaton L2 (ladera quemada) | Perfil `montana`; 77 % de celdas medidas, 46 zonas `escarpe_revision` |
 | StREAM Lab L1 2026 (sin hojas) | Tipo I del 58 %; celdas medidas p95 8,6 cm frente al MDT 2026 de los autores |
 
+**Proyecto colombiano** (LiDAR aerotransportado entregado por un proveedor; publicado sin nombres por decisión del usuario; prueba independiente de un solo uso con el código `2516e10`, `process_terrain` con `ground='reclassify'` y MDT a 1 m):
+
+| Proyecto | Resultado |
+|---|---|
+| Proyecto andino colombiano S (LiDAR aerotransportado de ~6 pts/m², 2.550–3.170 m; 20 teselas de prueba, 13,9 km²) | Kappa **0,943**, tipo I 3,8 %, tipo II 1,3 % (no suelo = clases 3–5). MDT por bloques de 10 m: celdas medidas p95 **0,20 m** (mediana +2,6 cm, NMAD 5,3 cm); interpoladas p95 3,19 m. **0 bloques > 20 m.** De 750 bloques > 5 m (máximo 11,0 m), 744 tienen aviso espacial (`escarpe_revision` o hueco interpolado en `*_huecos.gpkg`) y 6 no, todos interpolados (5,5–11,0 m) |
+
+- **Es CONCORDANCIA, no exactitud.** La referencia es el MDT de 10 m del proveedor, derivado de la misma nube, y no hay puntos de chequeo GNSS. Las alturas no son elipsoidales: son sobre el nivel del mar, con el marco vertical sin determinar.
+- **Kappa < 0,70 en 5 teselas de terreno abierto** (de 0,25 a 0,67). Es un efecto de prevalencia: la referencia casi no tiene vegetación clasificada (clases 3–5) en ellas. Su tipo I (1,9–7,4 %) y su tipo II (≤ 0,45 %) son como los del resto.
+- **Salvedad de la clase 1:** el proveedor deja sin clasificar (clase 1) entre el 31 y el 67 % de los puntos de cada tesela, y nosotros marcamos como suelo entre el 40 y el 89 % de ellos. Si la clase 1 cuenta como no suelo, el tipo II sube al **45,7 %** y kappa baja a **0,38**.
+- El +2,6 cm de mediana frente al MDT del proveedor es coherente con H47, pero no es una prueba de sesgo: no hay puntos NVA.
+
 ## Exactitud absoluta con datos abiertos
 
 > Primeras medidas de exactitud **ABSOLUTA** (ASPRS 2.ª ed., `check_accuracy`) frente a puntos GNSS de chequeo publicados con los datos. **No son certificables:** el error del propio levantamiento de chequeo (RMSEV2) no consta, así que se informa RMSEV1. Las NVA están, por norma (§7.12), en pendiente ≤ 10 %: **no dicen nada de escarpes** (H15). Son proyectos de EE. UU. y Noruega: **no certifican Colombia**. Protocolo, criterios declarados antes de correr y detalle en [`bench/README.md`](bench/README.md).
@@ -232,7 +243,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - **Dron muy denso:** a más de ~500 pts/m² el refinado pierde suelo (H32; tipo I del 58–62 % en DJI L1). La opción experimental E-dens lo corrige, pero sube el MDT unos 4 cm: está desactivada.
 - **Tipo de altura:** `inspect_cloud` informa en `heights` lo que declara la cabecera (elipsoidal, normal COLGVD2023, geoide global, otro o no declarado) y avisa cuando no está declarado o es elipsoidal. Si el software es DJI, lo añade como pista, pero no lo verifica. Con DJI Terra sin vertical declarada da `tipo_probable: elipsoidal`: **con Geoid=Default, DJI Terra exporta alturas elipsoidales**, que en Colombia difieren más de 20 m de las cotas COLGVD2023. Las H en QGeoidCOL2023 (Res. IGAC 0515/2026) pueden diferir varios decímetros de las cotas niveladas del IGAC y de sus MDT oficiales, que están en datum Buenaventura: no se mezclan (H34; ver [fundamentos](docs/fundamentos.md)). Nunca lo asigna ni lo convierte por su cuenta: si falta, hay que declararlo con `reproject(assign_crs=...)`. Para Colombia, la conversión a COLGVD2023 requiere la rejilla QGeoidCOL2023 ([instalación](docs/instalacion.md#rejillas-de-geoide-alturas-en-colombia)).
 - **Formatos propietarios:** RCP/RCS (Autodesk ReCap) no se leen; exporta desde ReCap a E57 o LAS/LAZ.
-- **Pruebas:** la batería automática (181 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA y datos DJI públicos. Falta validación con levantamientos colombianos y puntos de control GNSS.
+- **Pruebas:** la batería automática (194 pruebas) usa datos sintéticos. La validación usa 5 teselas PNOA de calibración, 3 pruebas independientes PNOA, datos DJI públicos y un proyecto colombiano. En Colombia hay concordancia con la clasificación y el MDT de un proveedor (ver [Validación](#validación)); sigue faltando la exactitud absoluta con puntos de chequeo GNSS.
 
 ## Hoja de ruta
 

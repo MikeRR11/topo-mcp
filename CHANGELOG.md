@@ -36,6 +36,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **La VVA de H se comparaba con el DEM sobre puntos distintos:** nuestra cifra usaba 39 puntos (TG010 no tiene cota nuestra) y la del DEM, 40. Sobre los mismos 39 puntos, el DEM da 10,99 cm (no 12,02): nuestro MDT queda ligeramente peor que el DEM, no mejor. La alarma de la VVA no cambia (11,15 < 1,5 × 10,99).
 - `bench/opendata.py`: las referencias de caja negra (DEMz y LAZz) y la alarma de la VVA se calculan sobre los MISMOS puntos que el MDT. La referencia con todos los puntos se informa aparte, en `referencias_caja_negra_todos_los_puntos`, y hay una prueba con un punto sin cota. En A, B, D, E y F todos los puntos tienen cota, así que ninguna cifra publicada cambia.
 
+### Validación
+
+- **Primer proyecto colombiano, «proyecto andino S»** (LiDAR aerotransportado de ~6 pts/m², 2.550–3.170 m; publicado sin nombres por decisión del usuario). Prueba independiente de un solo uso: 20 teselas sorteadas antes de mirar (13,9 km²), con el código `2516e10`, `process_terrain(resolution=1.0, ground='reclassify')` y un buffer de 100 m de las vecinas.
+  - Clasificación frente al proveedor: kappa 0,943, tipo I 3,84 %, tipo II 1,32 % (no suelo = clases 3–5).
+  - MDT frente al MDT de 10 m del proveedor, que sale de la misma nube, por bloques de 10 m: celdas medidas con mediana +2,6 cm, NMAD 5,3 cm y p95 0,20 m; interpoladas, p95 3,19 m.
+  - **0 bloques > 20 m.** De 750 bloques > 5 m (máximo 11,0 m), 744 tienen aviso espacial; los 6 restantes son bloques interpolados, de 5,5 a 11,0 m.
+  - Kappa < 0,70 en 5 teselas de terreno abierto, por prevalencia: la referencia casi no tiene clases 3–5 en ellas.
+  - Salvedad: el proveedor deja en clase 1 entre el 31 y el 67 % de los puntos. Si cuenta como no suelo, el tipo II es del 45,7 % y kappa de 0,38.
+  - Es concordancia, no exactitud: no hay puntos de chequeo GNSS, y el marco vertical está sin determinar (no es elipsoidal).
+  - Hallazgo de la entrega del proveedor: teselas duplicadas, idénticas byte a byte.
+
 ### Documentación
 
 - **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
