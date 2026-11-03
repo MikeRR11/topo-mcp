@@ -1,7 +1,8 @@
 """H49 (paso 1): simplificación de vértices de las curvas (Douglas-Peucker con protección entre curvas).
 Con tolerancia 0, las curvas son las de GDAL tras el filtro de bucles; con tolerancia, los vértices son un subconjunto de
 los de entrada (con su Z), la desviación en planta es ≤ la tolerancia, sale el mismo número de curvas, los bucles siguen
-cerrados y ninguna curva toca a otra ni a sí misma."""
+cerrados, ninguna curva toca a otra ni a sí misma y ninguna se aparta del MDT entregado más que
+max(0,5 × equidistancia, lo que ya se apartaba sin simplificar) (C1)."""
 
 from __future__ import annotations
 
@@ -88,17 +89,37 @@ def test_zero_tolerance_is_gdal_output(tmp_path, fmt):
 
 
 def test_steep_slope_no_crossings_where_naive_dp_crosses(tmp_path):
-    """Curvas separadas menos que la tolerancia: un DP ingenuo, curva a curva, las cruza; la protección no deja ningún
-    contacto (las curvas en conflicto quedan sin simplificar y se cuentan)."""
+    """Curvas separadas menos que la tolerancia: un DP ingenuo, curva a curva, las cruza; la protección de contactos
+    (sola, sin el tope vertical, que en esta ladera también rechazaría esas curvas) no deja ningún contacto: las curvas en
+    conflicto quedan sin simplificar y se cuentan. El flujo completo, con los dos controles, tampoco deja contactos."""
     dem, tol = _slope(tmp_path), 1.0
     _, base = _curves(tmp_path, dem, 0.0)
     assert _contacts(base) == (0, 0)
     naive = [(terrain.simplify_line(c, tol), a) for c, a in base]
     assert _contacts(naive)[0] > 0                        # el caso de verdad provoca cruces sin la protección
+    new, n_contact, n_dtm = terrain.simplify_contours([c for c, _ in base], tol)
+    assert _contacts([(c if s is None else s, a) for (c, a), s in zip(base, new)]) == (0, 0)
+    assert n_contact > 0 and n_dtm == 0
     r, got = _curves(tmp_path, dem, tol)
     assert _contacts(got) == (0, 0)
-    assert r["unsimplified_by_contact"] > 0 and r["vertices_after"] < r["vertices_before"]
-    assert len(got) == len(base)
+    assert r["vertices_after"] < r["vertices_before"] and len(got) == len(base)
+
+
+def test_steep_slope_vertical_cap(tmp_path):
+    """C1: en una ladera empinada, el DP ingenuo aparta curvas del MDT más de media equidistancia. Con el tope, cada
+    curva simplificada se queda a ≤ max(0,5 × equidistancia, su propio máximo sin simplificar) del MDT entregado, medido
+    cada ½ celda; las que no cumplen quedan enteras y se cuentan."""
+    dem, tol, iv = _slope(tmp_path), 1.0, 1.0
+    _, base = _curves(tmp_path, dem, 0.0)
+    smp = terrain._DtmSampler(dem)
+    lim = [max(0.5 * iv, smp.misfit(c, 0.5).max(initial=0.0)) for c, _ in base]
+    naive = [smp.misfit(terrain.simplify_line(c, tol), 0.5).max(initial=0.0) for c, _ in base]
+    assert max(naive) > 0.5 * iv and sum(n > m for n, m in zip(naive, lim)) > 0      # sin el tope se supera
+    r, got = _curves(tmp_path, dem, tol)
+    assert r["unsimplified_by_dtm"] > 0 and r["vertices_after"] < r["vertices_before"]
+    assert all(smp.misfit(c, 0.5).max(initial=0.0) <= m + 1e-9 for (c, _), m in zip(got, lim))
+    before, after = r["dtm_misfit_before"], r["dtm_misfit_after"]
+    assert after["max_m"] <= max(0.5 * iv, before["max_m"]) + 1e-3 and after["p95_m"] is not None
 
 
 def test_vertices_subset_exact_z_and_hausdorff(tmp_path):
@@ -137,5 +158,6 @@ def test_make_contours_reports_and_validates(tmp_path):
     r = s.make_contours(str(dem), interval=1.0, smooth_sigma_px=0.0, simplify_tolerance_m=0.5, output_format="dxf")
     assert r["simplify_tolerance_m"] == 0.5 and r["vertices_after"] < r["vertices_before"]
     assert r["file_bytes"] == Path(r["file"]).stat().st_size and "unsimplified_by_contact" in r
+    assert "unsimplified_by_dtm" in r and set(r["dtm_misfit_after"]) == {"p95_m", "max_m", "pct_over_half_interval"}
     with pytest.raises(ToolError, match="no pueden ser negativos"):
         s.make_contours(str(dem), interval=1.0, simplify_tolerance_m=-1.0)

@@ -162,10 +162,18 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         kept.append((feat.GetField("ELEV"), geom.Clone()))
     v_before = sum(g.GetPointCount() for _, g in kept)
     simp = {"vertices_before": v_before, "vertices_after": v_before, "simplify_tolerance_m": simplify_tolerance_m,
-            "unsimplified_by_contact": 0}
+            "unsimplified_by_contact": 0, "unsimplified_by_dtm": 0}
     if simplify_tolerance_m > 0:
         coords = [np.array(g.GetPoints(), dtype=float) for _, g in kept]
-        new, simp["unsimplified_by_contact"] = simplify_contours(coords, simplify_tolerance_m)
+        # C1 (H49): tope vertical contra el MDT ENTREGADO (no la copia suavizada, como en H23), muestreado cada ½ celda
+        dtm = _DtmSampler(raster)
+        step = 0.5 * dtm.cell
+        d0 = [dtm.misfit(c, step) for c in coords]
+        limit = [max(0.5 * interval, float(d.max()) if d.size else 0.0) for d in d0]
+        new, simp["unsimplified_by_contact"], simp["unsimplified_by_dtm"] = simplify_contours(
+            coords, simplify_tolerance_m, lambda i, s: dtm.misfit(s, step).max(initial=0.0) <= limit[i])
+        d1 = [d if c is None else dtm.misfit(c, step) for d, c in zip(d0, new)]
+        simp["dtm_misfit_before"], simp["dtm_misfit_after"] = _misfit_stats(d0, interval), _misfit_stats(d1, interval)
         kept = [(e, g if c is None else ogr.CreateGeometryFromWkb(shapely.to_wkb(shapely.LineString(c))))
                 for (e, g), c in zip(kept, new)]
         simp["vertices_after"] = sum(g.GetPointCount() for _, g in kept)
@@ -236,21 +244,26 @@ def simplify_line(coords: np.ndarray, tol: float) -> np.ndarray:
     return coords[keep]
 
 
-def simplify_contours(coords: list[np.ndarray], tol: float) -> tuple[list[np.ndarray | None], int]:
-    """Simplifica cada curva y solo acepta la simplificada si no se corta a sí misma ni toca a ninguna otra curva en
-    su estado final. El orden es el de las curvas: cada candidata se compara con las anteriores ya decididas y con las
-    siguientes tal como son, así que cada par se comprueba en su estado final. La que no cumple se queda sin simplificar
-    (no se reduce la tolerancia). Devuelve, por curva, los vértices nuevos (None = sin cambio) y cuántas no se aceptaron.
+def simplify_contours(coords: list[np.ndarray], tol: float, vertical_ok=None) -> tuple[list[np.ndarray | None], int, int]:
+    """Simplifica cada curva y solo acepta la simplificada si cumple el tope vertical (vertical_ok(i, vértices), si se
+    da) y no se corta a sí misma ni toca a ninguna otra curva en su estado final. El orden es el de las curvas: cada
+    candidata se compara con las anteriores ya decididas y con las siguientes tal como son, así que cada par se comprueba
+    en su estado final. La que no cumple se queda sin simplificar (no se reduce la tolerancia). Devuelve, por curva, los
+    vértices nuevos (None = sin cambio) y cuántas no se aceptaron por contacto y por el tope vertical.
     Las vecinas posibles se buscan con las cajas de las originales ampliadas en 2·tol: cada simplificada está a ≤ tol
     de su original."""
     orig = [shapely.LineString(c[:, :2]) for c in coords]
     current = list(orig)
     tree = shapely.STRtree(orig)
     out: list[np.ndarray | None] = []
-    refused = 0
+    refused = refused_dtm = 0
     for i, c in enumerate(coords):
         s = simplify_line(c, tol)
         if len(s) == len(c):
+            out.append(None)
+            continue
+        if vertical_ok is not None and not vertical_ok(i, s):
+            refused_dtm += 1
             out.append(None)
             continue
         cand = shapely.LineString(s[:, :2])
@@ -268,7 +281,41 @@ def simplify_contours(coords: list[np.ndarray], tol: float) -> tuple[list[np.nda
         else:
             refused += 1
             out.append(None)
-    return out, refused
+    return out, refused, refused_dtm
+
+
+class _DtmSampler:
+    """MDT en memoria para medir |MDT bilineal − cota| a lo largo de las curvas (C1 de H49). Sin dato -> NaN."""
+
+    def __init__(self, raster: Path):
+        with rasterio.open(raster) as ds:
+            a = ds.read(1).astype(float)
+            if ds.nodata is not None:
+                a[a == ds.nodata] = np.nan
+            self.a, self.inv = a, ~ds.transform
+            self.cell = min(abs(ds.res[0]), abs(ds.res[1]))
+
+    def misfit(self, coords: np.ndarray, step: float) -> np.ndarray:
+        """|MDT − cota| en los puntos de la curva densificada a ≤ step (la cota es la de su nivel); sin los NaN."""
+        xy = np.asarray(shapely.segmentize(shapely.LineString(coords[:, :2]), step).coords)
+        inv, a = self.inv, self.a
+        c = inv.a * xy[:, 0] + inv.b * xy[:, 1] + inv.c - 0.5
+        r = inv.d * xy[:, 0] + inv.e * xy[:, 1] + inv.f - 0.5
+        c0, r0 = np.floor(c).astype(int), np.floor(r).astype(int)
+        ok = (c0 >= 0) & (r0 >= 0) & (c0 < a.shape[1] - 1) & (r0 < a.shape[0] - 1)
+        fc, fr, i, j = c[ok] - c0[ok], r[ok] - r0[ok], r0[ok], c0[ok]
+        z = (a[i, j] * (1 - fc) * (1 - fr) + a[i, j + 1] * fc * (1 - fr)
+             + a[i + 1, j] * (1 - fc) * fr + a[i + 1, j + 1] * fc * fr)
+        d = np.abs(z - coords[0, 2])
+        return d[np.isfinite(d)]
+
+
+def _misfit_stats(d: list[np.ndarray], interval: float) -> dict[str, Any]:
+    v = np.concatenate(d) if d else np.zeros(0)
+    if not v.size:
+        return {"p95_m": None, "max_m": None, "pct_over_half_interval": None}
+    return {"p95_m": round(float(np.percentile(v, 95)), 3), "max_m": round(float(v.max()), 3),
+            "pct_over_half_interval": round(100 * float((v > 0.5 * interval).mean()), 3)}
 
 
 def _smoothed_copy(src, sigma: float, max_change: float | None = None, stats: dict | None = None):
