@@ -41,7 +41,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Primer proyecto colombiano, «proyecto andino S»** (LiDAR aerotransportado de ~6 pts/m², 2.550–3.170 m; publicado sin nombres por decisión del usuario). Prueba independiente de un solo uso: 20 teselas sorteadas antes de mirar (13,9 km²), con el código `2516e10`, `process_terrain(resolution=1.0, ground='reclassify')` y un buffer de 100 m de las vecinas.
   - Clasificación frente al proveedor: kappa 0,943, tipo I 3,84 %, tipo II 1,32 % (no suelo = clases 3–5).
   - MDT frente al MDT de 10 m del proveedor, que sale de la misma nube, por bloques de 10 m: celdas medidas con mediana +2,6 cm, NMAD 5,3 cm y p95 0,20 m; interpoladas, p95 3,19 m.
-  - **0 bloques > 20 m.** De 750 bloques > 5 m (máximo 11,0 m), 744 tienen aviso espacial; los 6 restantes son bloques interpolados, de 5,5 a 11,0 m.
+  - **0 bloques > 20 m.** De 750 bloques > 5 m (máximo 11,0 m), 744 tienen aviso espacial y **6 SIN aviso** (5,5–11,0 m, interpolados; H54, abierto, también en «Limitaciones conocidas» del README).
   - Kappa < 0,70 en 5 teselas de terreno abierto, por prevalencia: la referencia casi no tiene clases 3–5 en ellas.
   - Salvedad: el proveedor deja en clase 1 entre el 31 y el 67 % de los puntos. Si cuenta como no suelo, el tipo II es del 45,7 % y kappa de 0,38.
   - Es concordancia, no exactitud: no hay puntos de chequeo GNSS, y el marco vertical está sin determinar (no es elipsoidal).
