@@ -555,6 +555,79 @@ def unstable_zones(mask: np.ndarray, transform, first_id: int) -> tuple[np.ndarr
     return np.where(lab > 0, lab + first_id, 0), zones
 
 
+# H55 (W7): umbrales declarados antes de medir, de la escala del producto (no se calibran). 1 m es el umbral de revisión
+# de todas las tablas de validación; 100 m² es un bloque de 10 × 10 m, la escala de la referencia de S-H.
+W7_THRESHOLD_M = 1.0
+W7_MIN_AREA_M2 = 100.0
+
+
+def input_ground_zones(z_own: np.ndarray, z_in: np.ndarray, nodata: float, transform,
+                       threshold: float = W7_THRESHOLD_M, min_area: float = W7_MIN_AREA_M2):
+    """W7 (H55): zonas donde el MDT propio y el TIN del suelo de la ENTRADA (misma malla) difieren más de threshold m.
+    D = propio − entrada, solo en celdas con cota en los dos. Componentes conexas (4-vecindad, como los huecos) de área ≥
+    min_area. Devuelve (etiquetas 1..n, zonas, estadísticas). Solo describe: no cambia nada."""
+    valid = (z_own != nodata) & (z_in != nodata) & np.isfinite(z_own) & np.isfinite(z_in)
+    d = np.where(valid, z_own.astype(np.float64) - z_in.astype(np.float64), 0.0)
+    lab, n = ndimage.label(valid & (np.abs(d) > threshold))
+    cell = abs(transform.a * transform.e)
+    labels = np.zeros(lab.shape, np.int32)
+    zones = []
+    if n:
+        cnt = np.bincount(lab.ravel(), minlength=n + 1)
+        keep = np.nonzero(cnt[1:] * cell >= min_area)[0] + 1
+        objs = ndimage.find_objects(lab)
+        for k, old in enumerate(keep, start=1):
+            sl = objs[old - 1]
+            m = lab[sl] == old
+            dz = d[sl][m]
+            labels[sl][m] = k
+            zones.append({"id": k, "area_m2": round(float(m.sum() * cell), 1), "cells": int(m.sum()),
+                          "signo": "propio_mas_alto" if float(np.median(dz)) > 0 else "propio_mas_bajo",
+                          "dz_mediana_m": round(float(np.median(dz)), 2), "dz_max_abs_m": round(float(np.abs(dz).max()), 2)})
+    stats = {"compared_area_m2": round(float(valid.sum() * cell), 1),
+             "cells_over_threshold": int((valid & (np.abs(d) > threshold)).sum())}
+    return labels, zones, stats
+
+
+def write_input_ground_layer(path: Path, labels: np.ndarray, zones: list[dict], transform, crs_wkt: str | None) -> Path:
+    """Capa «discrepancia_suelo_entrada» (W7, H55) en el GPKG de huecos (se crea si no existe)."""
+    h, w = labels.shape
+    mem = gdal.GetDriverByName("MEM").Create("", w, h, 1, gdal.GDT_Int32)
+    mem.SetGeoTransform(transform.to_gdal())
+    if crs_wkt:
+        mem.SetProjection(crs_wkt)
+    band = mem.GetRasterBand(1)
+    band.WriteArray(labels.astype(np.int32))
+    band.SetNoDataValue(0)
+    srs = osr.SpatialReference()
+    if crs_wkt:
+        srs.ImportFromWkt(crs_wkt)
+    drv = ogr.GetDriverByName("GPKG")
+    ds = drv.Open(str(path), 1) if Path(path).exists() else drv.CreateDataSource(str(path))
+    layer = ds.CreateLayer("discrepancia_suelo_entrada", srs, ogr.wkbPolygon)
+    layer.CreateField(ogr.FieldDefn("zona_id", ogr.OFTInteger))
+    gdal.Polygonize(band, band, layer, 0, [])
+    for name, typ in (("area_m2", ogr.OFTReal), ("signo", ogr.OFTString), ("dz_mediana_m", ogr.OFTReal),
+                      ("dz_max_abs_m", ogr.OFTReal), ("aviso", ogr.OFTString)):
+        layer.CreateField(ogr.FieldDefn(name, typ))
+    info = {zz["id"]: zz for zz in zones}
+    layer.ResetReading()
+    layer.StartTransaction()
+    for f in list(layer):
+        zz = info.get(f.GetField("zona_id"))
+        if zz:
+            f.SetField("area_m2", zz["area_m2"])
+            f.SetField("signo", zz["signo"])
+            f.SetField("dz_mediana_m", zz["dz_mediana_m"])
+            f.SetField("dz_max_abs_m", zz["dz_max_abs_m"])
+            f.SetField("aviso", "W7: el suelo propio contradice al de la entrada en más de 1 m; revisar (no dice cuál "
+                                "tiene razón)")
+            layer.SetFeature(f)
+    layer.CommitTransaction()
+    ds = None
+    return path
+
+
 def write_steep_review(path: Path, labels: np.ndarray, zones: list[dict], transform, crs_wkt: str | None) -> Path:
     """Capa «escarpe_revision» en el GPKG de huecos (se crea si no existe)."""
     h, w = labels.shape

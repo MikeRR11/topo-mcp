@@ -9,6 +9,7 @@ from . import env
 
 env.configure()
 
+import contextvars  # noqa: E402
 import functools  # noqa: E402
 import inspect  # noqa: E402
 import json  # noqa: E402
@@ -416,6 +417,63 @@ def convert_format(path: str, output_format: Literal["laz", "las", "copc", "csv"
 
 # --------------------------------------------------------------------------- clasificación
 
+# H55: dentro de process_terrain, W7 se calcula con el MDT final y classify_ground no lo repite
+_W7_IN_FLOW: contextvars.ContextVar[bool] = contextvars.ContextVar("w7_in_flow", default=False)
+
+
+def _w7_tin(gpts, T, w: int, h: int, resolution: float, tmp: Path):
+    """TIN de unos puntos (ya con tin_points) en la malla (T, w, h) del MDT, con la misma cadena que el MDT propio
+    (delaunay + faceraster en la rejilla anclada). Sin dato: -9999. Archivo temporal en tmp, que se borra."""
+    import pdal
+    if len(gpts) < 3:
+        return np.full((h, w), -9999.0, np.float32)
+    tif = tmp / f"_w7_{time.time_ns()}.tif"
+    face = {"type": "filters.faceraster", "resolution": resolution, "origin_x": T.c, "origin_y": T.f + h * T.e,
+            "width": w, "height": h}
+    try:
+        pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}, face,
+                                  {"type": "writers.raster", "filename": str(tif), "data_type": "float32",
+                                   "nodata": -9999}]), arrays=[gpts]).execute()
+        with rasterio.open(tif) as ds:
+            return ds.read(1)
+    finally:
+        tif.unlink(missing_ok=True)
+
+
+def _w7_inactive(reason: str) -> dict:
+    return {"active": False, "reason": reason}
+
+
+def _w7_reason(use_existing: bool, ground_pct: float) -> str | None:
+    """Por qué no hay W7 (None si debe calcularse): solo se compara al RECLASIFICAR una entrada con suelo."""
+    if use_existing:
+        return "se usa el suelo de la entrada (no se reclasifica): no hay dos suelos que comparar"
+    if ground_pct < 5:
+        return f"la entrada trae {ground_pct:.1f} % de clase 2 (< 5 %): no hay suelo de la entrada con que comparar"
+    return None
+
+
+def _w7_check(z_own, z_in, T, nodata: float, crs_wkt, gpkg: Path) -> tuple[dict, str | None]:
+    """W7 (H55): zonas de discrepancia con el suelo de la entrada, capa en gpkg y aviso. Solo salida."""
+    labels, zones, st = quality.input_ground_zones(z_own, z_in, nodata, T)
+    area = float(sum(z_["area_m2"] for z_ in zones))
+    info = {"active": True, "threshold_m": quality.W7_THRESHOLD_M, "min_area_m2": quality.W7_MIN_AREA_M2, **st,
+            "zones": len(zones), "area_m2": round(area, 1),
+            "area_pct": round(100 * area / st["compared_area_m2"], 3) if st["compared_area_m2"] else 0.0,
+            "dz_max_abs_m": max((z_["dz_max_abs_m"] for z_ in zones), default=None),
+            "higher_zones": sum(z_["signo"] == "propio_mas_alto" for z_ in zones)}
+    if not zones:
+        return info, None
+    quality.write_input_ground_layer(gpkg, labels, zones, T, crs_wkt)
+    info["layer"] = f"{gpkg.name}:discrepancia_suelo_entrada"
+    warn = (f"W7 (H55): {len(zones)} zonas ({area:,.0f} m², {info['area_pct']} % del área comparada) donde el suelo "
+            f"propio difiere más de {quality.W7_THRESHOLD_M:g} m del suelo que traía la entrada (|D| máx. "
+            f"{info['dz_max_abs_m']} m; {info['higher_zones']} con el propio más alto). Revísalas: capa "
+            f"discrepancia_suelo_entrada de {gpkg.name}. Dice dónde se contradicen, no cuál tiene razón "
+            "(sin puntos de chequeo no es exactitud).").replace(",", " ")
+    return info, warn
+
+
 @tool()
 def classify_ground(path: str,
                     profile: Literal["auto", "llano", "ondulado", "montana", "alta_montana", "selva_densa",
@@ -550,9 +608,18 @@ def classify_ground(path: str,
         if arr is None:
             arr = eng.read_cloud(p)
         meta = eng.reader_metadata(p)
-        if reset_classes:
-            c = arr["Classification"]
-            arr["Classification"] = np.where((c != 7) & (c != 18), 1, c).astype(c.dtype)
+    w7_in = None
+    if not _W7_IN_FLOW.get() and nb_files:
+        w7_in = _w7_inactive("con vecinas (experimental) las clases de entrada se reinician al leer: no hay suelo de "
+                             "la entrada con que comparar")
+    elif not _W7_IN_FLOW.get() and len(arr):
+        # W7 (H55) en classify_ground suelto: el suelo de la ENTRADA, antes de reiniciar las clases
+        g_in = arr["Classification"] == 2
+        w7_pct = 100 * float(g_in.mean())
+        w7_in = ground.tin_points(arr[g_in]) if w7_pct >= 5 else _w7_inactive(_w7_reason(False, w7_pct))
+    if not nb_files and reset_classes:
+        c = arr["Classification"]
+        arr["Classification"] = np.where((c != 7) & (c != 18), 1, c).astype(c.dtype)
     fallback = None
     if method == "csf":
         # H41(a): CSF sobre una copia mínima con los retornos saneados. Si aun así falla, SMRF con los
@@ -630,6 +697,21 @@ def classify_ground(path: str,
             f"CSF falló ({fallback['motivo']}); el suelo se clasificó con SMRF y los parámetros de «montana» (H41).")
     if profile_info:
         result["profile"] = {k: profile_info[k] for k in ("profile", "description", "reasons")}
+    if isinstance(w7_in, dict):
+        result["input_ground_check"] = w7_in
+    elif w7_in is not None:
+        # Sin MDT en este paso: TIN del suelo propio y del de la entrada a 1 m, en la rejilla anclada (H11)
+        T7, w7w, w7h = quality.grid_from_bounds(float(arr["X"].min()), float(arr["Y"].min()), float(arr["X"].max()),
+                                                float(arr["Y"].max()), 1.0)
+        z_own = _w7_tin(ground.tin_points(arr[arr["Classification"] == 2]), T7, w7w, w7h, 1.0, output_dir(p))
+        z_in = _w7_tin(w7_in, T7, w7w, w7h, 1.0, output_dir(p))
+        crs7 = eng.srs_of_cloud(p)
+        info7, warn7 = _w7_check(z_own, z_in, T7, -9999.0, crs7.to_wkt() if crs7 else None,
+                                 sibling_output(out, "discrepancia_suelo", ".gpkg"))
+        info7["resolution_m"] = 1.0
+        result["input_ground_check"] = info7
+        if warn7:
+            result.setdefault("warnings", []).append(warn7)
     log_job("classify_ground", params, [p], [out], pipeline=stages,
             result={k: v for k, v in result.items() if k != "summary"}, started=started)
     return result
@@ -1549,7 +1631,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         if p.suffix.lower() not in (".las", ".laz") or p.name.lower().endswith(".copc.laz") or not b:
             raise ToolError("El teselado automático necesita una nube LAS/LAZ con extensión en la cabecera. "
                             "Conviértela con convert_format o recórtala con clip.")
-        with eng.canonical_lattice(canon["tile_m"]):
+        with eng.canonical_lattice(canon["tile_m"]), _w7_flow():
             return _process_terrain_tiled(p, params, started, steps, j, resolution, contour_interval, profile, ground,
                                           remove_noise, ground_method, slope, window, contour_format, contour_smooth_px,
                                           min_closed_length, tile_size_m, tile_buffer_m, b, npts, area,
@@ -1557,10 +1639,21 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     _guard_memory(p, allow_large)
     # F3b: la nube se lee una vez y pasa en memoria por ruido -> suelo -> MDT; solo se escribe la
     # nube clasificada (la de ruido ya no es un producto intermedio en disco).
-    with eng.memory_scope(), eng.canonical_lattice(canon["tile_m"]):
+    with eng.memory_scope(), eng.canonical_lattice(canon["tile_m"]), _w7_flow():
         return _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile,
                                      ground, remove_noise, ground_method, slope, window, contour_format,
                                      contour_smooth_px, min_closed_length, allow_unknown_crs, allow_large)
+
+
+class _w7_flow:
+    """Marca de contexto de process_terrain para W7 (H55)."""
+
+    def __enter__(self):
+        self._tok = _W7_IN_FLOW.set(True)
+
+    def __exit__(self, *exc):
+        _W7_IN_FLOW.reset(self._tok)
+        return False
 
 
 def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile, ground,
@@ -1575,6 +1668,10 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
     use_existing = ground == "existing" or (ground == "auto" and ground_pct >= 5)
     if ground == "existing" and ground_pct == 0:
         raise ToolError("ground='existing' pero la nube no tiene puntos de suelo (clase 2).")
+    w7_reason = _w7_reason(use_existing, ground_pct)
+    # W7 (H55): el suelo de la ENTRADA se copia antes de que la limpieza de ruido toque las clases
+    from . import ground as _ground_mod   # el parámetro «ground» tapa al módulo
+    w7_in = _ground_mod.tin_points(arr[arr["Classification"] == 2]) if w7_reason is None else None
     cleaned = gl_xy = None
     if not use_existing and remove_noise:
         j.step("Limpieza de ruido", 0.02, until=0.18)
@@ -1625,6 +1722,19 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
         steps.setdefault("warnings", []).extend(_low_noise_review(
             Path(dtm), m_low, i_low, gc, gl_xy, (steps.get("noise") or {}).get("statistical", {}).get("gross_low"),
             two=m_two, deep=m_deep))
+    if w7_in is None:
+        steps["input_ground"] = _w7_inactive(w7_reason)
+    else:
+        j.step("W7: suelo de la entrada", 0.85)
+        with rasterio.open(dtm) as ds:
+            z_own, T7, nod7 = ds.read(1), ds.transform, ds.nodata if ds.nodata is not None else -9999.0
+            crs7 = ds.crs.to_wkt() if ds.crs else None
+        z_in = _w7_tin(w7_in, T7, z_own.shape[1], z_own.shape[0], resolution, output_dir(p))
+        del w7_in
+        gpkg7 = Path(gc["gaps_vector"]) if gc.get("gaps_vector") else sibling_output(Path(dtm), "huecos", ".gpkg")
+        steps["input_ground"], warn7 = _w7_check(z_own, z_in, T7, nod7, crs7, gpkg7)
+        if warn7:
+            steps.setdefault("warnings", []).append(warn7)
     return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, cloud, dtm, resolution,
                            contour_interval, contour_format, contour_smooth_px, min_closed_length)
 
@@ -1663,6 +1773,7 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         "folder": str(output_dir(p)),
         "canonical": canon,
+        "input_ground_check": steps.get("input_ground"),
         **(extra or {}),
     }
     if canon.get("warning"):
@@ -1709,6 +1820,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     use_existing = ground == "existing" or (ground == "auto" and ground_pct >= 5)
     if ground == "existing" and ground_pct == 0:
         raise ToolError("ground='existing' pero la nube no tiene puntos de suelo (clase 2).")
+    w7_reason = _w7_reason(use_existing, ground_pct)
     transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
     if w * h > 400e6:
         raise ToolError(f"Saldrían ~{w * h / 1e6:.0f} millones de celdas; aumenta la resolución.")
@@ -1782,6 +1894,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         app = lasio.Appender(cloud_part, like=p)
         grids, cls_total, refine_tiles, params_used = None, {}, [], None
         unstable_g = np.zeros((h, w), bool)
+        z_in_g = np.full((h, w), -9999.0, np.float32) if w7_reason is None else None   # W7: TIN del suelo de entrada
+        from affine import Affine
         failed_g = np.zeros((h, w), bool)
         lowrev_g = np.zeros((h, w), bool)          # W2 (H42)
         two_g = np.zeros((h, w), bool)             # dos superficies (H42-c)
@@ -1811,6 +1925,8 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         "y comprometida). No se ha escrito ningún producto. Libera memoria (cierra otras aplicaciones) y "
                         "repite; allow_large=True lo intenta igualmente.")
                 arr = lasio.read(f, dims=lasio.TILE_DIMS)   # H37 (palanca 2): solo las dimensiones que se usan
+                # W7 (H55): el suelo de la ENTRADA de la tesela (con su buffer), antes de tocar las clases
+                g_in = _ground_mod.tin_points(arr[arr["Classification"] == 2]) if z_in_g is not None else None
                 try:
                     with eng.memory_scope(), eng.canonical_lattice(canon_m):
                         if not use_existing:
@@ -1896,7 +2012,12 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                         ds.write(z, 1, window=Window(t.col0, t.row0, t.ncols, t.nrows))
                     tif.unlink(missing_ok=True)
                     del z, unst
-                del gpts   # nada de esta tesela sigue vivo mientras se lee la siguiente
+                if g_in is not None:
+                    # W7: el mismo TIN y la misma ventana del núcleo que el MDT propio de la tesela
+                    z_in_g[t.row0:t.row0 + t.nrows, t.col0:t.col0 + t.ncols] = _w7_tin(
+                        g_in, Affine(resolution, 0.0, t.core[0], 0.0, -resolution, t.core[1] + t.nrows * resolution),
+                        t.ncols, t.nrows, resolution, tdir)
+                del gpts, g_in   # nada de esta tesela sigue vivo mientras se lee la siguiente
                 f.unlink(missing_ok=True)
         finally:
             app.close()
@@ -1934,6 +2055,16 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     steps.setdefault("warnings", []).extend(_low_noise_review(
         dtm, lowrev_g & ~failed_g, review_info, gc, xy_all, marked_info, two=two_g & ~failed_g,
         deep=deep_g & ~failed_g))
+    if z_in_g is None:
+        steps["input_ground"] = _w7_inactive(w7_reason)
+    else:
+        with rasterio.open(dtm) as ds:
+            z_own = ds.read(1)
+        gpkg7 = Path(gc["gaps_vector"]) if gc.get("gaps_vector") else sibling_output(Path(dtm), "huecos", ".gpkg")
+        steps["input_ground"], warn7 = _w7_check(z_own, z_in_g, transform, -9999.0, crs.to_wkt() if crs else None, gpkg7)
+        del z_own, z_in_g
+        if warn7:
+            steps.setdefault("warnings", []).append(warn7)
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",
