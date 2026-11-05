@@ -524,7 +524,8 @@ def classify_ground(path: str,
       retornos), y no resuelve el matorral denso, que suele dar retornos únicos. No afecta a nubes
       de un solo retorno (fotogrametría).
     - smrf (recomendado general): cell, slope (pendiente, m/m), window (m), threshold (m), scalar.
-      Terreno montañoso: slope 0.3-0.5; urbano con edificios grandes: window 30-40.
+      Terreno montañoso: slope 0.3-0.5; urbano con edificios grandes: window 30-40 (window es un radio: cubre
+      edificios aislados de hasta ~2 × window de ancho).
     - csf (Cloth Simulation): csf_resolution (m), csf_rigidness 1=montaña, 2=ondulado, 3=llano; threshold.
     - pmf: usa los mismos argumentos que SMRF: cell (cell_size), slope, window (max_window_size)
       y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
@@ -537,7 +538,11 @@ def classify_ground(path: str,
     - canonical_tile_m (H37): lado de la red canónica de SMRF/PMF. 'auto' lo elige con la densidad de
       cabecera (500 m hasta 100 pts/m², 250 hasta 300, 125 hasta 750 y 62,5 m por encima). Recortes o
       teselas de un mismo proyecto cerca de un umbral pueden caer en redes distintas y clasificar distinto:
-      para entregas por partes, fíjalo (500, 250, 125 o 62.5) en todas. La red usada se informa siempre."""
+      para entregas por partes, fíjalo (500, 250, 125 o 62.5) en todas. La red usada se informa siempre.
+    Aviso W7 (H55): si la entrada trae >= 5 % de clase 2, se compara el MDT
+    de nuestro suelo con el del suelo de la ENTRADA (TIN, malla de 1 m): las zonas con |diferencia| > 1 m y
+    >= 100 m² salen en <salida>_discrepancia_suelo.gpkg y en input_ground_check. Dice dónde se contradicen,
+    no cuál tiene razón. No actúa con neighbors. Solo salida: las clases no cambian."""
     params = dict(locals())
     started = time.time()
     p = resolve_input(path)
@@ -1586,6 +1591,10 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     - ground 'auto': si la nube ya trae suelo clasificado (>= 5 % de clase 2, p. ej. datos
       oficiales PNOA/IGAC) se usa tal cual; si no, se clasifica. 'reclassify' fuerza la
       clasificación propia; 'existing' exige la existente.
+    - Aviso W7 (H55): al reclasificar una entrada con >= 5 % de clase 2, se compara el MDT con el del suelo
+      de la entrada en la misma malla: las zonas con |diferencia| > 1 m y >= 100 m² van a la capa
+      discrepancia_suelo_entrada de *_huecos.gpkg y al aviso W7 (input_ground_check dice por qué no actúa,
+      si no actúa). Dice dónde se contradicen los dos suelos, no cuál tiene razón. Solo salida.
     contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la generalización de curvas (ver
     make_contours).
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan

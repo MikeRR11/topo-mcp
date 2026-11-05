@@ -8,6 +8,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Aviso W7, discrepancia con el suelo de la entrada (H55):** al reclasificar una nube que ya trae suelo (≥ 5 % de clase 2: `process_terrain(ground='reclassify')` o `classify_ground`), se compara nuestro MDT con un TIN del suelo de la entrada en la misma malla y con el mismo método.
+  - Zonas conexas con |diferencia| > 1 m y ≥ 100 m², en la capa `discrepancia_suelo_entrada` de `*_huecos.gpkg` (signo, |diferencia| máxima y área) y en el aviso W7, con `input_ground_check` en el resultado. Si no actúa, `input_ground_check` dice por qué.
+  - **Solo salida:** clases y MDT idénticos al bit a `9c12b4f` en PNOA (5 teselas, también reclasificadas), el recorte DJI y A, B y D (1323 archivos y los CSV de exactitud). También en el flujo por teselas (F3d).
+  - **Qué no es:** no dice quién tiene razón ni mide exactitud.
+  - Sintéticos: un edificio aislado de 100 × 100 m que queda como suelo se marca en el 90,7 % de su huella; uno de 50 × 50 m, que SMRF sí quita, da 0 zonas; un dosel en ladera con el suelo de la entrada 6 m más abajo se marca entero; una entrada con nuestra propia clasificación da 0 zonas.
+  - Marca los 6 bloques sin aviso de H54 (no es una prueba independiente).
+  - Área marcada: PNOA de 0,01 a 0,42 %, A 0,62 %, B 0,02 %; en 20 teselas de desarrollo de S, de 0 a 26 %. En S es error nuestro (H54a): en el 94–99 % de los bloques marcados hay ≥ 2 retornos no ruido más de 1 m por debajo de nuestro MDT. Las falsas alarmas (bloques marcados sin esa violación) suman ≤ 0,36 % del área de cada tesela.
+  - **Límite de recuerdo:** no marca zonas de menos de 100 m²; en S, hasta el 11 % de los bloques sin marcar de una tesela tienen error nuestro.
+  - **Tiempo:** `process_terrain` en una tesela PNOA de 1 km², reclasificada con W7 activo, por teselas de 500 m y en 3 + 3 corridas intercaladas con la base: de 86,2 a 92,2 s de mediana (+7,0 %). Sin suelo en la entrada, W7 no actúa y no añade cálculo; no se cronometró aparte, porque la salida es idéntica al bit.
 - **Simplificación de vértices de las curvas (H49, paso 1):** `simplify_tolerance_m` en `make_contours` y `process_terrain`, por defecto 0, que deja las curvas idénticas a la v0.4.1.
   - Douglas-Peucker sobre cada curva, después del filtro de bucles pequeños. Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y la desviación en planta es ≤ la tolerancia. Sale el mismo número de curvas, y los bucles siguen cerrados.
   - **Tope vertical por tramo:** un tramo simplificado solo se acepta si, a lo largo de él, |MDT − cota| no supera max(0,5 × equidistancia, lo que ya se apartaba la curva sin simplificar). Se mide contra el MDT entregado, no contra la copia suavizada para las curvas, cada 0,1 × celda. El tramo que se pasa se parte en su vértice más alejado, como en el propio Douglas-Peucker; los partidos se cuentan en `segments_split_by_dtm`.
@@ -47,7 +56,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Primer proyecto colombiano, «proyecto andino S»** (LiDAR aerotransportado de ~6 pts/m², 2.550–3.170 m; publicado sin nombres por decisión del usuario). Prueba independiente de un solo uso: 20 teselas sorteadas antes de mirar (13,9 km²), con el código `2516e10`, `process_terrain(resolution=1.0, ground='reclassify')` y un buffer de 100 m de las vecinas.
   - Clasificación frente al proveedor: kappa 0,943, tipo I 3,84 %, tipo II 1,32 % (no suelo = clases 3–5).
-  - MDT frente al MDT de 10 m del proveedor, que sale de la misma nube, por bloques de 10 m: celdas medidas con mediana +2,6 cm, NMAD 5,3 cm y p95 0,20 m; interpoladas, p95 3,19 m.
+  - MDT frente al MDT de 10 m del proveedor, que sale de la misma nube, por bloques de 10 m: celdas medidas con mediana +2,6 cm, NMAD 5,3 cm y p95 0,20 m; interpoladas, p95 3,19 m. El 9,3 % de los bloques supera 1 m (el 23,3 % de los interpolados).
   - **0 bloques > 20 m.** De 750 bloques > 5 m (máximo 11,0 m), 744 tienen aviso espacial y **6 SIN aviso** (5,5–11,0 m, interpolados; H54, abierto, también en «Limitaciones conocidas» del README).
   - Kappa < 0,70 en 5 teselas de terreno abierto, por prevalencia: la referencia casi no tiene clases 3–5 en ellas.
   - Salvedad: el proveedor deja en clase 1 entre el 31 y el 67 % de los puntos. Si cuenta como no suelo, el tipo II es del 45,7 % y kappa de 0,38.
@@ -58,7 +67,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Limitación H54 en el README, con su diagnóstico:**
   - H54a, dosel denso en ladera: tomamos como suelo parte de la vegetación del proveedor y su suelo escaso cae como ruido (familia H45/H46). Mitigación: `ground='existing'` con una clasificación fiable, y perfiles en las laderas con dosel.
-  - H54b, edificio más ancho que la ventana de SMRF (35 m en el perfil `urbano`): el tejado queda como suelo. Mitigación: `window` mayor que el edificio más ancho.
+  - H54b, edificio tomado como suelo. Regla general, verificada en sintético: el `window` de SMRF es un radio, y un objeto aislado de más de ~2 × `window` (70 m con el perfil `urbano`) queda como suelo; mitigación: `window` ≥ la mitad del ancho del edificio más ancho. Caso observado: un edificio de 55 × 96 m (círculo inscrito de 41 m) escalonado en ladera, que SMRF sigue como suelo aunque es más estrecho que 2 × `window`; mitigación: la clase 6 del proveedor (`ground='existing'`), W7 (H55) y perfiles. No está demostrado que subir `window` lo arregle.
+  - **Corrección** del texto publicado en `9c12b4f`: decía que `window` era el ancho del objeto que el filtro puede quitar («window mayor que el edificio más ancho»), y que el edificio medía «unos 50 m». `window` es un radio, y el edificio mide 55 × 96 m.
+  - H54a, alcance medido con W7 (H55): al reclasificar en S, nuestro MDT queda 2–4 m por encima del suelo del proveedor, sobre vegetación de ladera, en el 5,5–26 % del área de 6 de 20 teselas de desarrollo; es error nuestro, demostrado físicamente (retornos bajo el MDT). Mitigación: `ground='existing'` o el `auto` por defecto, que usa el suelo del proveedor cuando trae ≥ 5 % de clase 2.
   - Se retira la mitigación «revisar con la banda 1 de `*_confianza.tif`»: en estos casos el suelo falso es denso y la banda 1 no los señala.
 - **Exactitud de H en el README:** USGS 3DEP `WA_KingCounty_2021_B21`, King County (Washington), bosque templado de coníferas de la llanura de Puget. Prueba independiente de un solo uso con la v0.4.1 tal cual, en 82 ventanas de 150 m y MDT a 0,5 m.
   - NVA: 58 puntos, RMSEV1 **3,77 cm** frente a 3,29 del DEM del USGS. Sesgo +2,21 cm (IC 95 % +1,40 a +3,02), frente a +0,35 del DEM: cumple (< 2,5 cm); la causa es H47.
