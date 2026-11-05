@@ -86,7 +86,7 @@ Valores de `profile="manual"`, que coinciden con los de `filters.smrf` de PDAL (
 |---|---|---|---|---|
 | `cell` | `1.0` m | Celda de la superficie mínima inicial | Menos detalle, más robusto en nubes poco densas | Más detalle; necesita más densidad |
 | `slope` | `0.15` (m/m) | Pendiente máxima que se acepta como terreno | Conserva taludes y crestas; puede aceptar bordes de objetos bajos | Corta las pendientes fuertes |
-| `window` | `18.0` m | Radio máximo de la ventana morfológica: cubre edificios aislados de hasta ~2 × `window` de ancho | Elimina objetos más grandes, como techos amplios; puede recortar cimas y lomas pequeñas | Conserva relieve fino; los edificios aislados de más de ~2 × `window` de ancho quedan como suelo |
+| `window` | `18.0` m | Radio máximo de la ventana morfológica: cubre edificios aislados, en terreno llano, de hasta ~2 × `window` de ancho | Elimina objetos más grandes, como techos amplios; puede recortar cimas y lomas pequeñas | Conserva relieve fino; los edificios aislados de más de ~2 × `window` de ancho quedan como suelo; en ladera, un edificio escalonado puede quedar como suelo aunque sea más estrecho (H54b) |
 | `threshold` | `0.5` m | Distancia vertical máxima a la superficie provisional | Acepta más puntos como suelo, incluida vegetación baja | Más estricto; en terreno rugoso se pierde suelo |
 | `scalar` | `1.25` | Aumenta el umbral en función de la pendiente local | Más tolerancia en laderas | Menos tolerancia en laderas |
 

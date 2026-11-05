@@ -190,7 +190,7 @@ Clasifica puntos de suelo (clase 2). Ignora los puntos marcados como ruido (7 y 
   de un solo retorno (fotogrametría).
 - smrf (recomendado general): cell, slope (pendiente, m/m), window (m), threshold (m), scalar.
   Terreno montañoso: slope 0.3-0.5; urbano con edificios grandes: window 30-40 (window es un radio: cubre
-  edificios aislados de hasta ~2 × window de ancho).
+  edificios aislados, en terreno llano, de hasta ~2 × window de ancho).
 - csf (Cloth Simulation): csf_resolution (m), csf_rigidness 1=montaña, 2=ondulado, 3=llano; threshold.
 - pmf: usa los mismos argumentos que SMRF: cell (cell_size), slope, window (max_window_size)
   y threshold (max_distance). Con los valores por defecto de esta herramienta (0.15, 18, 0.5)
