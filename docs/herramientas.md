@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **28 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **29 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -26,7 +26,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Inspección**: [`inspect_cloud`](#inspect_cloud), [`inspect_raster`](#inspect_raster)
 - **Preparación de la nube**: [`reproject`](#reproject), [`clean_noise`](#clean_noise), [`thin`](#thin), [`clip`](#clip), [`merge_clouds`](#merge_clouds), [`convert_format`](#convert_format)
 - **Clasificación**: [`classify_ground`](#classify_ground), [`classify_above_ground`](#classify_above_ground)
-- **Superficies y productos**: [`create_surface`](#create_surface), [`make_contours`](#make_contours), [`export_surface`](#export_surface), [`extract_profile`](#extract_profile)
+- **Superficies y productos**: [`create_surface`](#create_surface), [`make_contours`](#make_contours), [`export_surface`](#export_surface), [`extract_profile`](#extract_profile), [`cross_sections`](#cross_sections)
 - **Calidad del MDT**: [`analyze_gaps`](#analyze_gaps), [`refine_dtm`](#refine_dtm)
 - **Cálculos**: [`compute_volume`](#compute_volume), [`compare_surfaces`](#compare_surfaces)
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
@@ -408,6 +408,44 @@ o un LINESTRING en WKT. Devuelve CSV, gráfico PNG y resumen.
 | `raster` | texto | **obligatorio** |
 | `line` | lista de lista de número o texto | **obligatorio** |
 | `step` | número | `1.0` |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `cross_sections`
+
+Eje con abscisado (K0+000), perfil longitudinal y secciones transversales sobre un MDT (H52).
+- axis: archivo con UNA línea (DXF, GPKG, SHP o GeoJSON; si hay varias, error que las nombra), WKT LINESTRING o
+  lista de vértices [[x, y], ...]. La Z del eje se ignora. En el CRS del MDT (un archivo sin CRS se asume y se avisa).
+- Abscisa = start_station_m + distancia a lo largo del eje en el sentido digitalizado (reverse=True lo invierte).
+- Secciones en las abscisas múltiplos de interval_m (K0+020, K0+040…, aunque el inicio no sea redondo), en el inicio,
+  en el fin y, con at_vertices, en los vértices del eje que giran al menos vertex_min_deflection_deg (5°; con 0, en
+  todos): los puntos singulares (PI), no los vértices densos de una curva exportada como polilínea.
+  Perpendiculares a la tangente; en un vértice, a la bisectriz de los dos tramos. Convención (la de Civil 3D):
+  desplazamiento NEGATIVO a la izquierda y positivo a la derecha, mirando en el sentido del abscisado.
+- Muestras de -left_m a +right_m cada step_m (por defecto 0,5 × celda), con el mismo bilineal que extract_profile;
+  fuera del dato, sin cota. Confianza por muestra: la distancia al dato de *_confianza.tif, si existe.
+- interval_m, left_m y right_m por defecto (20 m) son valores de la herramienta, no de una norma: ponlos según el
+  proyecto. vertical_exaggeration solo afecta al dibujo de las secciones en el DXF.
+Salidas: perfil longitudinal (CSV y PNG, con las abscisas de las secciones); con output_formats (por defecto los
+tres): CSV de muestras y resumen por sección; GPKG con capas eje, secciones y abscisas; DXF con la planta (EJE,
+SECCION_PLANTA, ABSCISA_TEXTO) y las secciones en una cuadrícula de hojas (SECCION_PERFIL, con su abscisa, la marca
+del eje y su origen), cabecera métrica. El resultado avisa de las secciones que se cruzan dentro de su ancho.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `raster` | texto | **obligatorio** |
+| `axis` | lista de lista de número o texto | **obligatorio** |
+| `interval_m` | número | `20.0` |
+| `left_m` | número | `20.0` |
+| `right_m` | número | `20.0` |
+| `step_m` | número (opcional) | — |
+| `start_station_m` | número | `0.0` |
+| `at_vertices` | sí/no | `True` |
+| `vertex_min_deflection_deg` | número | `5.0` |
+| `reverse` | sí/no | `False` |
+| `output_formats` | lista de `csv` \| `gpkg` \| `dxf` (opcional) | — |
+| `label_height_m` | número | `2.0` |
+| `label_decimal_sep` | `,` \| `.` | `,` |
+| `vertical_exaggeration` | número | `1.0` |
 | `allow_unknown_crs` | sí/no | `False` |
 
 ## Calidad del MDT

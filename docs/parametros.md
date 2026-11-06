@@ -393,6 +393,45 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
 - No escribe las líneas como `Breaklines` en el LandXML. La superficie de `export_surface` sale del MDT, que ya lleva el pliegue a la resolución de la celda.
 - La exactitud con datos reales no está validada con líneas de campo independientes; las pruebas son analíticas (ver el README).
 
+## 10. Eje, abscisado y secciones transversales (`cross_sections`)
+
+`cross_sections` toma un **eje en planta** y un MDT, y entrega el abscisado, el perfil longitudinal y las secciones transversales. El eje puede ser un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT `LINESTRING` o una lista de vértices. La Z del eje se ignora. La herramienta solo muestrea el MDT: no diseña rasante ni calcula volúmenes por secciones.
+
+**Abscisado.** Abscisa = `start_station_m` + distancia a lo largo del eje, en el sentido en que se digitalizó (`reverse=True` lo invierte). Los rótulos van como K1+240, con los decimales que pidan `interval_m` y `start_station_m` (K0+012,5) y el separador `label_decimal_sep`.
+
+**Dónde hay secciones.**
+- En las abscisas múltiplos de `interval_m` (K0+020, K0+040…), aunque el inicio no sea redondo.
+- En el inicio y en el fin del eje.
+- Con `at_vertices`, en los vértices que giran al menos `vertex_min_deflection_deg` (5° por defecto; con 0, en todos).
+- Dos candidatas a menos de 1 mm son una sola sección. El tipo (`inicio`, `fin`, `vertice`, `redonda`, o varios unidos con «+») va en el resumen.
+
+**Por qué el umbral de deflexión.** Un eje exportado de CAD como polilínea densa aproxima cada curva con muchos vértices que giran 1° o menos. Una sección en cada uno de ellos va perpendicular a la bisectriz, y la redonda vecina, perpendicular a su tramo. Dos secciones a d metros a lo largo del eje, con un ángulo Δθ entre ellas, se cortan a d/Δθ del eje. Una redonda a 0,1 m de un vértice que gira 1° corta la del vértice a unos 11 m del eje, dentro de un ancho normal. Por eso solo se pone sección en los vértices que son puntos singulares (los PI de tangentes). El valor de 5° es de la herramienta, no de una norma.
+
+**Dirección y lados.**
+- La sección va perpendicular a la tangente del eje. En un vértice, va perpendicular a la bisectriz de los dos tramos (en un polígono regular, radial). En un eje cerrado, el inicio y el fin usan la bisectriz del último tramo y el primero.
+- **Convención de lados (la de Civil 3D):** desplazamiento **negativo a la izquierda** y positivo a la derecha, mirando en el sentido del abscisado. El resultado la repite en `side_convention`, y el resumen da la dirección de la derecha de cada sección (`dir_derecha_x`, `dir_derecha_y`).
+
+**Muestreo.**
+- Cada sección se muestrea de −`left_m` a +`right_m` cada `step_m` (por defecto 0,5 × celda). Usa el mismo bilineal que `extract_profile`, exacto sobre un plano cuando las cuatro celdas vecinas tienen dato.
+- Junto a un borde o a un hueco del MDT toma la celda más cercana. Fuera del dato, la muestra queda sin cota (vacía en el CSV): no hay error.
+- El perfil longitudinal pasa exactamente por la abscisa de cada sección. Así, la muestra de desplazamiento 0 tiene la misma cota que el perfil.
+
+**Valores por defecto.** `interval_m=20`, `left_m=20` y `right_m=20` son **valores de la herramienta, no de una norma**: ajústalos según el proyecto (tipo de vía, etapa del estudio, ancho del corredor). `vertical_exaggeration` solo cambia el dibujo de las secciones en el DXF, nunca las cotas de los CSV ni del GPKG.
+
+**Cruces.** Si el eje gira más de lo que permite el ancho, dos secciones se cruzan dentro de su ancho. El resultado da los pares (`crossing_pairs`) y las secciones afectadas, con un aviso. En el GPKG, el campo `cruza` cuenta los cruces de cada sección. Para resolverlo, reduce `left_m` o `right_m` en la curva o aumenta `interval_m`.
+
+**Confianza.** Si junto al MDT está su `*_confianza.tif`, cada muestra lleva la distancia al dato medido (`dist_dato_m`). El resumen de cada sección da la fracción con cota (`frac_medida`) y la que está a ≤ 1 celda del dato (`frac_a_1_celda`).
+
+**Salidas.**
+- `perfil_eje.csv` y `.png`: el perfil longitudinal, con las abscisas redondas rotuladas.
+- `secciones.csv`: una fila por muestra, con abscisa, desplazamiento, X, Y, Z y distancia al dato. `secciones_resumen.csv`: una fila por sección.
+- `secciones.gpkg`: capas `eje`, `secciones` y `abscisas`.
+- `secciones.dxf`:
+  - la planta en coordenadas reales (capas `EJE`, `SECCION_PLANTA` y `ABSCISA_TEXTO`);
+  - a la derecha, las secciones en una cuadrícula (`SECCION_PERFIL`, con la marca del eje en `SECCION_EJE`, el origen en `SECCION_ORIGEN` y la abscisa y la cota base en `SECCION_TEXTO`).
+  - En la cuadrícula, cada vértice va en (x_origen + desplazamiento, y_origen + (z − cota_base) × exageración). El origen y la cota base de cada sección están en el resumen (`dxf_origen_x`, `dxf_origen_y`, `dxf_cota_base`).
+  - Cabecera métrica y rótulos `TEXT`, como el DXF `civil3d` de curvas. Sin probar todavía en Civil 3D.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -407,4 +446,5 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
 | Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
 | Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
+| Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

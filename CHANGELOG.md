@@ -8,6 +8,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Eje con abscisado, perfil y secciones transversales (H52):** herramienta nueva `cross_sections(raster, axis, interval_m=20, left_m=20, right_m=20)`. Nada de lo existente cambia: las salidas de `process_terrain`, `make_contours` (también el DXF `civil3d`) y `extract_profile` son idénticas a las de antes.
+  - **Eje:** un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT o una lista de vértices, en el CRS del MDT. Si un archivo trae varias líneas, el error las nombra; con otro CRS, error.
+  - **Abscisado:** `start_station_m` + distancia a lo largo del eje; `reverse` invierte el sentido. Rótulos K1+240, con los decimales necesarios (K0+012,5).
+  - **Secciones:** en las abscisas múltiplos de `interval_m`, en el inicio, en el fin y en los vértices que giran al menos `vertex_min_deflection_deg` (5°, los PI; con 0, en todos). Perpendiculares a la tangente o, en un vértice, a la bisectriz. Convención de Civil 3D: desplazamiento negativo a la izquierda.
+  - **Muestreo:** con el bilineal de `extract_profile`, cada `step_m` (0,5 × celda). Fuera del dato, sin cota y sin error. Distancia al dato por muestra desde `*_confianza.tif`. El perfil pasa exactamente por las abscisas de las secciones.
+  - **Avisos:** pares de secciones que se cruzan dentro de su ancho (campo `cruza` del GPKG) y secciones parciales o vacías.
+  - **Salidas:** perfil (CSV y PNG), CSV de muestras y resumen, GPKG (`eje`, `secciones`, `abscisas`) y DXF con la planta y las secciones en una cuadrícula, con la cabecera y los rótulos `TEXT` del DXF `civil3d`. `vertical_exaggeration` solo afecta al dibujo.
+  - **Pruebas exactas:** plano oblicuo (≤ 1e-6 m en Float64), abscisado con inicio no redondo y en reversa, secciones radiales en un polígono de 360 lados, terraplén, y desplazamiento 0 igual al perfil.
+  - **Costo en una tesela PNOA de 1 km² (MDT de 1 m):** eje de 10 km con secciones cada 20 m, ±30 m y paso de 0,25 m (516 secciones, 124 356 muestras): 18 s y 478 MB de pico de RAM. Casi todo el tiempo es la escritura del DXF; el cálculo de las secciones tarda 0,1 s.
+  - Los valores por defecto (20 m de intervalo y de ancho, 5° de umbral) son de la herramienta, no de una norma. El DXF está sin probar todavía en Civil 3D.
 - **Líneas de quiebre del usuario en el MDT (H59):** `breaklines`, `breakline_spacing_m`, `breakline_clearance_m` y `allow_breakline_offset` en `create_surface` (MDT TIN), `process_terrain` (también por teselas) y `process_batch`. Sin líneas, nada cambia.
   - **Entrada:** líneas 3D medidas en campo (bordes de vía, cunetas, crestas, pies de talud) en DXF, GPKG, SHP o GeoJSON.
   - **Método:** cada línea se densifica (paso por defecto 0,5 × celda) y se quitan los puntos de suelo de un pasillo a su alrededor. Sus puntos entran en la misma triangulación de PDAL, así que cada tramo queda como arista del TIN y el MDT reproduce el pliegue. Se comprueba siempre, de forma exacta. Junto a vértices y cruces, los primeros puntos de todos los tramos van a las mismas distancias del vértice.

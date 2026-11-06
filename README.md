@@ -28,10 +28,10 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad; líneas de quiebre 3D medidas en campo (bordes de vía, cunetas, crestas, pies de talud) impuestas en el MDT TIN, con salvaguarda del datum vertical (`breaklines`) |
 | **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical; al reclasificar una nube que ya trae suelo, aviso W7 donde nuestro suelo contradice al de la entrada |
 | **Exactitud** | `check_accuracy`: exactitud vertical absoluta del MDT contra puntos de chequeo GNSS según ASPRS 2.ª ed. (2023): NVA con aprobado o rechazo, VVA tal como resulta, RMSEV con el error del levantamiento, sesgo, errores groseros listados (no eliminados), pendiente ≤ 10 % y frase de informe de la §7.15.1 |
-| **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP); con `dxf_style='civil3d'`, el DXF va listo para Civil 3D (capas con color y grosor, bucles cerrados, rótulos de cota sobre las maestras, cabecera métrica), verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas) y sin probar todavía en Civil 3D; superficie TIN en LandXML 1.2 (`export_surface`, o `surface_format='landxml'` en `process_terrain`), simplificada con tolerancia vertical garantizada en todo punto (0,05 m por defecto) y con el contorno y los huecos del MDT, verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D; perfiles longitudinales, volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada), diferencias entre superficies |
+| **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP); con `dxf_style='civil3d'`, el DXF va listo para Civil 3D (capas con color y grosor, bucles cerrados, rótulos de cota sobre las maestras, cabecera métrica), verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas) y sin probar todavía en Civil 3D; superficie TIN en LandXML 1.2 (`export_surface`, o `surface_format='landxml'` en `process_terrain`), simplificada con tolerancia vertical garantizada en todo punto (0,05 m por defecto) y con el contorno y los huecos del MDT, verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D; perfiles longitudinales; eje con abscisado (K0+000), perfil y secciones transversales (`cross_sections`: CSV, GPKG y DXF con la planta y las secciones, sin probar todavía en Civil 3D); volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada), diferencias entre superficies |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-Hay 28 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
+Hay 29 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
 ## Principios
 
@@ -82,7 +82,7 @@ El flujo guiado recomendado, con los puntos en que el usuario decide, está en [
 | [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
 | [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
 | [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
-| [Referencia de herramientas](docs/herramientas.md) | Las 28 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Referencia de herramientas](docs/herramientas.md) | Las 29 herramientas con sus parámetros y valores por defecto (generada desde el código) |
 | [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
 | [Cambios](CHANGELOG.md) | Historial de versiones |
 
@@ -95,6 +95,7 @@ topo-mcp/
 │   ├── pdal_engine.py   # Validación y ejecución de pipelines PDAL, CRS, metadatos
 │   ├── terrain.py       # Curvas, perfiles, volúmenes, diferencias
 │   ├── landxml.py       # Superficie TIN en LandXML 1.2 (export_surface)
+│   ├── sections.py      # Eje, abscisado, perfil y secciones transversales (cross_sections)
 │   ├── core.py          # Carga del núcleo Rust topo_core (ctypes)
 │   ├── quality.py       # Huecos, confianza, despike y suavizado
 │   ├── render.py        # Vistas PNG de nubes, rásters, huecos y perfiles
@@ -283,7 +284,8 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [x] Superficie TIN en LandXML 1.2 (`export_surface`; `surface_format='landxml'` en `process_terrain`, H58): inserción voraz con tolerancia vertical exacta, contorno y huecos del MDT; verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D
 - [x] Líneas de quiebre 3D del usuario impuestas en el MDT (`breaklines` en `create_surface`, `process_terrain` y `process_batch`, H59 paso 1): cada tramo queda como arista del TIN; validación de cruces, caras verticales y ángulos; salvaguarda del datum vertical. Probado con superficies analíticas; sin validar con líneas de campo independientes
 - [ ] Extracción automática de bordes y crestas (H59 paso 2)
-- [ ] Secciones transversales sobre un eje y bordes de vía
+- [x] Eje con abscisado, perfil longitudinal y secciones transversales sobre el MDT (`cross_sections`, H52): CSV, GPKG y DXF; secciones en los PI (umbral de deflexión) y aviso de cruces; sin probar todavía en Civil 3D
+- [ ] Bordes de vía
 - [ ] Visor web COPC/Potree
 
 ## Licencia

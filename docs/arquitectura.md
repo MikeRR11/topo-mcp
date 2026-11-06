@@ -6,12 +6,13 @@ Este documento describe cómo está organizado el código, qué ocurre en una ll
 
 | Módulo | Responsabilidad |
 |---|---|
-| [`topo_mcp/server.py`](../topo_mcp/server.py) | Punto de entrada. Crea el `MCPServer` con las instrucciones para el modelo (`INSTRUCTIONS`) y define las 28 herramientas. Cada herramienta valida los parámetros, arma el pipeline PDAL o llama a `terrain`/`quality`, y registra el trabajo. |
+| [`topo_mcp/server.py`](../topo_mcp/server.py) | Punto de entrada. Crea el `MCPServer` con las instrucciones para el modelo (`INSTRUCTIONS`) y define las 29 herramientas. Cada herramienta valida los parámetros, arma el pipeline PDAL o llama a `terrain`/`quality`, y registra el trabajo. |
 | [`topo_mcp/pdal_engine.py`](../topo_mcp/pdal_engine.py) | Motor PDAL: lectores y escritores por extensión (`reader_for`, `writer_for`), validación de pipelines (`validate_pipeline`, `BLOCKED_STAGES`, `ALLOWED_WRITERS`), ejecución (`run`, en streaming cuando el pipeline lo permite), metadatos (`quickinfo`, `class_counts`), CRS (`describe_crs`, `require_metric_crs`) y lectura/escritura de arrays NumPy (`read_arrays`, `write_array`), SMRF/PMF/ELM anclados (`run_anchored`) y por teselas canónicas (`run_canonical`; red de 500 a 62,5 m según la densidad de cabecera, `canonical_tile_m`, H37). |
 | [`topo_mcp/terrain.py`](../topo_mcp/terrain.py) | Operaciones sobre rásters con GDAL y rasterio: relleno de huecos (`fill_nodata`), estadísticas, curvas de nivel con generalización (`contours`), perfiles, volúmenes de corte y relleno, y diferencia de superficies. |
 | [`topo_mcp/quality.py`](../topo_mcp/quality.py) | Calidad del MDT: análisis de huecos por causa y acción (`analyze`), ráster de confianza, polígonos de huecos (`write_gaps_vector`), despike y suavizado con tope (`refine`). |
 | [`topo_mcp/accuracy.py`](../topo_mcp/accuracy.py) | Exactitud vertical absoluta contra puntos de chequeo GNSS (ASPRS 2.ª ed., 2023): lectura del CSV, transformación explícita de CRS con control vertical (H17), cota bilineal y estado de la celda, estadística NVA/VVA (RMSEV con el error del levantamiento, sesgo, errores groseros, pendiente ≤ 10 %) y frases literales de la §7.15.1. Lo usa `check_accuracy`. |
 | [`topo_mcp/landxml.py`](../topo_mcp/landxml.py) | Superficie TIN del MDT en LandXML 1.2 (H58): lectura del MDT, CRS horizontal y datum vertical, cabecera con el error de la simplificación, guardia de RAM; el cálculo lo hace el núcleo Rust. Lo usa `export_surface`. |
+| [`topo_mcp/sections.py`](../topo_mcp/sections.py) | Eje, abscisado y secciones transversales (H52): lectura del eje (archivo, WKT o vértices), abscisas y rótulos, posiciones de las secciones (redondas, inicio, fin y PI con el umbral de deflexión), dirección por tangente o bisectriz, muestreo con el bilineal de `terrain`, cruces, y escritura en CSV, GPKG y DXF (cabecera de `dxf_civil3d`). Lo usa `cross_sections`. |
 | [`topo_mcp/core.py`](../topo_mcp/core.py) | Carga con ctypes del núcleo `rust/topo_core` (si falta, error claro solo en la función que lo usa) y envoltorios de sus funciones: construcción y escritura del TIN y sus dos verificadores. |
 | [`rust/topo_core`](../rust/topo_core) | Núcleo de cálculo en Rust, con interfaz C y sin crates de terceros: TIN₀, simplificación voraz restringida al contorno y los huecos del MDT (Delaunay exacto en enteros, error exacto por triángulo), escritura en flujo, y verificadores por muestreo y por recorte. Lo compila [`scripts/build_core.py`](../scripts/build_core.py). |
 | [`topo_mcp/render.py`](../topo_mcp/render.py) | Vistas PNG con matplotlib: nubes (planta, frontal, lateral; por cota, clase, intensidad o RGB), rásters con sombreado o en escala divergente, mapa de huecos y perfiles. |
@@ -115,6 +116,7 @@ Ese es el flujo paso a paso. `process_terrain` lleva la nube en memoria de ruido
 | `refine_dtm` | `refinado` (+ `_cambios.tif`, `_cambios.png`) | `.tif` |
 | `make_contours` | `curvas_<intervalo>m` | `.gpkg` / `.dxf` / `.shp` / `.geojson` |
 | `extract_profile` | `perfil` | `.csv` + `.png` |
+| `cross_sections` | `perfil_eje` y `secciones` (+ `_resumen.csv`) | `.csv` + `.png`, `.gpkg`, `.dxf` |
 | `compare_surfaces` | `diferencia` | `.tif` + `.png` |
 | `view` | `vista_<orientación>_<color_by>` | `.png` |
 

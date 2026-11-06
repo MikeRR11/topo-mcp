@@ -74,6 +74,7 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 ### 7. Productos
 - `make_contours`: curvas 3D con maestras, generalizadas para quitar los bucles de rugosidad (comparación abajo).
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
+- `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda).
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas.
 
 | Sin generalizar (59 curvas) | Generalizadas (12 curvas) |
