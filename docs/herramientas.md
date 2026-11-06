@@ -314,11 +314,13 @@ Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
 dxf_style (H49-2, solo con output_format='dxf'): 'simple' es el DXF de siempre. 'civil3d' lo deja listo para
 Civil 3D: capas CURVA_MAESTRA (color 30, 0,35 mm), CURVA_INTERMEDIA (31, 0,18 mm) y COTA_CURVA (30, 0,18 mm), con
 las entidades «por capa» (convención editable en CAD, no una norma); curvas LWPOLYLINE con su cota (código 38)
-y los bucles marcados como cerrados; rótulos TEXT de la cota sobre las maestras, centrados en la curva y
-girados con ella sin quedar nunca al revés, uno cada ~label_spacing_m (por defecto 250 m) y ninguno en las
-maestras más cortas que 3 × el rótulo; altura label_height_m (2,0 m = 2 mm a 1:1000; escala en
-docs/parametros.md), con los decimales de la equidistancia y el separador label_decimal_sep; cabecera en
-metros y métrica ($INSUNITS = 6, $MEASUREMENT = 1). El resultado informa labels y closed_contours.
+y los bucles marcados como cerrados; rótulos TEXT de la cota sobre las maestras, centrados en la curva, uno cada
+~label_spacing_m (por defecto 250 m) y ninguno en las maestras más cortas que 3 × el rótulo. Cada rótulo se
+coloca, dentro de ± label_spacing_m / 4 de su posición nominal, donde la curva es más recta a lo largo del texto,
+y se gira con la cuerda que cubre el texto, sin quedar nunca al revés. Altura label_height_m (2,0 m = 2 mm a
+1:1000; escala en docs/parametros.md), con los decimales de la equidistancia y el separador label_decimal_sep;
+cabecera en metros y métrica ($INSUNITS = 6, $MEASUREMENT = 1). El resultado informa labels,
+labels_not_straight (rótulos donde la curva se aparta del texto más de 0,25 × altura) y closed_contours.
 Generalización cartográfica (el MDT en disco no se modifica):
 - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
 - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
