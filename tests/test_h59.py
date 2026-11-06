@@ -304,6 +304,39 @@ def test_star_of_four_lines_12deg():
     assert r["gabriel"] == 0 and r["missing"] == 0 and r["info"]["crossings"] == 6, r
 
 
+def _z_shape(t1: float, t2: float, mid: float, L1: float, L3: float, origin) -> list:
+    """«Z»: tramo 1 hacia +x, giro dejando t1 entre tramos, tramo central, giro al otro lado dejando t2."""
+    h1 = 0.0
+    h2 = h1 + math.pi - math.radians(t1)
+    h3 = h2 - (math.pi - math.radians(t2))
+    p0 = np.asarray(origin, float)
+    p1 = p0 + [L1 * math.cos(h1), L1 * math.sin(h1), 0]
+    p2 = p1 + [mid * math.cos(h2), mid * math.sin(h2), 0]
+    p3 = p2 + [L3 * math.cos(h3), L3 * math.sin(h3), 0]
+    return [p0, p1, p2, p3]
+
+
+def test_fixed_point_on_short_segment_between_acute_vertices():
+    """Dos vértices agudos (10° y 12°) unidos por un tramo de 0,8 m: el punto fijo (los dos toman el menor h) deja
+    0 violaciones; sin él, 3 (barrido de 375 «Z»: el punto fijo decide entre 0 y > 0 en 21)."""
+    r = _mesh_check([_z_shape(10, 12, 0.8, 0.6, 7.0, (X0 - 5, Y0 - 2, 10.0))])
+    assert r["gabriel"] == 0 and r["missing"] == 0, r
+    assert r["info"]["short_segments_at_step_h"] >= 1
+
+
+def test_folded_short_segments_are_an_error(plane_laz, tmp_path):
+    """(e) Tramos cortos plegados en ángulo agudo (zigzag de 10 m, 0,31 m, 0,8 m, 0,45 m y 10 m a 15°): error con la
+    ubicación, sin parámetro para saltarlo."""
+    a = math.radians(15)
+    pts = [np.array([X0 + 20.0, Y0 + 20.0])]
+    head = 0.3
+    for i, L in enumerate((10.0, 0.31, 0.8, 0.45, 10.0)):
+        pts.append(pts[-1] + [L * math.cos(head), L * math.sin(head)])
+        head += (math.pi - a) * (1 if i % 2 == 0 else -1)
+    with pytest.raises(ToolError, match=r"plegados en ángulo agudo cerca de \("):
+        _cs(plane_laz, write_lines(tmp_path / "zigzag.gpkg", [_on_plane(pts)]))
+
+
 def test_angle_below_5deg_is_an_error(plane_laz, tmp_path):
     a = math.radians(4)
     v = np.array([X0 + 10.0, Y0 + 10.0])

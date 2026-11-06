@@ -18,8 +18,9 @@ vértice (si no, el vecino cae dentro del círculo diametral cuando ℓ₂ < ℓ
     R(θ) = s / (2·sin(θ/2)), con θ el ángulo más cerrado del vértice; después, partes iguales. Con distancias iguales,
     (A − B)·(A′ − B) = h²·[k² − (2j+1)·k·cos θ + j(j+1)] ≥ h²·(k − j)(k − j − 1) ≥ 0: ningún punto cae dentro.
 (d) Ángulo mínimo de 5° entre dos tramos de un mismo vértice; por debajo, error.
-(c) Comprobación de Gabriel (criterio duro): ningún punto dentro del círculo diametral de un tramo densificado; el
-    resultado informa las violaciones.
+(c) Comprobación de Gabriel (criterio duro): ningún punto dentro del círculo diametral de un tramo densificado.
+(e) Esa comprobación se hace siempre, en exacto, sobre los puntos que entran a la triangulación; con alguna violación,
+    error con su ubicación (gabriel_error). Así toda entrada aceptada deja cada tramo como arista de Gabriel.
 Lo que cae fuera del MDT se recorta.
 
 Salvaguarda del datum vertical: residuo línea − TIN de la nube sin líneas en cada vértice del usuario; con la mediana
@@ -549,6 +550,16 @@ def datum_check(res: np.ndarray, allow_offset: bool) -> dict[str, Any]:
                                   "igualmente, usa allow_breakline_offset=True.")
         st["warning"] = msg + " Se imponen igualmente (allow_breakline_offset=True)."
     return st
+
+
+def gabriel_error(n: int, xy: list) -> None:
+    """(e) Regla de entrada: una violación de Gabriel es un error, no un aviso (no hay parámetro para saltarlo)."""
+    if n <= 0:
+        return
+    where = "; ".join(f"({x:.2f}, {y:.2f})" for x, y in xy[:10]) + (" …" if n > len(xy[:10]) else "")
+    raise ToolError(f"{n} tramos de las líneas de quiebre no pueden quedar como arista del TIN: tramos cortos plegados en "
+                    f"ángulo agudo cerca de {where}. Simplifica la línea o separa sus tramos (una polilínea doblada sobre sí "
+                    "misma en menos de 1 m suele ser ruido de digitalización).")
 
 
 def write_discrepancy(gpkg: Path, prep: Prepared, res: np.ndarray, labels: list[str], crs_wkt: str | None) -> int:

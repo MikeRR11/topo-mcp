@@ -1028,6 +1028,7 @@ def _breaklines_apply(bl: dict, tp, allow_offset: bool, out: Path):
     bl["residuals"] = res
     bl["datum"] = blm.datum_check(res, allow_offset)          # se detiene aquí si el datum no casa
     cor = blm.corridor(xy, bl["prep"], bl["clearance"], tree)
+    blm.gabriel_error(cor["gabriel_violations"], cor.get("gabriel_violation_xy", []))   # (e): error, no aviso
     bl["corridor"] = {k: v for k, v in cor.items() if k != "keep"}
     tin = np.concatenate([tp[cor["keep"]], blm.line_points(bl["prep"])])
     if os.environ.get("TOPO_MCP_BREAKLINE_DIAG"):
@@ -1047,9 +1048,6 @@ def _breaklines_finish(bl: dict, result: dict, gpkg: Path, out: Path, outputs: l
         outputs.append(gpkg)
         result.setdefault("gap_control", {})["gaps_vector"] = str(gpkg)
     warns = list(bl["lines"].warnings) + ([bl["datum"]["warning"]] if bl["datum"].get("warning") else [])
-    if bl["corridor"]["gabriel_violations"]:
-        warns.append(f"{bl['corridor']['gabriel_violations']} tramos de las líneas de quiebre tienen un punto dentro de "
-                     "su círculo diametral: puede que no queden como arista del TIN.")
     result["breaklines"] = {"file": str(bl["file"]), **bl["prep"].info,
                             "ground_points_removed": bl["corridor"]["removed"],
                             "gabriel_violations": bl["corridor"]["gabriel_violations"],
@@ -2262,6 +2260,7 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
             raise ToolError("No quedó suelo (clase 2) en ninguna tesela."
                             + (f" Fallaron {len(failed_tiles)} teselas: {failed_tiles[0]['error']}" if failed_tiles else ""))
         if bl is not None:   # H59: con todos los vértices evaluados; se detiene antes de entregar nada
+            _blm.gabriel_error(bl_cor["gabriel_violations"], bl_cor["gabriel_violation_xy"])   # (e)
             bl["residuals"] = bl_res
             bl["datum"] = _blm.datum_check(bl_res, bool(params.get("allow_breakline_offset")))
             bl["corridor"] = {**bl_cor, "gabriel_violation_xy": bl_cor["gabriel_violation_xy"][:10]}
