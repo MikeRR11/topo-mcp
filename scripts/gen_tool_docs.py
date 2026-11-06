@@ -22,7 +22,7 @@ GROUPS = [
     ("Inspección", ["inspect_cloud", "inspect_raster"]),
     ("Preparación de la nube", ["reproject", "clean_noise", "thin", "clip", "merge_clouds", "convert_format"]),
     ("Clasificación", ["classify_ground", "classify_above_ground"]),
-    ("Superficies y productos", ["create_surface", "make_contours", "extract_profile"]),
+    ("Superficies y productos", ["create_surface", "make_contours", "export_surface", "extract_profile"]),
     ("Calidad del MDT", ["analyze_gaps", "refine_dtm"]),
     ("Cálculos", ["compute_volume", "compare_surfaces"]),
     ("Visualización", ["view", "open_in_viewer"]),

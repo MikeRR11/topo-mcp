@@ -286,6 +286,48 @@ Ajustes orientativos:
 
 La clasificación es geométrica y orientativa. Para entregables, revisa el resultado con `view(color_by="classification")` y corrige en CloudCompare.
 
+## 8. Superficie TIN en LandXML (`export_surface`)
+
+`export_surface` escribe la superficie TIN del MDT en LandXML 1.2, para Civil 3D, 12d, TBC, Carlson o InfraWorks. `process_terrain` la añade con `surface_format='landxml'`. **Sin probar todavía en Civil 3D.**
+
+| Parámetro | Por defecto | Qué hace |
+|---|---|---|
+| `tin_tolerance_m` | `0.05` | Diferencia vertical máxima entre la superficie y la malla completa del MDT (TIN₀), en todo punto. `0` = TIN₀: un nodo por celda con dato y unas 2 caras por celda. |
+| `surface_name` | nombre del MDT | Nombre de la superficie dentro del archivo. |
+| `surface_tolerance_m` | `0.05` | El mismo control en `process_terrain` (con `surface_format='landxml'`). |
+
+**Qué garantiza:**
+- **Cota en todo punto:** |TIN − TIN₀| ≤ `tin_tolerance_m` en los nodos y entre ellos. Se comprueba de forma exacta: en los nodos del MDT y en los cruces de cada arista con la malla. Las cotas se escriben a mm, y ese redondeo ya va descontado.
+- **Contorno y huecos:** los mismos que los del MDT. Ninguna cara cae sobre una celda sin dato, y el área es la misma.
+- **Nodos aislados:** las celdas con dato que no forman ningún triángulo no se escriben; el resultado las cuenta en `isolated_nodes_omitted`.
+- **CRS:** EPSG del CRS horizontal, también si el MDT tiene un CRS compuesto, y nombre del datum vertical («no declarado» si no lo tiene).
+- **Determinismo:** la misma entrada da los mismos bytes. La fecha del archivo es la del MDT.
+
+El resultado y la descripción de la superficie (`desc`) informan el error máximo, el RMS y la media con signo (TIN − MDT), medidos en los nodos del MDT.
+
+**Cifras medidas:**
+- **Tesela de 1 km², MDT de 0,5 m (4 M de celdas):**
+
+  | `tin_tolerance_m` | Caras | Tamaño | Tiempo | Pico de RAM | RMS | Media con signo |
+  |---|---|---|---|---|---|---|
+  | 0 (TIN₀) | 7,99 M | 448 MB | 1,2 s | 174 MB | 0 | 0 |
+  | 0,02 | 5,66 M (0,71 × TIN₀) | 315 MB | 20 s | 530 MB | 4,4 mm | −0,01 mm |
+  | **0,05** | **2,72 M (0,34 ×)** | **147 MB** | **12 s** | **337 MB** | **15,6 mm** | **−0,01 mm** |
+  | 0,10 | 1,08 M (0,13 ×) | 57 MB | 7 s | 233 MB | 33,2 mm | −0,11 mm |
+
+- **Recorte de dron de ~0,9 ha, MDT de 0,125 m, con huecos:** con 0,05 m quedan 0,10 M de caras (0,09 × TIN₀), 5,2 MB y RMS de 15,1 mm.
+
+**Cómo elegir la tolerancia.** La simplificación suma su error al del MDT. Los dos se suman en cuadratura, así que una tolerancia pequeña frente a la exactitud del MDT apenas se nota.
+- **Regla de presupuesto:** que la simplificación no añada más de un 10 % a la NVA del mejor MDT medido en las pruebas de exactitud (3,77 cm, conjunto H de la tabla de exactitud del README). Es decir, RMS ≤ 1,73 cm.
+- **Con 0,05 m:** el RMS es de 1,56 cm, y √(3,77² + 1,56²) = 4,08 cm (+8 %): cumple, y por eso es el valor por defecto. El sesgo (−0,01 mm) es despreciable en volúmenes.
+- **Para un MDT más exacto o un uso más exigente** (replanteo, volúmenes pequeños): baja la tolerancia o usa `0`. Compara el RMS que informa el resultado con la exactitud de tu levantamiento (`check_accuracy`).
+- **Para visualización o anteproyecto:** 0,10 m da archivos 2,5 veces más pequeños.
+
+**Notas:**
+- Necesita el núcleo compilado: `python scripts/build_core.py` (Rust, destino GNU). Sin él, solo falla `export_surface`, con la orden para compilarlo.
+- El MDT debe estar en un CRS proyectado en metros, norte arriba y sin rotación.
+- Antes de leer el MDT se estima la RAM (con `tin_tolerance_m > 0`, en el peor caso, unos 160 B por celda). Si no cabe, se para; `allow_large=True` salta esta comprobación.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -298,4 +340,5 @@ La clasificación es geométrica y orientativa. Para entregables, revisa el resu
 | Curvas para planos | `smooth_sigma_px` 1–2, `min_closed_length` por defecto |
 | Curvas para ingeniería | `smooth_sigma_px=0`, `min_closed_length=0` |
 | Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
+| Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

@@ -77,6 +77,22 @@ Ubicación de la configuración: Windows `%APPDATA%\Claude\`, macOS `~/Library/A
 topo-mcp-setup all --wait --relaunch
 ```
 
+## Núcleo Rust (superficie LandXML)
+
+`export_surface` y `surface_format='landxml'` de `process_terrain` usan un núcleo de cálculo en Rust, `rust/topo_core`. Va con interfaz C, se carga con ctypes y no usa crates de terceros. La biblioteca compilada no está en el repositorio: hay que generarla una vez. Sin ella, solo esas dos funciones fallan, con un error que da la orden para compilarla; el resto del servidor funciona igual.
+
+En Windows sin permisos de administrador (sin Visual Studio) se usa el destino GNU de conda-forge, en un entorno aparte para no tocar `nubes`:
+
+```bash
+conda create -n rust-dev -c conda-forge rust rust-std-x86_64-pc-windows-gnu gcc_win-64
+conda activate nubes
+python scripts/build_core.py
+```
+
+`scripts/build_core.py` busca por omisión el entorno `rust-dev` junto al de `nubes`; otro se indica con `--rust-env` o con la variable `TOPO_RUST_ENV`. Compila con `cargo build --release --offline` y deja `topo_core.dll` en `topo_mcp/_lib/`. En Linux y macOS basta con tener `cargo` en el `PATH`: se genera `libtopo_core.so` o `libtopo_core.dylib`.
+
+Cómo se distribuirá la biblioteca ya compilada está pendiente de decidir.
+
 ## Rejillas de geoide (alturas en Colombia)
 
 Para pasar alturas elipsoidales (GNSS, DJI) a alturas normales del datum vertical oficial de Colombia hay que instalar la rejilla del geoide. El datum es COLGVD2023 (`EPSG:11513`; compuesto con Origen Nacional: `EPSG:9377+11513` o `EPSG:11895`), y su modelo, QGeoidCOL2023 del IGAC. Esta rejilla no viene con el entorno ni con el repositorio.

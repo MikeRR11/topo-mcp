@@ -1369,7 +1369,7 @@ def export_surface(raster: str, output_format: Literal["landxml"] = "landxml", t
     - tin_tolerance_m > 0 (por defecto 0,05 m): simplificada por inserción voraz, con |TIN - TIN0| <= tolerancia en
       todo punto (exacto: nodos y cruces de aristas), el mismo contorno y los mismos huecos que el MDT (ninguna cara
       sobre celdas sin dato; área igual). Con 0,05 m en una tesela de 1 km² a 0,5 m: 2,7 M de caras (0,34 × TIN0),
-      ~147 MB, ~10 s; RMS de la simplificación 1,6 cm. Ver docs/parametros.md para elegir la tolerancia.
+      ~147 MB, ~12 s; RMS de la simplificación 1,6 cm. Ver docs/parametros.md para elegir la tolerancia.
     - Los nodos con dato que no usa ninguna cara (aislados) no se escriben; el resultado los cuenta.
     El resultado y el desc de la superficie informan el error máximo, el RMS y la media con signo (TIN - MDT, en
     los nodos). Necesita el núcleo compilado (python scripts/build_core.py)."""

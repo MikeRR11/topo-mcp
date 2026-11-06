@@ -8,6 +8,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Superficie TIN en LandXML 1.2 (H58):** herramienta nueva `export_surface(raster, tin_tolerance_m=0.05)`, que escribe `<mdt>_superficie.xml`, y `surface_format='landxml'` en `process_terrain` (con `surface_tolerance_m`). Por defecto `'none'`: las salidas de `process_terrain` no cambian. Sin probar todavía en Civil 3D.
+  - **Archivo:** nodos en el centro de las celdas con dato, con `P` = norte este cota y cotas a mm. `CoordinateSystem` lleva el EPSG del CRS horizontal (también con un CRS compuesto) y el datum vertical. La descripción de la superficie da el error máximo, el RMS y la media con signo de la simplificación. La misma entrada da siempre los mismos bytes.
+  - **Con `tin_tolerance_m=0`:** la malla completa del MDT, con un nodo por celda con dato que use alguna cara y diagonal constante NO-SE. Los nodos aislados no se escriben y se cuentan en `isolated_nodes_omitted`.
+  - **Con tolerancia:** inserción voraz, con |TIN − malla completa| ≤ tolerancia en todo punto. Se comprueba de forma exacta en los nodos y en los cruces de aristas. El contorno y los huecos son los del MDT: ninguna cara cae sobre una celda sin dato y el área es la misma.
+  - **En una tesela de 1 km² a 0,5 m, con 0,05 m:** 2,72 M de caras (0,34 × la malla completa), 147 MB, 12 s y 337 MB de pico de RAM. RMS de 15,6 mm y media con signo de −0,01 mm. La malla completa pesa 448 MB y se escribe en 1,2 s.
+  - **Tolerancia por defecto (0,05 m):** con ella, la simplificación añade un 8 % a la NVA del mejor MDT medido (presupuesto: ≤ 10 %; ver la guía de parámetros).
+  - **Núcleo de cálculo en Rust (`rust/topo_core`):** con interfaz C y sin crates de terceros. Lo compila `scripts/build_core.py` y la biblioteca no está en el repositorio. Sin ella, solo `export_surface` falla, con la orden para compilarla.
 - **DXF de curvas listo para Civil 3D (H49-2):** `dxf_style='civil3d'` en `make_contours` y `process_terrain`, con salida DXF; por defecto `'simple'`, que deja el DXF idéntico byte a byte al de antes.
   - **Capas:** `CURVA_MAESTRA` (color 30, 0,35 mm), `CURVA_INTERMEDIA` (31, 0,18 mm) y `COTA_CURVA` (30, 0,18 mm), con las entidades «por capa». Es una convención de tonos sepia, editable en CAD; no sigue ninguna norma.
   - **Curvas:** `LWPOLYLINE` con su cota (código 38). Los bucles van marcados como cerrados, sin el vértice repetido.

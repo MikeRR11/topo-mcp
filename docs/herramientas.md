@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **27 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **28 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -26,7 +26,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Inspección**: [`inspect_cloud`](#inspect_cloud), [`inspect_raster`](#inspect_raster)
 - **Preparación de la nube**: [`reproject`](#reproject), [`clean_noise`](#clean_noise), [`thin`](#thin), [`clip`](#clip), [`merge_clouds`](#merge_clouds), [`convert_format`](#convert_format)
 - **Clasificación**: [`classify_ground`](#classify_ground), [`classify_above_ground`](#classify_above_ground)
-- **Superficies y productos**: [`create_surface`](#create_surface), [`make_contours`](#make_contours), [`extract_profile`](#extract_profile)
+- **Superficies y productos**: [`create_surface`](#create_surface), [`make_contours`](#make_contours), [`export_surface`](#export_surface), [`extract_profile`](#extract_profile)
 - **Calidad del MDT**: [`analyze_gaps`](#analyze_gaps), [`refine_dtm`](#refine_dtm)
 - **Cálculos**: [`compute_volume`](#compute_volume), [`compare_surfaces`](#compare_surfaces)
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
@@ -356,6 +356,31 @@ Generalización cartográfica (el MDT en disco no se modifica):
 | `label_decimal_sep` | `,` \| `.` | `,` |
 | `allow_unknown_crs` | sí/no | `False` |
 
+### `export_surface`
+
+Superficie TIN del MDT en LandXML 1.2 (H58), para Civil 3D, 12d, TBC, Carlson o InfraWorks. Escribe
+<mdt>_superficie.xml. Sin probar todavía en Civil 3D.
+- Nodos en el centro de las celdas con dato, P = norte este cota (Y X Z), cotas a mm; CoordinateSystem con el
+  EPSG del CRS horizontal (también si es compuesto) y el datum vertical.
+- tin_tolerance_m = 0: TIN0, la malla completa del MDT (un nodo por celda con dato que use alguna cara, diagonal
+  NO-SE, unas 2 caras por celda: ~450 MB por km² a 0,5 m).
+- tin_tolerance_m > 0 (por defecto 0,05 m): simplificada por inserción voraz, con |TIN - TIN0| <= tolerancia en
+  todo punto (exacto: nodos y cruces de aristas), el mismo contorno y los mismos huecos que el MDT (ninguna cara
+  sobre celdas sin dato; área igual). Con 0,05 m en una tesela de 1 km² a 0,5 m: 2,7 M de caras (0,34 × TIN0),
+  ~147 MB, ~12 s; RMS de la simplificación 1,6 cm. Ver docs/parametros.md para elegir la tolerancia.
+- Los nodos con dato que no usa ninguna cara (aislados) no se escriben; el resultado los cuenta.
+El resultado y el desc de la superficie informan el error máximo, el RMS y la media con signo (TIN - MDT, en
+los nodos). Necesita el núcleo compilado (python scripts/build_core.py).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `raster` | texto | **obligatorio** |
+| `output_format` | texto | `landxml` |
+| `tin_tolerance_m` | número | `0.05` |
+| `surface_name` | texto (opcional) | — |
+| `allow_unknown_crs` | sí/no | `False` |
+| `allow_large` | sí/no | `False` |
+
 ### `extract_profile`
 
 Perfil longitudinal sobre un MDT. 'line' es una lista de vértices [[x1,y1],[x2,y2],...]
@@ -498,6 +523,8 @@ contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la general
 make_contours). dxf_style='civil3d' (con contour_format='dxf'), label_height_m, label_spacing_m y
 label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2; ver make_contours).
 Verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D.
+surface_format='landxml' (H58) añade la superficie TIN del MDT en LandXML 1.2, simplificada con
+surface_tolerance_m (0,05 m; 0 = malla completa); ver export_surface. Por defecto 'none': no se escribe.
 No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
 sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
 La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -534,6 +561,8 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `label_height_m` | número | `2.0` |
 | `label_spacing_m` | número | `250.0` |
 | `label_decimal_sep` | `,` \| `.` | `,` |
+| `surface_format` | `none` \| `landxml` | `none` |
+| `surface_tolerance_m` | número | `0.05` |
 | `tiling` | `auto` \| `none` | `auto` |
 | `tile_size_m` | número (opcional) | — |
 | `tile_buffer_m` | número (opcional) | — |
