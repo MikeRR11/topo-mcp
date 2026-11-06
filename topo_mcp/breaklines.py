@@ -9,11 +9,16 @@ Entre dos puntos consecutivos de la línea (a ≤ s), el círculo de diámetro e
 puntos de suelo, y así cada tramo es arista de Gabriel y por tanto del Delaunay; no hace falta triangulación
 restringida.
 
-Cruces: dos líneas que se cruzan comparten el punto de cruce como vértice (Z = media de las dos; se exige
-|ΔZ| ≤ 1 cm). Líneas cercanas (dos tramos que no comparten vértice a d < s en planta): su paso baja a ≤ d/2; con
-d < 1 cm y ΔZ > 1 cm (una cara vertical) es un error. Lo que cae fuera del MDT se recorta.
-
-La comprobación de Gabriel (ningún punto dentro del círculo diametral de un tramo densificado) se mide y se informa.
+Enmienda de la DT (antes de cualquier resultado): el argumento de Gabriel exige pasos iguales a los dos lados de cada
+vértice (si no, el vecino cae dentro del círculo diametral cuando ℓ₂ < ℓ₁·cos θ).
+(a) Cruces: dos líneas que se cruzan comparten el punto de cruce como vértice (Z = media de las dos; se exige
+    |ΔZ| ≤ 1 cm). Líneas cercanas (dos tramos que no comparten vértice a d < s en planta): su paso baja a ≤ d/2; con
+    d < 1 cm y ΔZ > 1 cm (una cara vertical) es un error.
+(b) Pasos simétricos: en cada vértice, el primer punto de cada tramo que sale de él va a la misma distancia h (el
+    mínimo de los pasos adyacentes); el resto del tramo, en partes iguales.
+(c) Comprobación de Gabriel (criterio duro): ningún punto dentro del círculo diametral de un tramo densificado; el
+    resultado informa las violaciones.
+Lo que cae fuera del MDT se recorta.
 
 Salvaguarda del datum vertical: residuo línea − TIN de la nube sin líneas en cada vértice del usuario; con la mediana
 de |residuo| > 0,25 m se detiene (salvo allow_breakline_offset=True).
@@ -264,12 +269,25 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
             step[a] = min(step[a], d / 2)
             step[b] = min(step[b], d / 2)
             close.append(d)
-    # Densificación: cada tramo del usuario en ⌈L/paso⌉ partes iguales. Los vértices comunes se unen.
+    # Densificación con pasos simétricos (enmienda (b) de la DT): en cada vértice (del usuario o de un cruce), el
+    # primer punto de cada tramo que sale de él va a la misma distancia h = mínimo de los pasos adyacentes (y nunca más
+    # de la mitad de un tramo); el resto de cada tramo se reparte en partes iguales ≤ su paso. Los vértices comunes se
+    # unen.
+    def vkey(x: float, y: float) -> tuple[int, int]:
+        return (int(round(x / SNAP_M)), int(round(y / SNAP_M)))
+
+    lens = np.array([float(np.hypot(*(lines.verts[li][k + 1, :2] - lines.verts[li][k, :2]))) for li, k, _ in segs_user])
+    eq = lens / np.maximum(1, np.ceil(lens / step - 1e-9))          # paso de las partes iguales de cada tramo
+    hv: dict[tuple[int, int], float] = {}
+    for si, (li, k, _) in enumerate(segs_user):
+        for q in (lines.verts[li][k], lines.verts[li][k + 1]):
+            kk = vkey(q[0], q[1])
+            hv[kk] = min(hv.get(kk, math.inf), eq[si], lens[si] / 2)
     key: dict[tuple[int, int], int] = {}
     pts: list[tuple[float, float, float]] = []
 
     def idx(x: float, y: float, z: float) -> int:
-        kk = (int(round(x / SNAP_M)), int(round(y / SNAP_M)))
+        kk = vkey(x, y)
         if kk not in key:
             key[kk] = len(pts)
             pts.append((x, y, z))
@@ -281,12 +299,18 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
         prev = idx(*v[0])
         for k in range(len(v) - 1):
             a, b = v[k], v[k + 1]
-            L = float(np.hypot(*(b[:2] - a[:2])))
-            n = max(1, math.ceil(L / step[s] - 1e-9))
-            for t in range(1, n + 1):
-                q = a + (b - a) * (t / n)
-                cur = idx(*q) if t < n else idx(*b)
-                segs.append((prev, cur))
+            L = lens[s]
+            ha, hb = hv[vkey(a[0], a[1])], hv[vkey(b[0], b[1])]
+            ts = [ha / L]
+            M = L - ha - hb
+            if M > 1e-9:
+                n = max(1, math.ceil(M / step[s] - 1e-9))
+                ts += [(ha + M * j / n) / L for j in range(1, n + 1)]
+            ts.append(1.0)
+            for tt in ts:
+                cur = idx(*b) if tt >= 1.0 - 1e-12 else idx(*(a + (b - a) * tt))
+                if cur != prev:
+                    segs.append((prev, cur))
                 prev = cur
             s += 1
     P = np.array(pts, dtype=np.float64)

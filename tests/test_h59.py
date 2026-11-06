@@ -156,11 +156,12 @@ def test_embankment_crest_and_toe(tmp_path):
 
 
 def frustum():
-    """Tronco de pirámide regular de 20 caras: base a 0 fuera del 20-gono de radio 25, techo a 10 dentro del de
-    radio 10. Todo es a trozos plano: z depende del «radio poligonal» ρ = máx_i n_i·(p − c)."""
+    """Tronco de pirámide regular de 20 caras (DT, criterio 2 enmendado): base a 0 fuera del 20-gono de radio 25, techo
+    a 10 dentro del de radio 10, girado 7°. Todo es a trozos plano: z depende del «radio poligonal»
+    ρ = máx_i n_i·(p − c). El lado más estrecho de cada cara lateral (2·R2·sin 9° = 3,13 m) supera 4·s + 2·c = 1,5 m."""
     c = np.array([X0 + 30.0, Y0 + 30.0])
     k = 20
-    phi = np.arange(k) * 2 * np.pi / k
+    phi = np.arange(k) * 2 * np.pi / k + math.radians(7)          # girado 7°: ninguna arista alineada con la rejilla
     nrm = np.c_[np.cos(phi + np.pi / k), np.sin(phi + np.pi / k)]      # normales de las caras
     R1, R2, H = 25.0, 10.0, 10.0
     a1, a2 = R1 * math.cos(math.pi / k), R2 * math.cos(math.pi / k)
@@ -181,7 +182,75 @@ def test_frustum_rings_and_edges(tmp_path):
     e, n, _ = dtm_error(r_con, f)
     assert n == 120 * 120 and e <= 0.001, e
     b = r_con["breaklines"]
-    assert b["lines"] == 22 and b["crossings"] >= 40 and b["gabriel_violations"] == 0
+    assert b["lines"] == 22 and b["crossings"] == 40 and b["gabriel_violations"] == 0
+    assert 2 * 10.0 * math.sin(math.pi / 20) >= 4 * b["spacing_m"] + 2 * b["clearance_m"]
+
+
+# ------------------------------------------------------------------------------------------------ enmienda (b) y (c)
+
+def _on_plane(pts):
+    return [(x, y, _plane(x, y)) for x, y in pts]
+
+
+def _gabriel_case(tmp_path, lines, f=None):
+    f = f or _plane
+    lf = write_lines(tmp_path / "l.gpkg", lines)
+    r = s.create_surface(str(write_ground(tmp_path / "g" / "g.laz", f)), kind="dtm", resolution=0.5, breaklines=str(lf))
+    return r, dtm_error(r, f)
+
+
+def test_sharp_turn_20deg(tmp_path):
+    """Polilínea con un giro agudo: 20° entre los dos tramos en el vértice, con longitudes distintas."""
+    a = math.radians(20)
+    v = np.array([X0 + 12.0, Y0 + 9.0])
+    p1 = v + 37.3 * np.array([1.0, 0.0]) @ np.array([[math.cos(0.3), math.sin(0.3)], [-math.sin(0.3), math.cos(0.3)]])
+    d1 = (p1 - v) / np.hypot(*(p1 - v))
+    d2 = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]) @ d1
+    p2 = v + 29.11 * d2
+    r, (e, n, _) = _gabriel_case(tmp_path, [_on_plane([p1, v, p2])])
+    assert r["breaklines"]["gabriel_violations"] == 0, r["breaklines"]["gabriel_violation_xy"]
+    assert e <= 0.001
+
+
+def test_ditch_end_v_15deg(tmp_path):
+    """Extremo de una cuneta en «V» de 15°: dos líneas que se tocan en su extremo (vértice compartido)."""
+    a = math.radians(15)
+    v = np.array([X0 + 8.0, Y0 + 30.0])
+    l1 = [v, v + 41.7 * np.array([math.cos(a / 2), math.sin(a / 2)])]
+    l2 = [v, v + 46.3 * np.array([math.cos(-a / 2), math.sin(-a / 2)])]
+    r, (e, n, _) = _gabriel_case(tmp_path, [_on_plane(l1), _on_plane(l2)])
+    b = r["breaklines"]
+    assert b["crossings"] == 1 and b["gabriel_violations"] == 0, b["gabriel_violation_xy"]
+    assert e <= 0.001
+
+
+def test_crossing_35deg(tmp_path):
+    """Dos líneas que se cruzan a 35°: con ΔZ = 0,5 cm se aceptan (vértice común, Z = media) y se informa; con 3 cm,
+    error. La superficie analítica es el plano y la línea B va 5 mm por encima; el vértice común queda a la media
+    (+2,5 mm), así que las dos líneas se apartan del plano cerca del cruce: ≤ 1 mm a más de 2 m de las dos."""
+    a = math.radians(35)
+    c = np.array([X0 + 30.0, Y0 + 28.0])
+    A = [c - 25 * np.array([1.0, 0.0]), c + 22 * np.array([1.0, 0.0])]
+    d = np.array([math.cos(a), math.sin(a)])
+    B = [c - 19.3 * d, c + 24.9 * d]
+    la = _on_plane(A)
+    lb = [(x, y, z + 0.005) for x, y, z in _on_plane(B)]
+    r, (e, n, err) = _gabriel_case(tmp_path, [la, lb])
+    b = r["breaklines"]
+    assert b["crossings"] == 1 and b["crossings_detail"][0]["dz_m"] == pytest.approx(0.005, abs=1e-6)
+    assert b["gabriel_violations"] == 0, b["gabriel_violation_xy"]
+    with rasterio.open(r["output"]) as ds:
+        T = ds.transform
+        a_ = ds.read(1)
+    rr, cc = np.mgrid[0:a_.shape[0], 0:a_.shape[1]]
+    cx, cy = T.c + (cc + 0.5) * T.a, T.f + (rr + 0.5) * T.e
+    db = np.abs((cx - c[0]) * d[1] - (cy - c[1]) * d[0])           # distancia a la recta de B
+    da = np.abs(cy - c[1])                                          # y a la de A
+    far = ((db > 2) & (da > 2)).ravel()[(a_ != -9999).ravel()]
+    assert err[far].max() <= 0.001 and err.max() <= 0.0055
+    lb3 = [(x, y, z + 0.03) for x, y, z in _on_plane(B)]
+    with pytest.raises(ToolError, match="se cruzan"):
+        _gabriel_case(tmp_path / "mal", [la, lb3])
 
 
 # ------------------------------------------------------------------------------------------------ criterio 3
@@ -339,8 +408,8 @@ def test_confidence_counts_line_as_data_and_log(tmp_path):
     r = _cs(laz, write_lines(tmp_path / "l.gpkg", [L]))
     with rasterio.open(r["gap_control"]["confidence_raster"]) as ds:
         b1, T = ds.read(1), ds.transform
-    row = int((~T * (X0 + 30.0, Y0 + 30.1))[1])
-    cols = [int((~T * (X0 + xx_, Y0 + 30.1))[0]) for xx_ in (27.0, 30.0, 33.0)]
+    row = rasterio.transform.rowcol(T, X0 + 30.0, Y0 + 30.1)[0]
+    cols = [rasterio.transform.rowcol(T, X0 + xx_, Y0 + 30.1)[1] for xx_ in (27.0, 30.0, 33.0)]
     assert all(b1[row, c] == 0.0 for c in cols), [b1[row, c] for c in cols]
     for k in ("lines", "user_vertices", "densified_points", "ground_points_removed", "clipped_length_m", "datum",
               "warnings", "gabriel_violations"):
@@ -375,8 +444,8 @@ def test_tiled_equals_full_with_breaklines(tmp_path):
     ys = [Y0 + 30, Y0 + 80, Y0 + 100, Y0 + 140, Y0 + 170]
     pts = []
     for x_, y_ in zip(xs, ys):
-        c_, r_ = ~T * (x_, y_)
-        pts.append((x_, y_, float(z0[int(r_), int(c_)]) + 0.1))
+        r_, c_ = rasterio.transform.rowcol(T, x_, y_)
+        pts.append((x_, y_, float(z0[r_, c_]) + 0.1))
     lf = write_lines(tmp_path / "linea.gpkg", [pts])
     ra = json.loads(s.process_terrain(str(copy_to("entero")), resolution=1.0, contour_interval=2.0, breaklines=str(lf))[1])
     rt = json.loads(s.process_terrain(str(copy_to("teselas")), resolution=1.0, contour_interval=2.0, breaklines=str(lf),
