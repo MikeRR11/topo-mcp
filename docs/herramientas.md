@@ -311,6 +311,14 @@ misma triangulación y se marcan para revisión; el MDT no se modifica.
 
 Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
 (en DXF van en las capas CURVA_MAESTRA / CURVA_INTERMEDIA).
+dxf_style (H49-2, solo con output_format='dxf'): 'simple' es el DXF de siempre. 'civil3d' lo deja listo para
+Civil 3D: capas CURVA_MAESTRA (color 30, 0,35 mm), CURVA_INTERMEDIA (31, 0,18 mm) y COTA_CURVA (30, 0,18 mm), con
+las entidades «por capa» (convención editable en CAD, no una norma); curvas LWPOLYLINE con su cota (código 38)
+y los bucles marcados como cerrados; rótulos TEXT de la cota sobre las maestras, centrados en la curva y
+girados con ella sin quedar nunca al revés, uno cada ~label_spacing_m (por defecto 250 m) y ninguno en las
+maestras más cortas que 3 × el rótulo; altura label_height_m (2,0 m = 2 mm a 1:1000; escala en
+docs/parametros.md), con los decimales de la equidistancia y el separador label_decimal_sep; cabecera en
+metros y métrica ($INSUNITS = 6, $MEASUREMENT = 1). El resultado informa labels y closed_contours.
 Generalización cartográfica (el MDT en disco no se modifica):
 - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
 - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
@@ -339,6 +347,10 @@ Generalización cartográfica (el MDT en disco no se modifica):
 | `max_change` | número (opcional) | — |
 | `simplify_tolerance_m` | número | `0.0` |
 | `output_format` | `gpkg` \| `dxf` \| `shp` \| `geojson` | `gpkg` |
+| `dxf_style` | `simple` \| `civil3d` | `simple` |
+| `label_height_m` | número | `2.0` |
+| `label_spacing_m` | número | `250.0` |
+| `label_decimal_sep` | `,` \| `.` | `,` |
 | `allow_unknown_crs` | sí/no | `False` |
 
 ### `extract_profile`
@@ -480,7 +492,8 @@ análisis del terreno -> ruido -> suelo -> MDT (TIN, control de huecos) -> curva
   discrepancia_suelo_entrada de *_huecos.gpkg y al aviso W7 (input_ground_check dice por qué no actúa,
   si no actúa). Dice dónde se contradicen los dos suelos, no cuál tiene razón. Solo salida.
 contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la generalización de curvas (ver
-make_contours).
+make_contours). dxf_style='civil3d' (con contour_format='dxf'), label_height_m, label_spacing_m y
+label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2; ver make_contours).
 No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
 sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
 La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -513,6 +526,10 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `contour_smooth_px` | número | `1.0` |
 | `min_closed_length` | número (opcional) | — |
 | `simplify_tolerance_m` | número | `0.0` |
+| `dxf_style` | `simple` \| `civil3d` | `simple` |
+| `label_height_m` | número | `2.0` |
+| `label_spacing_m` | número | `250.0` |
+| `label_decimal_sep` | `,` \| `.` | `,` |
 | `tiling` | `auto` \| `none` | `auto` |
 | `tile_size_m` | número (opcional) | — |
 | `tile_buffer_m` | número (opcional) | — |

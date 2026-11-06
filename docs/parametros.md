@@ -212,6 +212,10 @@ Para una guía práctica de cuándo suavizar las curvas y cuándo refinar el MDT
 | `smooth_sigma_px` | `1.0` | Sigma del suavizado gaussiano, **en celdas**. `0` = curvas sin suavizar. |
 | `min_closed_length` | 10 × celda | Descarta los bucles **cerrados** más cortos que esto (m). Las curvas abiertas, que tocan un borde o un vacío, nunca se descartan. `0` conserva todos. |
 | `simplify_tolerance_m` | `0` | Douglas-Peucker sobre los vértices de cada curva, después del filtro de bucles (m, en planta). Solo quita vértices: los que quedan son de la curva original, con su cota exacta, y ninguno se aparta más de la tolerancia. Los bucles siguen cerrados. Ningún tramo se aparta del MDT entregado más que max(0,5 × `interval`, lo que ya se apartaba la curva sin simplificar), medido cada 0,1 × celda: el que se pasa conserva más vértices (`segments_split_by_dtm`). Una curva que tocaría a otra o a sí misma se deja entera (`unsimplified_by_contact`). `0` = sin simplificar. |
+| `dxf_style` | `simple` | Solo con salida DXF. `simple`: el DXF de siempre (dos capas sin color propio). `civil3d`: listo para Civil 3D, con capas `CURVA_MAESTRA` (color 30, 0,35 mm), `CURVA_INTERMEDIA` (31, 0,18 mm) y `COTA_CURVA` (30, 0,18 mm), entidades «por capa», bucles marcados como cerrados, rótulos `TEXT` de la cota sobre las maestras y cabecera métrica. Los colores son una convención (tonos sepia), editable en CAD; no siguen ninguna norma. |
+| `label_height_m` | `2.0` | Altura de los rótulos en unidades del terreno: altura en el plano (mm) × denominador de la escala / 1000. Con 2 mm en el plano: 1 m a 1:500, 2 m a 1:1000, 4 m a 1:2000, 10 m a 1:5000. |
+| `label_spacing_m` | `250.0` | Distancia entre rótulos a lo largo de cada maestra: salen máx(1, redondeo(longitud / `label_spacing_m`)) rótulos, centrados en su tramo. Las maestras más cortas que 3 × el rótulo (n.º de caracteres × 0,6 × altura) no llevan ninguno. A 1:1000, 250 m son 25 cm de plano. |
+| `label_decimal_sep` | `,` | Separador decimal de los rótulos (`,` o `.`). Los decimales son los de la equidistancia y la base: 1 → `2345`, 0,5 → `2345,5`, 0,25 → `2345,25`. |
 
 Recomendaciones:
 
@@ -223,7 +227,8 @@ Recomendaciones:
 - **Archivos para CAD (DXF):** `simplify_tolerance_m` de 0,5 × celda quita los vértices de más del trazado celda a celda sin cambiar la forma a la escala del MDT. En una tesela PNOA de 1 km² (MDT de 1 m, curvas de 1 m) con 0,5 m:
   - de 374 991 a 35 037 vértices (−91 %) y de 12,9 a 1,3 MB en DXF;
   - **efecto vertical:** |MDT − cota| a lo largo de las curvas pasa de un p95 de 0,16 a 0,24 m. El máximo no cambia (0,65 m), y lo que supera media equidistancia pasa del 0,02 al 0,04 % de la longitud. El resultado lo informa en `dtm_misfit_before` y `dtm_misfit_after`.
-- `process_terrain` expone los mismos controles como `contour_smooth_px`, `min_closed_length` y `simplify_tolerance_m`.
+- **Entrega en Civil 3D:** `output_format='dxf'` con `dxf_style='civil3d'`. Los rótulos giran con la curva y nunca quedan al revés (rotación entre −90° y 90°). Ajusta `label_height_m` a la escala del plano y combínalo con `simplify_tolerance_m` para aligerar el archivo.
+- `process_terrain` expone los mismos controles como `contour_smooth_px`, `min_closed_length` y `simplify_tolerance_m`, y `dxf_style`, `label_height_m`, `label_spacing_m` y `label_decimal_sep` con el mismo nombre (con `contour_format='dxf'`).
 
 ## 6. Refinamiento del MDT (`refine_dtm`)
 
