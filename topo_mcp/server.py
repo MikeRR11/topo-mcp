@@ -1593,8 +1593,7 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
     result = {
         **files, "sections": len(c["s"]), "axis_length_m": round(ax.length, 4),
         "station_start_m": round(ax.st0, 4), "station_end_m": round(ax.st0 + ax.length, 4),
-        "station_start": sec.station_label(ax.st0, c["n_dec"], label_decimal_sep),
-        "station_end": sec.station_label(ax.st0 + ax.length, c["n_dec"], label_decimal_sep),
+        "station_start": c["labels"][0], "station_end": c["labels"][-1],
         "interval_m": interval_m, "left_m": left_m, "right_m": right_m, "step_m": c["step"],
         "samples": int(z.size), "samples_no_data": nd_total, "sections_empty": int(empty), "sections_partial": int(partial),
         "fraction_measured": round(float(np.isfinite(z).mean()), 4),

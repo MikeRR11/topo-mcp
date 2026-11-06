@@ -397,7 +397,7 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
 
 `cross_sections` toma un **eje en planta** y un MDT, y entrega el abscisado, el perfil longitudinal y las secciones transversales. El eje puede ser un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT `LINESTRING` o una lista de vértices. La Z del eje se ignora. La herramienta solo muestrea el MDT: no diseña rasante ni calcula volúmenes por secciones.
 
-**Abscisado.** Abscisa = `start_station_m` + distancia a lo largo del eje, en el sentido en que se digitalizó (`reverse=True` lo invierte). Los rótulos van como K1+240, con los decimales que pidan `interval_m` y `start_station_m` (K0+012,5) y el separador `label_decimal_sep`.
+**Abscisado.** Abscisa = `start_station_m` + distancia a lo largo del eje, en el sentido en que se digitalizó (`reverse=True` lo invierte). Las secciones redondas llevan los decimales del intervalo (K1+240; K0+012,5 con 2,5 m). Las demás (inicio, fin y vértices) van siempre al centímetro (K1+234,57), así que un rótulo nunca redondea una abscisa que no es redonda. El separador es `label_decimal_sep`. La abscisa numérica (`abscisa_m`) va completa en los CSV y en el GPKG.
 
 **Dónde hay secciones.**
 - En las abscisas múltiplos de `interval_m` (K0+020, K0+040…), aunque el inicio no sea redondo.

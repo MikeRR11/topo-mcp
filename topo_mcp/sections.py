@@ -164,6 +164,16 @@ def station_label(st: float, n_dec: int, sep: str) -> str:
     return f"{'-' if st < 0 and q > 0 else ''}K{km}+{txt}"
 
 
+NON_ROUND_DEC = 2                                                  # inicio, fin y vértices: al centímetro
+
+
+def station_text(st: float, interval: float, n_dec: int, sep: str) -> str:
+    """Rótulo de una abscisa cualquiera: con los decimales del intervalo si es redonda (múltiplo de interval a < 1 mm),
+    y si no, al centímetro (K1+234,57): un rótulo nunca redondea una abscisa que no es redonda."""
+    rnd = abs(st - interval * round(st / interval)) < DEDUPE_M
+    return station_label(st, n_dec if rnd else NON_ROUND_DEC, sep)
+
+
 def section_positions(ax: Axis, interval: float, at_vertices: bool,
                       min_deflection_deg: float = 5.0) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """(s, índice de vértice o −1, tipo) de cada sección, ordenadas. Candidatas a menos de 1 mm se unen en una sola:
@@ -270,7 +280,8 @@ def compute(raster: Path, axis_v: np.ndarray, interval: float, left: float, righ
         crosses[j] += 1
     n_dec = dxf_civil3d.decimals(interval)
     st = ax.st0 + s
-    return {"axis": ax, "s": s, "station": st, "labels": [station_label(x, n_dec, sep) for x in st], "kind": kind,
+    labels = [station_label(x, n_dec if "redonda" in k else NON_ROUND_DEC, sep) for x, k in zip(st, kind)]
+    return {"axis": ax, "s": s, "station": st, "labels": labels, "kind": kind, "interval": interval,
             "vertex": vert, "P": P, "tangent": t, "normal": nrm, "offsets": offs, "z": z, "dist": dist,
             "profile": {"s": sp, "station": ax.st0 + sp, "xy": Pp, "z": zp, "dist": distp},
             "crossing_pairs": sorted(pairs), "crosses": crosses, "step": step, "res": res, "crs": crs,
@@ -325,7 +336,7 @@ def write_profile(c: dict, out_csv: Path) -> None:
         w.writerow(["abscisa_m", "abscisa", "x", "y", "z", "dist_dato_m"])
         for k in range(len(p["s"])):
             d = p["dist"][k] if p["dist"] is not None else np.nan
-            w.writerow([f"{p['station'][k]:.4f}", station_label(p["station"][k], c["n_dec"], c["sep"]), f"{p['xy'][k, 0]:.4f}",
+            w.writerow([f"{p['station'][k]:.4f}", station_text(p["station"][k], c["interval"], c["n_dec"], c["sep"]), f"{p['xy'][k, 0]:.4f}",
                         f"{p['xy'][k, 1]:.4f}", _fmt(p["z"][k]), _fmt(d, 3)])
 
 
@@ -344,7 +355,7 @@ def render_profile(c: dict, out_png: Path, title: str, sep: str) -> Path:
     if len(ticks) > 12:
         ticks = ticks[:: math.ceil(len(ticks) / 12)]
     axp.set_xticks(ticks)
-    axp.set_xticklabels([station_label(x, c["n_dec"], sep) for x in ticks], rotation=30, ha="right")
+    axp.set_xticklabels([station_text(x, c["interval"], c["n_dec"], sep) for x in ticks], rotation=30, ha="right")
     axp.set_xlabel("Abscisa")
     axp.set_ylabel("Cota (m)")
     axp.grid(alpha=0.3)
@@ -408,7 +419,7 @@ def write_gpkg(c: dict, out: Path, interval: float) -> None:
         f = ogr.Feature(lp.GetLayerDefn())
         f.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT ({float(x)!r} {float(y)!r})"))
         f.SetField("abscisa_m", float(st))
-        f.SetField("abscisa", station_label(st, c["n_dec"], c["sep"]))
+        f.SetField("abscisa", station_text(st, interval, c["n_dec"], c["sep"]))
         lp.CreateFeature(f)
     ds = None
 

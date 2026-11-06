@@ -270,6 +270,31 @@ def _close_lwpolyline(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes
     return out
 
 
+def mtext_plain(s: str) -> str:
+    """Texto plano de un valor MTEXT de una línea: OGR escribe los espacios como «\\~», y TEXT no interpreta los
+    códigos de formato. «\\~» → espacio, «\\\\» → «\\», «\\{» → «{», «\\}» → «}». Un salto «\\P», cualquier otro
+    código o una llave sin escapar (grupo de formato) no tienen equivalente en un TEXT de una línea: error claro."""
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\":
+            nxt = s[i + 1] if i + 1 < len(s) else ""
+            if nxt in _MTEXT_ESCAPES:
+                out.append(_MTEXT_ESCAPES[nxt])
+                i += 2
+                continue
+            what = "un salto de línea (\\P)" if nxt in "Pp" and nxt else f"el código de formato «\\{nxt}»"
+            raise ToolError(f"El rótulo «{s}» lleva {what}, que un TEXT de una línea no admite.")
+        if ch in "{}":
+            raise ToolError(f"El rótulo «{s}» lleva una llave de formato de MTEXT, que un TEXT no admite.")
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_MTEXT_ESCAPES = {"~": " ", "\\": "\\", "{": "{", "}": "}"}
+
+
 def _mtext_to_text(pairs: list[tuple[int, str]]) -> list[tuple[int, str]]:
     codes = [c for c, _ in pairs[1:]]
     single = [c for c in codes if c != 100]
@@ -282,7 +307,7 @@ def _mtext_to_text(pairs: list[tuple[int, str]]) -> list[tuple[int, str]]:
     if 330 in d:
         out.append((330, d[330]))
     out += [(100, "AcDbEntity"), (8, d[8]), (100, "AcDbText"), (10, d[10]), (20, d[20]), (30, d[30]),
-            (40, d[40]), (1, d[1]), (50, d[50]), (7, d[7]), (72, "1"), (11, d[10]), (21, d[20]), (31, d[30]),
+            (40, d[40]), (1, mtext_plain(d[1])), (50, d[50]), (7, d[7]), (72, "1"), (11, d[10]), (21, d[20]), (31, d[30]),
             (100, "AcDbText"), (73, "2")]
     return out
 

@@ -134,6 +134,11 @@ def test_stationing_and_reverse(tmp_path):
     assert abs(st[-1] - (1234.567 + L)) <= 1e-3 and abs(st[0] - 1234.567) <= 1e-9
     red = [i for i, k in enumerate(c["kind"]) if "redonda" in k]
     assert [c["labels"][i] for i in red[:3]] == ["K1+240", "K1+260", "K1+280"]
+    # las abscisas no redondas (inicio, fin, vértices) van al centímetro: un rótulo no redondea una abscisa
+    assert c["labels"][0] == "K1+234,57" and c["kind"][0] == "inicio"
+    iv = next(i for i, k in enumerate(c["kind"]) if k == "vertice")
+    assert c["labels"][iv] == sec.station_label(st[iv], 2, ",") and abs(st[iv] - round(st[iv])) > 0.005
+    assert c["labels"][-1] == sec.station_label(1234.567 + L, 2, ",") == "K1+308,20"
     assert all(abs(st[i] / 20 - round(st[i] / 20)) * 20 <= 1e-3 for i in red)
     assert len(red) == int(math.floor((1234.567 + L) / 20) - math.ceil(1234.567 / 20) + 1)
     assert sum("vertice" in k for k in c["kind"]) == 6
@@ -150,6 +155,21 @@ def test_station_label():
     assert sec.station_label(12.5, 1, ",") == "K0+012,5"
     assert sec.station_label(999.96, 1, ".") == "K1+000.0"
     assert sec.station_label(0.0, 0, ",") == "K0+000"
+    assert sec.station_label(1234.567, 2, ",") == "K1+234,57"
+    assert sec.station_text(1240.0000004, 20.0, 0, ",") == "K1+240"
+    assert sec.station_text(1234.567, 20.0, 0, ",") == "K1+234,57"
+    assert sec.station_text(12.5, 2.5, 1, ",") == "K0+012,5"
+
+
+def test_mtext_codes_to_plain_text():
+    from topo_mcp import dxf_civil3d
+    from topo_mcp.workspace import ToolError
+    assert dxf_civil3d.mtext_plain("K1+235\\~\\~base\\~812\\~m") == "K1+235  base 812 m"
+    assert dxf_civil3d.mtext_plain("a\\\\b\\{c\\}") == "a\\b{c}"
+    assert dxf_civil3d.mtext_plain("812,5") == "812,5"
+    for bad in ("uno\\Pdos", "\\H2;x", "{x}", "fin\\"):
+        with pytest.raises(ToolError):
+            dxf_civil3d.mtext_plain(bad)
 
 
 # ------------------------------------------------------------------------------------------------ criterio 4
@@ -307,6 +327,8 @@ def test_dxf_readback(tmp_path):
     texts = [e for e in p["entities"] if e[0][1] == "TEXT"]
     assert texts and all(-90 < float(first(e, 50)) <= 90 for e in texts)
     assert not [e for e in p["entities"] if e[0][1] == "MTEXT"]
+    assert not [first(e, 1) for e in texts if "\\" in first(e, 1)]        # sin códigos de MTEXT literales
+    assert any("  base " in first(e, 1) for e in texts if first(e, 8) == "SECCION_TEXTO")
     lab = {first(e, 1) for e in texts if first(e, 8) == "ABSCISA_TEXTO"}
     assert "K1+240" in lab and len(lab) == r["sections"]
     # Polilíneas de sección = CSV (≤ 1 mm, con la exageración y el origen del resumen).

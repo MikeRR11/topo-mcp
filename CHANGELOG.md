@@ -10,7 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Eje con abscisado, perfil y secciones transversales (H52):** herramienta nueva `cross_sections(raster, axis, interval_m=20, left_m=20, right_m=20)`. Nada de lo existente cambia: las salidas de `process_terrain`, `make_contours` (también el DXF `civil3d`) y `extract_profile` son idénticas a las de antes.
   - **Eje:** un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT o una lista de vértices, en el CRS del MDT. Si un archivo trae varias líneas, el error las nombra; con otro CRS, error.
-  - **Abscisado:** `start_station_m` + distancia a lo largo del eje; `reverse` invierte el sentido. Rótulos K1+240, con los decimales necesarios (K0+012,5).
+  - **Abscisado:** `start_station_m` + distancia a lo largo del eje; `reverse` invierte el sentido. Rótulos K1+240 en las redondas, con los decimales del intervalo, y al centímetro en el inicio, el fin y los vértices (K1+234,57).
   - **Secciones:** en las abscisas múltiplos de `interval_m`, en el inicio, en el fin y en los vértices que giran al menos `vertex_min_deflection_deg` (5°, los PI; con 0, en todos). Perpendiculares a la tangente o, en un vértice, a la bisectriz. Convención de Civil 3D: desplazamiento negativo a la izquierda.
   - **Muestreo:** con el bilineal de `extract_profile`, cada `step_m` (0,5 × celda). Fuera del dato, sin cota y sin error. Distancia al dato por muestra desde `*_confianza.tif`. El perfil pasa exactamente por las abscisas de las secciones.
   - **Avisos:** pares de secciones que se cruzan dentro de su ancho (campo `cruza` del GPKG) y secciones parciales o vacías.
