@@ -1361,7 +1361,8 @@ def export_surface(raster: str, output_format: Literal["landxml"] = "landxml", t
                    surface_name: str | None = None, allow_unknown_crs: bool = False,
                    allow_large: bool = False) -> dict[str, Any]:
     """Superficie TIN del MDT en LandXML 1.2 (H58), para Civil 3D, 12d, TBC, Carlson o InfraWorks. Escribe
-    <mdt>_superficie.xml. Sin probar todavía en Civil 3D.
+    <mdt>_superficie.xml. Verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a <= la tolerancia; ArcGIS no
+    toma el CRS del archivo); sin probar todavía en Civil 3D.
     - Nodos en el centro de las celdas con dato, P = norte este cota (Y X Z), cotas a mm; CoordinateSystem con el
       EPSG del CRS horizontal (también si es compuesto) y el datum vertical.
     - tin_tolerance_m = 0: TIN0, la malla completa del MDT (un nodo por celda con dato que use alguna cara, diagonal

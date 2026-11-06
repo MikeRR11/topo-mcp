@@ -8,7 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
-- **Superficie TIN en LandXML 1.2 (H58):** herramienta nueva `export_surface(raster, tin_tolerance_m=0.05)`, que escribe `<mdt>_superficie.xml`, y `surface_format='landxml'` en `process_terrain` (con `surface_tolerance_m`). Por defecto `'none'`: las salidas de `process_terrain` no cambian. Sin probar todavía en Civil 3D.
+- **Superficie TIN en LandXML 1.2 (H58):** herramienta nueva `export_surface(raster, tin_tolerance_m=0.05)`, que escribe `<mdt>_superficie.xml`, y `surface_format='landxml'` en `process_terrain` (con `surface_tolerance_m`). Por defecto `'none'`: las salidas de `process_terrain` no cambian. Verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D.
   - **Archivo:** nodos en el centro de las celdas con dato, con `P` = norte este cota y cotas a mm. `CoordinateSystem` lleva el EPSG del CRS horizontal (también con un CRS compuesto) y el datum vertical. La descripción de la superficie da el error máximo, el RMS y la media con signo de la simplificación. La misma entrada da siempre los mismos bytes.
   - **Con `tin_tolerance_m=0`:** la malla completa del MDT, con un nodo por celda con dato que use alguna cara y diagonal constante NO-SE. Los nodos aislados no se escriben y se cuentan en `isolated_nodes_omitted`.
   - **Con tolerancia:** inserción voraz, con |TIN − malla completa| ≤ tolerancia en todo punto. Se comprueba de forma exacta en los nodos y en los cruces de aristas. El contorno y los huecos son los del MDT: ninguna cara cae sobre una celda sin dato y el área es la misma.

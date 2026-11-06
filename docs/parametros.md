@@ -288,7 +288,7 @@ La clasificación es geométrica y orientativa. Para entregables, revisa el resu
 
 ## 8. Superficie TIN en LandXML (`export_surface`)
 
-`export_surface` escribe la superficie TIN del MDT en LandXML 1.2, para Civil 3D, 12d, TBC, Carlson o InfraWorks. `process_terrain` la añade con `surface_format='landxml'`. **Sin probar todavía en Civil 3D.**
+`export_surface` escribe la superficie TIN del MDT en LandXML 1.2, para Civil 3D, 12d, TBC, Carlson o InfraWorks. `process_terrain` la añade con `surface_format='landxml'`. **Verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D.**
 
 | Parámetro | Por defecto | Qué hace |
 |---|---|---|
