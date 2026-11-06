@@ -14,8 +14,10 @@ vértice (si no, el vecino cae dentro del círculo diametral cuando ℓ₂ < ℓ
 (a) Cruces: dos líneas que se cruzan comparten el punto de cruce como vértice (Z = media de las dos; se exige
     |ΔZ| ≤ 1 cm). Líneas cercanas (dos tramos que no comparten vértice a d < s en planta): su paso baja a ≤ d/2; con
     d < 1 cm y ΔZ > 1 cm (una cara vertical) es un error.
-(b) Pasos simétricos: en cada vértice, el primer punto de cada tramo que sale de él va a la misma distancia h (el
-    mínimo de los pasos adyacentes); el resto del tramo, en partes iguales.
+(b′) Capas concéntricas: desde cada vértice, todos sus tramos llevan puntos a las mismas distancias k·h hasta
+    R(θ) = s / (2·sin(θ/2)), con θ el ángulo más cerrado del vértice; después, partes iguales. Con distancias iguales,
+    (A − B)·(A′ − B) = h²·[k² − (2j+1)·k·cos θ + j(j+1)] ≥ h²·(k − j)(k − j − 1) ≥ 0: ningún punto cae dentro.
+(d) Ángulo mínimo de 5° entre dos tramos de un mismo vértice; por debajo, error.
 (c) Comprobación de Gabriel (criterio duro): ningún punto dentro del círculo diametral de un tramo densificado; el
     resultado informa las violaciones.
 Lo que cae fuera del MDT se recorta.
@@ -45,6 +47,7 @@ MIN_GAP_M = 0.001          # a < 1 mm sin cruzarse: deben compartir vértice
 DATUM_MEDIAN_M = 0.25      # salvaguarda del datum vertical (mediana de |residuo|)
 DISCREPANCY_M = 0.30       # vértices a la capa quiebres_discrepancia
 SNAP_M = 1e-6              # dos vértices a menos de esto en planta son el mismo
+MIN_ANGLE_DEG = 5.0        # (d) ángulo mínimo entre dos tramos de un mismo vértice
 
 
 @dataclass
@@ -269,20 +272,70 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
             step[a] = min(step[a], d / 2)
             step[b] = min(step[b], d / 2)
             close.append(d)
-    # Densificación con pasos simétricos (enmienda (b) de la DT): en cada vértice (del usuario o de un cruce), el
-    # primer punto de cada tramo que sale de él va a la misma distancia h = mínimo de los pasos adyacentes (y nunca más
-    # de la mitad de un tramo); el resto de cada tramo se reparte en partes iguales ≤ su paso. Los vértices comunes se
-    # unen.
+    # Densificación con capas concéntricas (enmienda (b′) de la DT). En cada vértice V (del usuario o de un cruce)
+    # con dos o más tramos, θ es el ángulo más cerrado entre ellos y R(θ) = s / (2·sin(θ/2)) la distancia a partir de
+    # la cual dos tramos de V distan ≥ s. Todos los tramos que salen de V llevan puntos a las mismas distancias k·h_V
+    # (h_V = mínimo de los pasos adyacentes) hasta R(θ); desde ahí, partes iguales ≤ el paso del tramo. Un tramo cuyas
+    # capas de los dos extremos se solapan va entero a paso h, y sus dos vértices toman el menor de sus h (punto fijo:
+    # gana el menor en toda la cadena de tramos cortos); se reparte desde el vértice de ángulo más cerrado.
+    # (d) Con θ < 5° en un vértice, error: cerca de θ = 0 la triangulación en coma flotante no es fiable.
     def vkey(x: float, y: float) -> tuple[int, int]:
         return (int(round(x / SNAP_M)), int(round(y / SNAP_M)))
 
+    nseg = len(segs_user)
     lens = np.array([float(np.hypot(*(lines.verts[li][k + 1, :2] - lines.verts[li][k, :2]))) for li, k, _ in segs_user])
     eq = lens / np.maximum(1, np.ceil(lens / step - 1e-9))          # paso de las partes iguales de cada tramo
-    hv: dict[tuple[int, int], float] = {}
+    ends: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    dirs: dict[tuple[int, int], list[tuple[np.ndarray, int]]] = {}
     for si, (li, k, _) in enumerate(segs_user):
-        for q in (lines.verts[li][k], lines.verts[li][k + 1]):
-            kk = vkey(q[0], q[1])
-            hv[kk] = min(hv.get(kk, math.inf), eq[si], lens[si] / 2)
+        a, b = lines.verts[li][k], lines.verts[li][k + 1]
+        ka, kb = vkey(a[0], a[1]), vkey(b[0], b[1])
+        ends.append((ka, kb))
+        u = (b[:2] - a[:2]) / lens[si]
+        dirs.setdefault(ka, []).append((u, si))
+        dirs.setdefault(kb, []).append((-u, si))
+    hv: dict[tuple[int, int], float] = {}
+    rv: dict[tuple[int, int], float] = {}
+    angles = []
+    for kk, ds_ in dirs.items():
+        hv[kk] = min(eq[si] for _, si in ds_)
+        if len(ds_) < 2:
+            rv[kk] = 0.0
+            continue
+        th = math.pi
+        for i in range(len(ds_)):
+            for j in range(i + 1, len(ds_)):
+                c_ = float(np.clip(np.dot(ds_[i][0], ds_[j][0]), -1.0, 1.0))
+                th = min(th, math.acos(c_))
+        angles.append(th)
+        if th < math.radians(MIN_ANGLE_DEG) - 1e-9:
+            x_, y_ = kk[0] * SNAP_M, kk[1] * SNAP_M
+            raise ToolError(f"Ángulo de {math.degrees(th):.1f}° entre dos tramos de líneas de quiebre en ({x_:.2f}, {y_:.2f}): "
+                            f"por debajo de {MIN_ANGLE_DEG:g}° el MDT no puede garantizar que la línea quede como arista del "
+                            "TIN. Ábrelo o separa las líneas.")
+        rv[kk] = spacing / (2 * math.sin(th / 2))
+
+    def shells(si: int) -> tuple[int, int]:
+        ka, kb = ends[si]
+        na = max(1, math.floor(rv[ka] / hv[ka] + 1e-9)) if rv[ka] > 0 else 0
+        nb = max(1, math.floor(rv[kb] / hv[kb] + 1e-9)) if rv[kb] > 0 else 0
+        return na, nb
+
+    def is_short(si: int) -> bool:
+        ka, kb = ends[si]
+        na, nb = shells(si)
+        return na * hv[ka] + nb * hv[kb] >= lens[si] - 1e-9
+
+    changed = True
+    while changed:                      # punto fijo: en los tramos cortos, sus dos vértices toman el menor h
+        changed = False
+        for si in range(nseg):
+            if is_short(si):
+                ka, kb = ends[si]
+                m = min(hv[ka], hv[kb])
+                if hv[ka] > m or hv[kb] > m:
+                    hv[ka] = hv[kb] = m
+                    changed = True
     key: dict[tuple[int, int], int] = {}
     pts: list[tuple[float, float, float]] = []
 
@@ -294,21 +347,33 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
         return key[kk]
 
     segs: list[tuple[int, int]] = []
+    n_short = 0
     s = 0
     for li, v in enumerate(lines.verts):
         prev = idx(*v[0])
         for k in range(len(v) - 1):
             a, b = v[k], v[k + 1]
             L = lens[s]
-            ha, hb = hv[vkey(a[0], a[1])], hv[vkey(b[0], b[1])]
-            ts = [ha / L]
-            M = L - ha - hb
-            if M > 1e-9:
+            ka, kb = ends[s]
+            if is_short(s):
+                n_short += 1
+                h = min(hv[ka], hv[kb])
+                n = math.floor(L / h + 1e-9)
+                if rv[ka] >= rv[kb]:                # desde el vértice de ángulo más cerrado
+                    ds_ = [j * h for j in range(1, n + 1) if j * h < L - 1e-9]
+                else:
+                    ds_ = sorted(L - j * h for j in range(1, n + 1) if j * h < L - 1e-9)
+            else:
+                na, nb = shells(s)
+                ra, rb = na * hv[ka], nb * hv[kb]
+                ds_ = [j * hv[ka] for j in range(1, na + 1)]
+                M = L - ra - rb
                 n = max(1, math.ceil(M / step[s] - 1e-9))
-                ts += [(ha + M * j / n) / L for j in range(1, n + 1)]
-            ts.append(1.0)
-            for tt in ts:
-                cur = idx(*b) if tt >= 1.0 - 1e-12 else idx(*(a + (b - a) * tt))
+                ds_ += [ra + M * j / n for j in range(1, n)]
+                ds_ += sorted(L - j * hv[kb] for j in range(0, nb + 1))
+                ds_ = [d_ for d_ in ds_ if d_ < L - 1e-9]
+            for d_ in ds_ + [L]:
+                cur = idx(*b) if d_ >= L - 1e-9 else idx(*(a + (b - a) * (d_ / L)))
                 if cur != prev:
                     segs.append((prev, cur))
                 prev = cur
@@ -335,6 +400,8 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
             "length_m": round(total, 3), "clipped_length_m": round(total - kept, 3),
             "crossings": len(lines.crossings), "crossings_detail": lines.crossings[:20],
             "close_pairs": len(close), "close_min_distance_m": round(min(close), 4) if close else None,
+            "min_vertex_angle_deg": round(math.degrees(min(angles)), 2) if angles else None,
+            "short_segments_at_step_h": n_short,
             "min_step_m": round(float(seglen.min()), 4) if len(seglen) else None,
             "max_step_m": round(float(seglen.max()), 4) if len(seglen) else None,
             "ignored_entities": lines.ignored}

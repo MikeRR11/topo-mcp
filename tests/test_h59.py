@@ -253,6 +253,65 @@ def test_crossing_35deg(tmp_path):
         _gabriel_case(tmp_path / "mal", [la, lb3])
 
 
+def _mesh_check(verts: list) -> dict:
+    """Criterios 3 y 3′ sin pasar por create_surface: líneas en coordenadas reales sobre un suelo perturbado; Gabriel
+    exacto y cada tramo como arista de la malla de filters.delaunay."""
+    import pdal
+    from topo_mcp import ground
+    rng = np.random.default_rng(3)
+    g = np.arange(-30, 30.01, 0.5)
+    gx, gy = np.meshgrid(g, g)
+    gx, gy = gx.ravel() + rng.uniform(-0.2, 0.2, gx.size), gy.ravel() + rng.uniform(-0.2, 0.2, gx.size)
+    gr = np.zeros(gx.size, dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("GpsTime", "f8")])
+    gr["X"], gr["Y"], gr["Z"], gr["GpsTime"] = X0 + gx, Y0 + gy, 10.0, np.arange(gx.size)
+    tp = ground.tin_points(gr)
+    lines = blm.Lines([np.asarray(v, float) for v in verts], [f"l{i}" for i in range(len(verts))])
+    blm._split_crossings(lines)
+    prep = blm.prepare(lines, (X0 - 30, Y0 - 30, X0 + 30, Y0 + 30), 0.25, 0.25)
+    cor = blm.corridor(np.c_[tp["X"], tp["Y"]], prep, 0.25)
+    tin = np.concatenate([tp[cor["keep"]], blm.line_points(prep)])
+    pipe = pdal.Pipeline(json.dumps([{"type": "filters.delaunay"}]), arrays=[tin])
+    pipe.execute()
+    m = pipe.meshes[0]
+    tri = np.c_[m["A"], m["B"], m["C"]].astype(np.int64)
+    e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+    edges = set(map(tuple, e.tolist()))
+    want = np.sort(prep.segs + int(cor["keep"].sum()), axis=1)
+    return {"gabriel": cor["gabriel_violations"], "missing": sum(tuple(x) not in edges for x in want.tolist()),
+            "segs": len(want), "info": prep.info}
+
+
+@pytest.mark.parametrize("theta", [5, 8, 12, 20, 35])
+@pytest.mark.parametrize("lens", [(23.37, 21.9), (0.8, 25.0), (0.31, 12.2)])
+@pytest.mark.parametrize("kind", ["polilinea", "dos_lineas"])
+def test_concentric_shells_acute_angles(theta, lens, kind):
+    """Enmienda (b′): con capas concéntricas, 0 violaciones de Gabriel y 0 tramos ausentes de la malla, también con un
+    tramo corto en un vértice agudo (con (b) solo, fallaba hasta 20°)."""
+    v = np.array([X0, Y0, 10.0])
+    r0, a = math.radians(17), math.radians(theta)
+    p1 = v + [lens[0] * math.cos(r0), lens[0] * math.sin(r0), 0]
+    p2 = v + [lens[1] * math.cos(r0 + a), lens[1] * math.sin(r0 + a), 0]
+    r = _mesh_check([[p1, v, p2]] if kind == "polilinea" else [[v, p1], [v, p2]])
+    assert r["gabriel"] == 0 and r["missing"] == 0, r
+    assert r["info"]["min_vertex_angle_deg"] == pytest.approx(theta, abs=1e-6)
+
+
+def test_star_of_four_lines_12deg():
+    v = np.array([X0, Y0, 10.0])
+    star = [[v, v + [L * math.cos(math.radians(t_)), L * math.sin(math.radians(t_)), 0]]
+            for t_, L in ((10.0, 9.1), (22.0, 0.8), (131.0, 14.7), (250.0, 6.2))]
+    r = _mesh_check(star)
+    assert r["gabriel"] == 0 and r["missing"] == 0 and r["info"]["crossings"] == 6, r
+
+
+def test_angle_below_5deg_is_an_error(plane_laz, tmp_path):
+    a = math.radians(4)
+    v = np.array([X0 + 10.0, Y0 + 10.0])
+    L = [v + 30 * np.array([1.0, 0.0]), v, v + 30 * np.array([math.cos(a), math.sin(a)])]
+    with pytest.raises(ToolError, match=r"Ángulo de 4\.0°.*Ábrelo o separa"):
+        _cs(plane_laz, write_lines(tmp_path / "agudo.gpkg", [_on_plane(L)]))
+
+
 # ------------------------------------------------------------------------------------------------ criterio 3
 
 def test_segments_are_tin_edges(tmp_path, monkeypatch):
