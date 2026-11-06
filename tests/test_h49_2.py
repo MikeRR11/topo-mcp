@@ -164,60 +164,112 @@ def test_polylines_elevation_vertices_and_closed_flag(civil):
     assert n_closed > 0 and n_closed < len(lws) and civil["r"]["closed_contours"] == n_closed
 
 
-def _tangent_ok(pts: np.ndarray, p: np.ndarray, angle: float) -> tuple[float, float]:
-    """(distancia del punto a la curva, |diferencia de ángulo| mínima frente a los segmentos que pasan por él)."""
-    a, b = pts[:-1, :2], pts[1:, :2]
+def _project(pts: np.ndarray, p: np.ndarray) -> tuple[float, float]:
+    """(distancia del punto a la curva, longitud a lo largo de la curva del punto más cercano), con bucles."""
+    best = (math.inf, 0.0)
+    s0 = 0.0
+    for a, b in zip(pts[:-1, :2], pts[1:, :2]):
+        v = b - a
+        L = math.hypot(*v)
+        t = 0.0 if L == 0 else min(1.0, max(0.0, float((p - a) @ v) / (L * L)))
+        d = math.hypot(*(a + t * v - p))
+        if d < best[0]:
+            best = (d, s0 + t * L)
+        s0 += L
+    return best
+
+
+def _at(pts: np.ndarray, s: float) -> np.ndarray:
+    s0 = 0.0
+    for a, b in zip(pts[:-1, :2], pts[1:, :2]):
+        L = math.hypot(*(b - a))
+        if s <= s0 + L and L > 0:
+            return a + (s - s0) / L * (b - a)
+        s0 += L
+    return pts[-1, :2].copy()
+
+
+def _dev(pts: np.ndarray, s: float, half: float) -> tuple[float, float]:
+    """(desviación máxima de la curva respecto de su cuerda entre s ± half, ángulo de la cuerda normalizado)."""
+    a, b = _at(pts, s - half), _at(pts, s + half)
     v = b - a
-    vv = (v * v).sum(1)
-    t = np.clip(((p - a) * v).sum(1) / np.where(vv > 0, vv, 1), 0, 1)
-    d = np.hypot(*(a + t[:, None] * v - p).T)
-    dmin = d.min()
-    near = np.flatnonzero(d <= dmin + 1e-6)
-    diffs = []
-    for k in near:
-        seg = dxf_civil3d.normalize_angle(math.degrees(math.atan2(v[k, 1], v[k, 0])))
-        diffs.append(abs((angle - seg + 90) % 180 - 90))
-    return float(dmin), min(diffs)
+    vv = float(v @ v)
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts[:, :2], axis=0).T))])
+    d = 0.0
+    for q, c in zip(pts[:, :2], cum):
+        if s - half < c < s + half:
+            t = min(1.0, max(0.0, float((q - a) @ v) / vv))
+            d = max(d, math.hypot(*(a + t * v - q)))
+    return d, dxf_civil3d.normalize_angle(math.degrees(math.atan2(v[1], v[0])))
 
 
 def test_labels(civil):
-    """Criterio 4: TEXT en COTA_CURVA solo sobre maestras; texto = cota con los decimales de la equidistancia y «,»;
-    sobre la curva (≤ 1 mm), centrado (72 = 1, 73 = 2, 11 = 10); rotación = tangente (≤ 1°) en (-90, 90]; n.º por curva
-    = máx(1, redondeo(L / 250)) si L > 3 × el rótulo, y ninguno si no; altura = label_height_m."""
+    """Criterio 4 (con 4c' de la DT): TEXT en COTA_CURVA solo sobre maestras; texto = cota con los decimales de la
+    equidistancia; sobre la curva (≤ 1 mm), centrado (72 = 1, 73 = 2, 11 = 10); n.º por curva = máx(1, redondeo(L /
+    250)) si L > 3 × Lt, y ninguno si no; altura = label_height_m. 4c': cada rótulo en [Lt/2, L − Lt/2] y a ≤ 0,25 ×
+    spacing de su posición nominal; rotación = la de la cuerda entre s ± Lt/2 (≤ 1°) en (-90, 90]; su desviación es la
+    mínima de la ventana en pasos de 0,5 m (comprobado con una implementación independiente); labels_not_straight =
+    n.º de rótulos con desviación > 0,25 × altura."""
     ents = civil["p"]["entities"]
     texts = [e for e in ents if e[0][1] == "TEXT"]
     assert texts and civil["r"]["labels"] == len(texts)
-    # cada TEXT va inmediatamente después de su maestra
-    groups, cur = [], None
+    groups, cur = [], None                                # cada TEXT va después de su maestra
     for e in ents:
         if e[0][1] == "LWPOLYLINE":
             cur = [e, []]
             groups.append(cur)
         else:
             cur[1].append(e)
-    n_short = 0
+    n_short = n_bent = 0
     for (lw, labs), (pts, elev, tipo) in zip(groups, civil["gpkg"]):
         length = float(np.hypot(*np.diff(pts[:, :2], axis=0).T).sum())
         txt = f"{elev:.0f}"
+        lt = len(txt) * 0.6 * 2.0
         if tipo != "maestra":
             assert not labs
             continue
-        if length <= 3 * len(txt) * 0.6 * 2.0:
+        if length <= 3 * lt:
             assert not labs
             n_short += 1
             continue
-        assert len(labs) == max(1, round(length / 250.0))
+        n = max(1, round(length / 250.0))
+        assert len(labs) == n
+        got = []
         for t in labs:
             assert first(t, 1) == txt and float(first(t, 40)) == 2.0
             assert first(t, 72).strip() == "1" and first(t, 73).strip() == "2"
             p = np.array([float(first(t, 10)), float(first(t, 20))])
             assert np.array_equal(p, [float(first(t, 11)), float(first(t, 21))])
             assert float(first(t, 30)) == float(first(t, 31)) == elev
-            ang = float(first(t, 50))
-            assert -90 < ang <= 90
-            dist, dang = _tangent_ok(pts, p, ang)
-            assert dist <= 1e-3 and dang <= 1.0
+            dist, s_lab = _project(pts, p)
+            assert dist <= 1e-3
+            got.append((s_lab, float(first(t, 50))))
+        for k, (s_lab, ang) in enumerate(sorted(got)):
+            s_nom = (k + 0.5) * length / n
+            assert lt / 2 - 1e-6 <= s_lab <= length - lt / 2 + 1e-6
+            assert abs(s_lab - s_nom) <= 0.25 * 250.0 + 1e-6
+            d, chord = _dev(pts, s_lab, lt / 2)
+            assert -90 < ang <= 90 and abs((ang - chord + 90) % 180 - 90) <= 1.0
+            lo, hi = max(lt / 2, s_nom - 62.5), min(length - lt / 2, s_nom + 62.5)
+            grid = np.linspace(lo, hi, int(math.ceil((hi - lo) / 0.5)) + 1)
+            assert d <= min(_dev(pts, g, lt / 2)[0] for g in grid) + 1e-4
+            n_bent += d > 0.25 * 2.0
     assert n_short > 0                                    # el sintético tiene maestras cortas, sin rótulo
+    assert civil["r"]["labels_not_straight"] == n_bent
+
+
+def test_label_goes_where_the_curve_is_straight():
+    """4c': maestra en zigzag fino (1 m de paso, ±1 m) seguida de un tramo recto. La posición nominal cae en el zigzag;
+    el rótulo se mueve, dentro de ± spacing/4, al tramo recto: desviación 0 y rotación 0°. Con la tangente del segmento
+    en la posición nominal, el rótulo quedaría a ±45° sobre el zigzag."""
+    zig = np.array([[x, 1.0 if x % 2 else -1.0] for x in range(0, 101)], float)       # 100 tramos de √5 m
+    xy = np.vstack([zig, [[250.0, -1.0]]])                                             # y 150 m rectos
+    length = float(np.hypot(*np.diff(xy, axis=0).T).sum())
+    (x, y, ang, dev), = dxf_civil3d.label_positions(xy, 250.0, 4.8)
+    assert 100 * math.sqrt(5) + 2.4 - 62.5 <= length / 2 < 100 * math.sqrt(5)        # nominal en el zigzag
+    assert dev <= 1e-9 and ang == pytest.approx(0.0, abs=1e-9)
+    assert y == pytest.approx(-1.0) and 100.0 + 2.4 - 1e-6 <= x <= 250.0 - 2.4
+    assert abs(_project(xy, np.array([x, y]))[1] - length / 2) <= 62.5 + 1e-6
 
 
 def test_header_metric(civil):
@@ -304,10 +356,11 @@ def test_helpers():
     assert dxf_civil3d.label_text(12.5, 2, ",") == "12,50" and dxf_civil3d.label_text(12.5, 1, ".") == "12.5"
     assert dxf_civil3d.label_text(-0.0001, 1, ",") == "0,0"
     xy = np.array([[0, 0], [1000, 0]], float)
-    assert len(dxf_civil3d.label_positions(xy, 250, 10)) == 4
+    assert [p[0] for p in dxf_civil3d.label_positions(xy, 250, 10)] == [125, 375, 625, 875]   # recta: la nominal
     assert dxf_civil3d.label_positions(np.array([[0, 0], [5, 0]], float), 250, 10) == []
-    (x, y, a), = dxf_civil3d.label_positions(np.array([[0, 0], [-60, -60]], float), 250, 10)
-    assert a == pytest.approx(45.0) and (x, y) == pytest.approx((-30, -30))
+    assert dxf_civil3d.label_positions(np.array([[0, 0], [30, 0]], float), 250, 10) == []     # L ≤ 3 × Lt
+    (x, y, a, d), = dxf_civil3d.label_positions(np.array([[0, 0], [-60, -60]], float), 250, 10)
+    assert a == pytest.approx(45.0) and (x, y) == pytest.approx((-30, -30)) and d == pytest.approx(0.0)
 
 
 def test_label_decimals_and_separator(civil, tmp_path):

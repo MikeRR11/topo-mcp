@@ -188,6 +188,7 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
                 for (e, g), c in zip(kept, new)]
         simp["vertices_after"] = sum(g.GetPointCount() for _, g in kept)
     n_dec = dxf_civil3d.decimals(interval, base)
+    not_straight = 0
     for elev, geom in kept:
         k = round((elev - base) / interval)
         is_index = index_every > 0 and k % index_every == 0
@@ -203,9 +204,10 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         n_index += int(is_index)
         if civil3d and is_index:
             text = dxf_civil3d.label_text(elev, n_dec, label_decimal_sep)
-            min_label_len = 3 * len(text) * dxf_civil3d.CHAR_WIDTH * label_height_m
-            for x, y, ang in dxf_civil3d.label_positions(np.array(geom.GetPoints(), dtype=float), label_spacing_m,
-                                                         min_label_len):
+            for x, y, ang, dev in dxf_civil3d.label_positions(np.array(geom.GetPoints(), dtype=float),
+                                                              label_spacing_m,
+                                                              dxf_civil3d.text_length(text, label_height_m)):
+                not_straight += dev > dxf_civil3d.STRAIGHT_FRACTION * label_height_m
                 lab = ogr.Feature(dst_layer.GetLayerDefn())
                 lab.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT Z ({x!r} {y!r} {elev!r})"))
                 lab.SetField("Layer", dxf_civil3d.TEXT_LAYER)
@@ -216,7 +218,8 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
     if civil3d:
         gdal.Unlink(template)
         fixed = dxf_civil3d.rewrite_entities(out)
-        extra = {"dxf_style": "civil3d", "labels": fixed["labels"], "closed_contours": fixed["closed_contours"],
+        extra = {"dxf_style": "civil3d", "labels": fixed["labels"], "labels_not_straight": not_straight,
+                 "closed_contours": fixed["closed_contours"],
                  "label_height_m": label_height_m, "label_spacing_m": label_spacing_m,
                  "label_decimal_sep": label_decimal_sep, "label_decimals": n_dec}
     return {"file": str(out), "contours": n, "index_contours": n_index,

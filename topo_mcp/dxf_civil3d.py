@@ -25,8 +25,10 @@ LAYERS = (("CURVA_MAESTRA", 30, 35), ("CURVA_INTERMEDIA", 31, 18), ("COTA_CURVA"
 TEXT_LAYER = "COTA_CURVA"
 TEXT_FONT = "Arial"
 # Longitud estimada de un rótulo: n.º de caracteres × CHAR_WIDTH × altura (ancho medio de las cifras en Arial,
-# ~0,56 em, redondeado hacia arriba). Una maestra más corta que 3 × esa longitud no lleva rótulo (criterio 4d).
+# ~0,56 em, redondeado hacia arriba). Una maestra más corta que 3 × esa longitud no lleva rótulo (criterio 4d), y un
+# rótulo que se aparta de su curva más de STRAIGHT_FRACTION × altura se cuenta como no recto (labels_not_straight).
 CHAR_WIDTH = 0.6
+STRAIGHT_FRACTION = 0.25
 CLOSE_TOL = 1e-9                     # |Δ| entre el primer y el último vértice para tratar la curva como cerrada
 
 _MTEXT_CODES = {5, 330, 100, 8, 50, 40, 71, 1, 7, 10, 20, 30}
@@ -150,26 +152,69 @@ def normalize_angle(a: float) -> float:
     return 90.0 - ((90.0 - a) % 180.0)
 
 
-def label_positions(xy: np.ndarray, spacing: float, min_length: float) -> list[tuple[float, float, float]]:
-    """(x, y, rotación en grados) de los rótulos de una curva. n = máx(1, redondeo(L / spacing)) rótulos en
-    s = (i + 0,5) · L / n: uno cada ~spacing, centrados en su tramo. Ninguno si L ≤ min_length (3 × la longitud
-    del texto). La rotación es la del segmento que contiene el punto (tangente local), en (-90, 90]."""
-    seg = np.diff(xy[:, :2], axis=0)
-    sl = np.hypot(seg[:, 0], seg[:, 1])
+def text_length(text: str, height: float) -> float:
+    """Longitud estimada del rótulo: n.º de caracteres × CHAR_WIDTH × altura."""
+    return len(text) * CHAR_WIDTH * height
+
+
+def _chord_deviation(xy: np.ndarray, cum: np.ndarray, s: np.ndarray, half: float) -> tuple[np.ndarray, ...]:
+    """Para cada posición s (longitud a lo largo de la curva): los extremos de la cuerda entre los puntos de la curva a
+    s ± half y la desviación máxima de la curva respecto de esa cuerda (distancia de los vértices interiores al
+    segmento; la curva es poligonal, así que el máximo está en un vértice)."""
+    a_s, b_s = s - half, s + half
+    ax, ay = np.interp(a_s, cum, xy[:, 0]), np.interp(a_s, cum, xy[:, 1])
+    bx, by = np.interp(b_s, cum, xy[:, 0]), np.interp(b_s, cum, xy[:, 1])
+    lo = np.searchsorted(cum, a_s, side="right")
+    hi = np.searchsorted(cum, b_s, side="left")
+    k = int((hi - lo).max(initial=0))
+    if k <= 0:
+        return ax, ay, bx, by, np.zeros(len(s))
+    idx = lo[:, None] + np.arange(k)
+    inside = idx < hi[:, None]
+    idx = np.minimum(idx, len(xy) - 1)
+    px, py = xy[idx, 0], xy[idx, 1]
+    vx, vy = (bx - ax)[:, None], (by - ay)[:, None]
+    vv = vx * vx + vy * vy
+    t = np.clip(((px - ax[:, None]) * vx + (py - ay[:, None]) * vy) / np.where(vv > 0, vv, 1.0), 0.0, 1.0)
+    d = np.hypot(px - ax[:, None] - t * vx, py - ay[:, None] - t * vy)
+    return ax, ay, bx, by, np.where(inside, d, 0.0).max(axis=1)
+
+
+SEARCH_FRACTION = 0.25               # cada rótulo se busca en ± 0,25 × label_spacing_m de su posición nominal
+SEARCH_STEP = 0.5                    # paso máximo de la búsqueda (m)
+
+
+def label_positions(xy: np.ndarray, spacing: float, text_len: float) -> list[tuple[float, float, float, float]]:
+    """(x, y, rotación en grados, desviación en m) de los rótulos de una curva (criterio 4c' de la DT).
+    - Ninguno si la curva mide L ≤ 3 × text_len. Si no, n = máx(1, redondeo(L / spacing)) rótulos, con posiciones
+      nominales s = (i + 0,5) · L / n.
+    - Cada rótulo se coloca en la posición de [s − 0,25 · spacing, s + 0,25 · spacing] ∩ [text_len / 2,
+      L − text_len / 2], en pasos de ≤ 0,5 m, donde la curva se aparta menos de la cuerda entre sus puntos a
+      ± text_len / 2 (desviación máxima); a igual desviación (al µm), la más cercana a la nominal. Así el texto, que
+      es recto, va donde la curva es más recta y nunca se sale de ella por los extremos.
+    - El punto de inserción está sobre la curva; la rotación es la de esa cuerda, normalizada a (-90, 90].
+    - En las curvas cerradas la ventana no da la vuelta por el punto de inicio: se tratan como abiertas."""
+    xy = np.asarray(xy, dtype=float)[:, :2]
+    sl = np.hypot(*np.diff(xy, axis=0).T)
     length = float(sl.sum())
-    if length <= min_length or length <= 0:
+    if length <= 3 * text_len or length <= 0:
         return []
-    n = max(1, int(round(length / spacing)))
-    s = (np.arange(n) + 0.5) * length / n
     cum = np.concatenate([[0.0], np.cumsum(sl)])
-    idx = np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(sl) - 1)
+    half = 0.5 * text_len
+    n = max(1, int(round(length / spacing)))
     out = []
-    for si, k in zip(s, idx):
-        while sl[k] == 0 and k + 1 < len(sl):        # segmento degenerado: el siguiente
-            k += 1
-        t = (si - cum[k]) / sl[k]
-        p = xy[k, :2] + t * seg[k]
-        out.append((float(p[0]), float(p[1]), normalize_angle(math.degrees(math.atan2(seg[k, 1], seg[k, 0])))))
+    for si in (np.arange(n) + 0.5) * length / n:
+        lo = max(half, si - SEARCH_FRACTION * spacing)
+        hi = min(length - half, si + SEARCH_FRACTION * spacing)
+        if lo > hi:
+            cand = np.array([min(max(si, half), length - half)])
+        else:
+            cand = np.linspace(lo, hi, int(math.ceil((hi - lo) / SEARCH_STEP)) + 1)
+        ax, ay, bx, by, dev = _chord_deviation(xy, cum, cand, half)
+        k = int(np.lexsort((np.abs(cand - si), np.round(dev, 6)))[0])
+        x, y = float(np.interp(cand[k], cum, xy[:, 0])), float(np.interp(cand[k], cum, xy[:, 1]))
+        ang = normalize_angle(math.degrees(math.atan2(by[k] - ay[k], bx[k] - ax[k])))
+        out.append((x, y, ang, float(dev[k])))
     return out
 
 
