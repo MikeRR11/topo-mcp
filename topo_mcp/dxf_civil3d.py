@@ -69,8 +69,9 @@ def _find_pair(lines: list[bytes], start: int, code: int, value: str) -> int:
 
 # --------------------------------------------------------------------------- plantilla de cabecera
 
-def header_template() -> str:
-    """Copia del header.dxf del GDAL instalado con $MEASUREMENT = 1 y las tres capas de LAYERS en la tabla LAYER,
+def header_template(layers: tuple = LAYERS) -> str:
+    """Copia del header.dxf del GDAL instalado con $MEASUREMENT = 1 y las capas `layers` (nombre, color ACI, grosor en
+    centésimas de mm; por defecto las tres de LAYERS) en la tabla LAYER,
     en /vsimem (OGR la tiene abierta hasta cerrar el DXF; así no queda ningún temporal en disco). Devuelve su ruta;
     quien la usa la borra con gdal.Unlink. No se guarda una copia fija en el repo: se desfasaría con otro GDAL."""
     src = gdal.FindFile("gdal", "header.dxf")
@@ -112,12 +113,12 @@ def header_template() -> str:
             n_records += 1
         if _code(lines[k]) == 2:
             names.add(_val(lines[k + 1]).strip())
-    clash = names & {n for n, _, _ in LAYERS}
+    clash = names & {n for n, _, _ in layers}
     if clash or table_handle is None or count_line is None:
         raise ToolError(f"La tabla LAYER de la plantilla {src} no es la esperada (capas repetidas: {sorted(clash)}).")
     new: list[bytes] = []
     h = max(handles) + 1
-    for name, color, lw in LAYERS:
+    for name, color, lw in layers:
         while h in handles:
             h += 1
         handles.add(h)
@@ -125,7 +126,7 @@ def header_template() -> str:
                             (100, "AcDbLayerTableRecord"), (2, name), (70, "     0"), (62, f"{color:>6}"),
                             (6, "Continuous"), (370, f"{lw:>6}"), (390, "F")):
             new += _pair_lines(code, value, eol)
-    lines[count_line] = f"{n_records + len(LAYERS):>6}".encode("latin-1") + _eol(lines[count_line])
+    lines[count_line] = f"{n_records + len(layers):>6}".encode("latin-1") + _eol(lines[count_line])
     lines = lines[:end] + new + lines[end:]
     dest = f"/vsimem/topo_mcp_cabecera_{uuid.uuid4().hex}.dxf"
     gdal.FileFromMemBuffer(dest, b"".join(lines))
@@ -286,9 +287,10 @@ def _mtext_to_text(pairs: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return out
 
 
-def rewrite_entities(path: Path) -> dict[str, int]:
+def rewrite_entities(path: Path, text_layers: tuple[str, ...] = (TEXT_LAYER,)) -> dict[str, int]:
     """Repasa la sección ENTITIES del DXF de OGR: LWPOLYLINE cerradas con 70 bit 1 y sin el vértice repetido;
-    MTEXT de COTA_CURVA → TEXT (72 = 1, 73 = 2, 11/21/31 = punto). El resto del archivo, byte a byte igual.
+    MTEXT de las capas text_layers (por defecto COTA_CURVA) → TEXT (72 = 1, 73 = 2, 11/21/31 = punto). El resto del
+    archivo, byte a byte igual.
     El ángulo 50 de OGR ya está en grados (sondas a 30°, 120°, −45° y 179,5°), y TEXT lo usa en grados."""
     lines = _lines(path.read_bytes())
     start, end = _entities(lines)
@@ -305,7 +307,7 @@ def rewrite_entities(path: Path) -> dict[str, int]:
         if kind == "LWPOLYLINE" and (closed := _close_lwpolyline(raw)) is not None:
             new += [b for pair in closed for b in pair]
             n_closed += 1
-        elif kind == "MTEXT" and any(_code(c) == 8 and _val(v).strip() == TEXT_LAYER for c, v in raw):
+        elif kind == "MTEXT" and any(_code(c) == 8 and _val(v).strip() in text_layers for c, v in raw):
             for c, v in _mtext_to_text([(_code(c), _val(v)) for c, v in raw]):
                 new += _pair_lines(c, v, eol)
             n_text += 1

@@ -13,6 +13,7 @@ import contextvars  # noqa: E402
 import functools  # noqa: E402
 import inspect  # noqa: E402
 import json  # noqa: E402
+import math  # noqa: E402
 import os  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -1500,6 +1501,114 @@ def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.
     res["plot"] = str(png)
     log_job("extract_profile", params, [r], [csv_out, png], result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
+
+
+@tool(structured_output=False)
+def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float = 20.0, left_m: float = 20.0,
+                   right_m: float = 20.0, step_m: float | None = None, start_station_m: float = 0.0,
+                   at_vertices: bool = True, vertex_min_deflection_deg: float = 5.0, reverse: bool = False,
+                   output_formats: list[Literal["csv", "gpkg", "dxf"]] | None = None, label_height_m: float = 2.0,
+                   label_decimal_sep: Literal[",", "."] = ",", vertical_exaggeration: float = 1.0,
+                   allow_unknown_crs: bool = False) -> list[Any]:
+    """Eje con abscisado (K0+000), perfil longitudinal y secciones transversales sobre un MDT (H52).
+    - axis: archivo con UNA línea (DXF, GPKG, SHP o GeoJSON; si hay varias, error que las nombra), WKT LINESTRING o
+      lista de vértices [[x, y], ...]. La Z del eje se ignora. En el CRS del MDT (un archivo sin CRS se asume y se avisa).
+    - Abscisa = start_station_m + distancia a lo largo del eje en el sentido digitalizado (reverse=True lo invierte).
+    - Secciones en las abscisas múltiplos de interval_m (K0+020, K0+040…, aunque el inicio no sea redondo), en el inicio,
+      en el fin y, con at_vertices, en los vértices del eje que giran al menos vertex_min_deflection_deg (5°; con 0, en
+      todos): los puntos singulares (PI), no los vértices densos de una curva exportada como polilínea.
+      Perpendiculares a la tangente; en un vértice, a la bisectriz de los dos tramos. Convención (la de Civil 3D):
+      desplazamiento NEGATIVO a la izquierda y positivo a la derecha, mirando en el sentido del abscisado.
+    - Muestras de -left_m a +right_m cada step_m (por defecto 0,5 × celda), con el mismo bilineal que extract_profile;
+      fuera del dato, sin cota. Confianza por muestra: la distancia al dato de *_confianza.tif, si existe.
+    - interval_m, left_m y right_m por defecto (20 m) son valores de la herramienta, no de una norma: ponlos según el
+      proyecto. vertical_exaggeration solo afecta al dibujo de las secciones en el DXF.
+    Salidas: perfil longitudinal (CSV y PNG, con las abscisas de las secciones); con output_formats (por defecto los
+    tres): CSV de muestras y resumen por sección; GPKG con capas eje, secciones y abscisas; DXF con la planta (EJE,
+    SECCION_PLANTA, ABSCISA_TEXTO) y las secciones en una cuadrícula de hojas (SECCION_PERFIL, con su abscisa, la marca
+    del eje y su origen), cabecera métrica. El resultado avisa de las secciones que se cruzan dentro de su ancho."""
+    params = dict(locals())
+    started = time.time()
+    from . import sections as sec
+    r = resolve_input(raster)
+    terrain.require_projected_raster(r, allow_unknown_crs)
+    fmts = ["csv", "gpkg", "dxf"] if output_formats is None else list(output_formats)
+    for name, v in (("interval_m", interval_m), ("label_height_m", label_height_m),
+                    ("vertical_exaggeration", vertical_exaggeration)):
+        if not (v > 0 and math.isfinite(v)):
+            raise ToolError(f"{name} debe ser > 0.")
+    if not (left_m >= 0 and right_m >= 0 and left_m + right_m > 0):
+        raise ToolError("left_m y right_m deben ser >= 0, y al menos uno > 0.")
+    if step_m is not None and not step_m > 0:
+        raise ToolError("step_m debe ser > 0.")
+    if not (0 <= vertex_min_deflection_deg <= 180):
+        raise ToolError("vertex_min_deflection_deg debe estar entre 0 y 180 (grados).")
+    if set(fmts) - {"csv", "gpkg", "dxf"}:
+        raise ToolError("output_formats admite csv, gpkg y dxf.")
+    axis_in = str(resolve_input(axis)) if isinstance(axis, str) and Path(axis).suffix and Path(axis).exists() else axis
+    with rasterio.open(r) as ds:
+        dtm_crs = ds.crs.to_wkt() if ds.crs else None
+    v, warns = sec.load_axis(axis_in, dtm_crs)
+    c = sec.compute(r, v, interval_m, left_m, right_m, step_m, start_station_m, at_vertices, reverse,
+                    label_decimal_sep, vertex_min_deflection_deg)
+    outputs: list[Path] = []
+    prof_csv = new_output(r, "perfil_eje", ".csv")
+    sec.write_profile(c, prof_csv)
+    png = sec.render_profile(c, sibling_output(prof_csv, "", ".png"),
+                             f"Perfil del eje sobre {r.name} · L = {c['axis'].length:.2f} m", label_decimal_sep)
+    outputs += [prof_csv, png]
+    sheet = sec.sheet_layout(c, vertical_exaggeration, label_height_m)
+    files: dict[str, str] = {"profile_csv": str(prof_csv), "profile_png": str(png)}
+    if "csv" in fmts:
+        sc = new_output(r, "secciones", ".csv")
+        summ = sibling_output(sc, "resumen", ".csv")
+        sec.write_csv(c, sc, summ, sheet)
+        outputs += [sc, summ]
+        files.update(sections_csv=str(sc), summary_csv=str(summ))
+    if "gpkg" in fmts:
+        gp = new_output(r, "secciones", ".gpkg")
+        sec.write_gpkg(c, gp, interval_m)
+        outputs.append(gp)
+        files["gpkg"] = str(gp)
+    dxf_info = {}
+    if "dxf" in fmts:
+        dx = new_output(r, "secciones", ".dxf")
+        dxf_info = sec.write_dxf(c, dx, sheet, vertical_exaggeration, label_height_m)
+        outputs.append(dx)
+        files["dxf"] = str(dx)
+    stats = sec._section_stats(c)
+    z = c["z"]
+    nd_total = int((~np.isfinite(z)).sum())
+    ax = c["axis"]
+    if c["crossing_pairs"]:
+        warns.append(f"{len(c['crossing_pairs'])} pares de secciones se cruzan dentro de su ancho "
+                     f"({int((c['crosses'] > 0).sum())} secciones; campo cruza del GPKG): el eje gira más de lo que permite "
+                     "el ancho. Reduce left_m o right_m en la curva, o aumenta interval_m.")
+    empty = sum(st["no_data"] == st["samples"] for st in stats)
+    partial = sum(0 < st["no_data"] < st["samples"] for st in stats)
+    if empty or partial:
+        warns.append(f"{partial} secciones parciales y {empty} vacías: el eje o sus secciones salen del MDT o cruzan "
+                     "zonas sin dato.")
+    fw = [st["frac_within_1_cell"] for st in stats if st["frac_within_1_cell"] is not None]
+    result = {
+        **files, "sections": len(c["s"]), "axis_length_m": round(ax.length, 4),
+        "station_start_m": round(ax.st0, 4), "station_end_m": round(ax.st0 + ax.length, 4),
+        "station_start": sec.station_label(ax.st0, c["n_dec"], label_decimal_sep),
+        "station_end": sec.station_label(ax.st0 + ax.length, c["n_dec"], label_decimal_sep),
+        "interval_m": interval_m, "left_m": left_m, "right_m": right_m, "step_m": c["step"],
+        "samples": int(z.size), "samples_no_data": nd_total, "sections_empty": int(empty), "sections_partial": int(partial),
+        "fraction_measured": round(float(np.isfinite(z).mean()), 4),
+        "fraction_within_1_cell": round(float(np.mean(fw)), 4) if fw else None,
+        "crossing_pairs": len(c["crossing_pairs"]), "crossing_sections": int((c["crosses"] > 0).sum()),
+        "profile_samples": int(len(c["profile"]["s"])), "confidence_raster": c["conf_file"],
+        "side_convention": "desplazamiento negativo a la izquierda, positivo a la derecha (sentido del abscisado)",
+        "reverse": reverse, "vertex_min_deflection_deg": vertex_min_deflection_deg,
+        "vertex_sections": int(sum("vertice" in k for k in c["kind"])), "vertical_exaggeration": vertical_exaggeration, **({"dxf": files["dxf"], **dxf_info} if dxf_info else {}),
+        "warnings": warns,
+    }
+    log_job("cross_sections", params, [r] + ([Path(axis_in)] if isinstance(axis_in, str) and Path(axis_in).exists() else []),
+            outputs, result=result, started=started)
+    return [Image(path=png), json.dumps(result, ensure_ascii=False)]
 
 
 @tool()
