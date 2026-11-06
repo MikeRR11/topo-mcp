@@ -24,3 +24,7 @@ topo_out/
 bench/datasets.json
 bench/datasets_holdout.json
 bench/cache/
+
+# Núcleo Rust: compilación local (scripts/build_core.py)
+rust/topo_core/target/
+topo_mcp/_lib/

@@ -1,0 +1,17 @@
+[package]
+name = "topo_core"
+version = "0.1.0"
+edition = "2021"
+description = "Núcleos de cálculo de topo-mcp con interfaz C (se cargan con ctypes). Sin dependencias externas."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
