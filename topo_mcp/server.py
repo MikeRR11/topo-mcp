@@ -1312,7 +1312,8 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     """Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
     (en DXF van en las capas CURVA_MAESTRA / CURVA_INTERMEDIA).
     dxf_style (H49-2, solo con output_format='dxf'): 'simple' es el DXF de siempre. 'civil3d' lo deja listo para
-    Civil 3D: capas CURVA_MAESTRA (color 30, 0,35 mm), CURVA_INTERMEDIA (31, 0,18 mm) y COTA_CURVA (30, 0,18 mm), con
+    Civil 3D (verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D): capas CURVA_MAESTRA
+    (color 30, 0,35 mm), CURVA_INTERMEDIA (31, 0,18 mm) y COTA_CURVA (30, 0,18 mm), con
     las entidades «por capa» (convención editable en CAD, no una norma); curvas LWPOLYLINE con su cota (código 38)
     y los bucles marcados como cerrados; rótulos TEXT de la cota sobre las maestras, centrados en la curva, uno cada
     ~label_spacing_m (por defecto 250 m) y ninguno en las maestras más cortas que 3 × el rótulo. Cada rótulo se
@@ -1612,6 +1613,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la generalización de curvas (ver
     make_contours). dxf_style='civil3d' (con contour_format='dxf'), label_height_m, label_spacing_m y
     label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2; ver make_contours).
+    Verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D.
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
     sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
     La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube

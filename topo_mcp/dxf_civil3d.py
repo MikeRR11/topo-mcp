@@ -1,5 +1,8 @@
 """H49-2: DXF de curvas listo para Civil 3D (dxf_style="civil3d").
 
+Verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas); sin probar todavía
+en Civil 3D.
+
 Escritor híbrido (decisión B de la DT): el driver DXF de OGR escribe el archivo entero, con una plantilla de
 cabecera armada en tiempo de ejecución desde el header.dxf del GDAL instalado (capas con color y grosor,
 $MEASUREMENT = 1). OGR no escribe la bandera de cerrada de LWPOLYLINE ni rótulos TEXT (los da como MTEXT), así
