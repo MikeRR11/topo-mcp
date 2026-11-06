@@ -1356,6 +1356,38 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     return result
 
 
+@tool()
+def export_surface(raster: str, output_format: Literal["landxml"] = "landxml", tin_tolerance_m: float = 0.05,
+                   surface_name: str | None = None, allow_unknown_crs: bool = False,
+                   allow_large: bool = False) -> dict[str, Any]:
+    """Superficie TIN del MDT en LandXML 1.2 (H58), para Civil 3D, 12d, TBC, Carlson o InfraWorks. Escribe
+    <mdt>_superficie.xml. Sin probar todavía en Civil 3D.
+    - Nodos en el centro de las celdas con dato, P = norte este cota (Y X Z), cotas a mm; CoordinateSystem con el
+      EPSG del CRS horizontal (también si es compuesto) y el datum vertical.
+    - tin_tolerance_m = 0: TIN0, la malla completa del MDT (un nodo por celda con dato que use alguna cara, diagonal
+      NO-SE, unas 2 caras por celda: ~450 MB por km² a 0,5 m).
+    - tin_tolerance_m > 0 (por defecto 0,05 m): simplificada por inserción voraz, con |TIN - TIN0| <= tolerancia en
+      todo punto (exacto: nodos y cruces de aristas), el mismo contorno y los mismos huecos que el MDT (ninguna cara
+      sobre celdas sin dato; área igual). Con 0,05 m en una tesela de 1 km² a 0,5 m: 2,7 M de caras (0,34 × TIN0),
+      ~147 MB, ~10 s; RMS de la simplificación 1,6 cm. Ver docs/parametros.md para elegir la tolerancia.
+    - Los nodos con dato que no usa ninguna cara (aislados) no se escriben; el resultado los cuenta.
+    El resultado y el desc de la superficie informan el error máximo, el RMS y la media con signo (TIN - MDT, en
+    los nodos). Necesita el núcleo compilado (python scripts/build_core.py)."""
+    params = dict(locals())
+    started = time.time()
+    r = resolve_input(raster)
+    terrain.require_projected_raster(r, allow_unknown_crs)
+    if output_format != "landxml":
+        raise ToolError("output_format admite solo 'landxml'.")
+    if not tin_tolerance_m >= 0:
+        raise ToolError("tin_tolerance_m debe ser >= 0 (m).")
+    from . import landxml
+    out = new_output(r, "superficie", ".xml")
+    result = landxml.export(r, out, tin_tolerance_m, surface_name, allow_large=allow_large)
+    log_job("export_surface", params, [r], [out], result=result, started=started)
+    return result
+
+
 @tool(structured_output=False)
 def extract_profile(raster: str, line: list[list[float]] | str, step: float = 1.0,
                     allow_unknown_crs: bool = False) -> list[Any]:
@@ -1592,6 +1624,7 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     simplify_tolerance_m: float = 0.0,
                     dxf_style: Literal["simple", "civil3d"] = "simple", label_height_m: float = 2.0,
                     label_spacing_m: float = 250.0, label_decimal_sep: Literal[",", "."] = ",",
+                    surface_format: Literal["none", "landxml"] = "none", surface_tolerance_m: float = 0.05,
                     tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
                     tile_buffer_m: float | None = None,
                     allow_unknown_crs: bool = False,
@@ -1614,6 +1647,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     make_contours). dxf_style='civil3d' (con contour_format='dxf'), label_height_m, label_spacing_m y
     label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2; ver make_contours).
     Verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D.
+    surface_format='landxml' (H58) añade la superficie TIN del MDT en LandXML 1.2, simplificada con
+    surface_tolerance_m (0,05 m; 0 = malla completa); ver export_surface. Por defecto 'none': no se escribe.
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
     sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
     La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -1647,6 +1682,11 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         raise ToolError("tile_buffer_m no puede ser negativo.")
     if simplify_tolerance_m < 0:
         raise ToolError("simplify_tolerance_m no puede ser negativo.")
+    if surface_format != "none" and not surface_tolerance_m >= 0:
+        raise ToolError("surface_tolerance_m debe ser >= 0 (m).")
+    if surface_format != "none":                # el núcleo se comprueba antes de procesar la nube
+        from . import core
+        core.lib()
     if dxf_style == "civil3d":                  # antes de procesar la nube, no al final
         terrain.check_dxf_style(Path("curvas." + contour_format), dxf_style, label_height_m, label_spacing_m,
                                  label_decimal_sep)
@@ -1790,15 +1830,20 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
                                       min_closed_length=min_closed_length,
                                       simplify_tolerance_m=params.get("simplify_tolerance_m", 0.0),
                                       **_dxf_kwargs(params))
+    surface = params.get("surface_format", "none") == "landxml"
+    if surface:
+        j.step("Superficie LandXML", 0.93)
+        steps["surface"] = export_surface(dtm, tin_tolerance_m=params.get("surface_tolerance_m", 0.05))
     overlay = steps["contours"]["file"] if contour_format != "dxf" else None
     j.step("Vista de control", 0.95)
     img = view(dtm, contours_overlay=overlay)[0]
-    j.outputs([cloud, dtm, steps["contours"]["file"]])
+    j.outputs([cloud, dtm, steps["contours"]["file"]] + ([steps["surface"]["file"]] if surface else []))
     summary = {
         "products": {
             "cloud_classified": cloud,
             "dtm": dtm,
             "contours": steps["contours"]["file"],
+            **({"surface": steps["surface"]["file"]} if surface else {}),
         },
         "terrain": {k: suggestion[k] for k in ("profile", "description", "reasons", "metrics")},
         "ground_source": "existente" if use_existing else "clasificado por topo-mcp",
@@ -1808,6 +1853,7 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
         "dtm_stats": steps["dtm"]["summary"],
         "gap_control": {k: v for k, v in steps["dtm"].get("gap_control", {}).items() if k != "largest_gaps"},
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
+        **({"surface": {k: v for k, v in steps["surface"].items() if k != "file"}} if surface else {}),
         "folder": str(output_dir(p)),
         "canonical": canon,
         "input_ground_check": steps.get("input_ground"),
@@ -1825,8 +1871,8 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
             summary.setdefault("warnings", []).append(w_)
     if "noise" in steps:
         summary["noise"] = {k: v for k, v in steps["noise"].items() if k != "pipeline"}
-    log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])],
-            result=summary, started=started)
+    log_job("process_terrain", params, [p], [Path(cloud), Path(dtm), Path(steps["contours"]["file"])]
+            + ([Path(steps["surface"]["file"])] if surface else []), result=summary, started=started)
     return [img, json.dumps(summary, ensure_ascii=False, default=str)]
 
 

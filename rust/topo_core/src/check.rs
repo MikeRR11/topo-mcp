@@ -1,4 +1,6 @@
-//! Verificador de un TIN frente a TIN₀ (H58, criterio 4), escrito aparte del simplificador: no usa el quadtree.
+//! Verificadores de un TIN frente a TIN₀ (H58), escritos aparte del simplificador: no usan nada de `greedy.rs`.
+//!
+//! **`check`, por muestreo.**
 //!
 //! Recorre cada cara del TIN a comprobar, localiza por coordenadas baricéntricas los nodos de TIN₀ y las muestras
 //! que caen dentro y compara su cota interpolada con la de TIN₀ en ese punto. Las muestras son `sub × sub` por
@@ -15,6 +17,11 @@
 //!  7 área del TIN y 8 área de TIN₀, en celdas (× dx·dy para m²)
 //!  9 caras degeneradas (área 0)                                   10 caras horarias en (E, N)
 //! 11 caras
+//!
+//! **`check_exact`, exacto.** Recorta cada triángulo de TIN₀ con cada cara del TIN (Sutherland–Hodgman) y evalúa
+//! la diferencia de los dos planos en los vértices de cada polígono, donde está su máximo. Salida (`EXACT_LEN`):
+//!  0 error máximo   1 área del TIN   2 área de TIN₀   3 área de TIN₀ cubierta por el TIN (en celdas)
+//!  4 caras no antihorarias   5 caras   6 piezas recortadas   7 pares revisados
 
 use crate::tin::Grid;
 
@@ -163,4 +170,114 @@ pub fn check(g: &Grid, pr: &[f64], pc: &[f64], pz: &[f64], faces: &[u32], sub: u
     out[9] = n_deg as f64;
     out[10] = n_cw as f64;
     out
+}
+
+fn clip(poly: &[(f64, f64)], a: (f64, f64), b: (f64, f64)) -> Vec<(f64, f64)> {
+    // Semiplano izquierdo de a→b (borde incluido).
+    let side = |p: (f64, f64)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+    let mut out = Vec::with_capacity(poly.len() + 2);
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (sp, sq) = (side(p), side(q));
+        if sp >= 0.0 {
+            out.push(p);
+        }
+        if (sp >= 0.0) != (sq >= 0.0) {
+            let t = sp / (sp - sq);
+            out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+        }
+    }
+    out
+}
+
+fn area(poly: &[(f64, f64)]) -> f64 {
+    let mut s = 0.0;
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        s += p.0 * q.1 - q.0 * p.1;
+    }
+    s / 2.0
+}
+
+pub fn check_exact(g: &Grid, pr: &[f64], pc: &[f64], pz: &[f64], faces: &[u32]) -> [f64; 8] {
+    let (h, w) = (g.rows, g.cols);
+    let ok = |r: usize, c: usize| g.valid[r * w + c] != 0;
+    let zz = |r: usize, c: usize| g.z[r * w + c];
+    let mut a0 = 0.0;
+    for i in 0..h - 1 {
+        for j in 0..w - 1 {
+            for t in g.tri0(i, j).iter() {
+                if g.tri_ok(t) {
+                    a0 += 0.5;
+                }
+            }
+        }
+    }
+    let (mut emax, mut at, mut acov) = (0f64, 0f64, 0f64);
+    let (mut ncw, mut pieces, mut pairs) = (0u64, 0u64, 0u64);
+    for f in faces.chunks_exact(3) {
+        // (x, y) = (columna, −fila): antihorario en (E, N).
+        let v: Vec<(f64, f64, f64)> = f.iter().map(|&k| (pc[k as usize], -pr[k as usize], pz[k as usize])).collect();
+        let tri = [(v[0].0, v[0].1), (v[1].0, v[1].1), (v[2].0, v[2].1)];
+        let det = area(&tri) * 2.0;
+        if det <= 0.0 {
+            ncw += 1;
+            continue;
+        }
+        at += det / 2.0;
+        let (bx, by, cx, cy) = (v[1].0 - v[0].0, v[1].1 - v[0].1, v[2].0 - v[0].0, v[2].1 - v[0].1);
+        let gx = ((v[1].2 - v[0].2) * cy - (v[2].2 - v[0].2) * by) / det;
+        let gy = (bx * (v[2].2 - v[0].2) - cx * (v[1].2 - v[0].2)) / det;
+        let plane = |x: f64, y: f64| v[0].2 + gx * (x - v[0].0) + gy * (y - v[0].1);
+        let rmin = -(tri.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max));
+        let rmax = -(tri.iter().map(|p| p.1).fold(f64::INFINITY, f64::min));
+        let cmin = tri.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let cmax = tri.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let i0 = rmin.floor().max(0.0) as usize;
+        let i1 = ((rmax.ceil() as i64).min(h as i64 - 1)).max(0) as usize;
+        let j0 = cmin.floor().max(0.0) as usize;
+        let j1 = ((cmax.ceil() as i64).min(w as i64 - 1)).max(0) as usize;
+        for i in i0..i1 {
+            for j in j0..j1 {
+                // Triángulos de TIN₀ del cuadro: (a, d, e) y (a, e, b).
+                let a = (j as f64, -(i as f64), (i, j));
+                let b = ((j + 1) as f64, -(i as f64), (i, j + 1));
+                let d = (j as f64, -((i + 1) as f64), (i + 1, j));
+                let e = ((j + 1) as f64, -((i + 1) as f64), (i + 1, j + 1));
+                for t0 in [[a, d, e], [a, e, b]] {
+                    if !t0.iter().all(|p| ok(p.2 .0, p.2 .1)) {
+                        continue;
+                    }
+                    pairs += 1;
+                    let mut poly: Vec<(f64, f64)> = t0.iter().map(|p| (p.0, p.1)).collect();
+                    for k in 0..3 {
+                        poly = clip(&poly, tri[k], tri[(k + 1) % 3]);
+                        if poly.len() < 3 {
+                            break;
+                        }
+                    }
+                    if poly.len() < 3 {
+                        continue;
+                    }
+                    let ar = area(&poly);
+                    if ar <= 1e-12 {
+                        continue;
+                    }
+                    pieces += 1;
+                    acov += ar;
+                    let (z1, z2, z3) = (zz(t0[0].2 .0, t0[0].2 .1), zz(t0[1].2 .0, t0[1].2 .1), zz(t0[2].2 .0, t0[2].2 .1));
+                    let (ux, uy) = (t0[1].0 - t0[0].0, t0[1].1 - t0[0].1);
+                    let (wx, wy) = (t0[2].0 - t0[0].0, t0[2].1 - t0[0].1);
+                    let d0 = ux * wy - uy * wx;
+                    let hx = ((z2 - z1) * wy - (z3 - z1) * uy) / d0;
+                    let hy = (ux * (z3 - z1) - wx * (z2 - z1)) / d0;
+                    for &(x, y) in &poly {
+                        let zt = z1 + hx * (x - t0[0].0) + hy * (y - t0[0].1);
+                        emax = emax.max((plane(x, y) - zt).abs());
+                    }
+                }
+            }
+        }
+    }
+    [emax, at, a0, acov, ncw as f64, (faces.len() / 3) as f64, pieces as f64, pairs as f64]
 }
