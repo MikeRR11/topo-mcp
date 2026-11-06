@@ -1306,9 +1306,19 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
                   smooth_sigma_px: float = 1.0, min_closed_length: float | None = None,
                   max_change: float | None = None, simplify_tolerance_m: float = 0.0,
                   output_format: Literal["gpkg", "dxf", "shp", "geojson"] = "gpkg",
+                  dxf_style: Literal["simple", "civil3d"] = "simple", label_height_m: float = 2.0,
+                  label_spacing_m: float = 250.0, label_decimal_sep: Literal[",", "."] = ",",
                   allow_unknown_crs: bool = False) -> dict[str, Any]:
     """Curvas de nivel 3D desde un MDT. index_every marca cada N curvas como maestras
     (en DXF van en las capas CURVA_MAESTRA / CURVA_INTERMEDIA).
+    dxf_style (H49-2, solo con output_format='dxf'): 'simple' es el DXF de siempre. 'civil3d' lo deja listo para
+    Civil 3D: capas CURVA_MAESTRA (color 30, 0,35 mm), CURVA_INTERMEDIA (31, 0,18 mm) y COTA_CURVA (30, 0,18 mm), con
+    las entidades «por capa» (convención editable en CAD, no una norma); curvas LWPOLYLINE con su cota (código 38)
+    y los bucles marcados como cerrados; rótulos TEXT de la cota sobre las maestras, centrados en la curva y
+    girados con ella sin quedar nunca al revés, uno cada ~label_spacing_m (por defecto 250 m) y ninguno en las
+    maestras más cortas que 3 × el rótulo; altura label_height_m (2,0 m = 2 mm a 1:1000; escala en
+    docs/parametros.md), con los decimales de la equidistancia y el separador label_decimal_sep; cabecera en
+    metros y métrica ($INSUNITS = 6, $MEASUREMENT = 1). El resultado informa labels y closed_contours.
     Generalización cartográfica (el MDT en disco no se modifica):
     - smooth_sigma_px: suavizado gaussiano en celdas antes de trazar (0 = curvas sin suavizar).
     - min_closed_length: descarta bucles cerrados más cortos que esto (m). Por defecto 10 × tamaño
@@ -1336,7 +1346,7 @@ def make_contours(raster: str, interval: float = 1.0, base: float = 0.0, index_e
     if max_change is None:
         max_change = 0.5 * interval
     result = terrain.contours(r, out, interval, base, index_every, smooth_sigma_px, min_closed_length, max_change,
-                              simplify_tolerance_m)
+                              simplify_tolerance_m, dxf_style, label_height_m, label_spacing_m, label_decimal_sep)
     result["min_closed_length"] = min_closed_length
     params["min_closed_length"] = min_closed_length
     log_job("make_contours", params, [r], [out], result=result, started=started)
@@ -1577,6 +1587,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
                     contour_smooth_px: float = 1.0, min_closed_length: float | None = None,
                     simplify_tolerance_m: float = 0.0,
+                    dxf_style: Literal["simple", "civil3d"] = "simple", label_height_m: float = 2.0,
+                    label_spacing_m: float = 250.0, label_decimal_sep: Literal[",", "."] = ",",
                     tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
                     tile_buffer_m: float | None = None,
                     allow_unknown_crs: bool = False,
@@ -1596,7 +1608,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
       discrepancia_suelo_entrada de *_huecos.gpkg y al aviso W7 (input_ground_check dice por qué no actúa,
       si no actúa). Dice dónde se contradicen los dos suelos, no cuál tiene razón. Solo salida.
     contour_smooth_px, min_closed_length y simplify_tolerance_m controlan la generalización de curvas (ver
-    make_contours).
+    make_contours). dxf_style='civil3d' (con contour_format='dxf'), label_height_m, label_spacing_m y
+    label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2; ver make_contours).
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
     sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
     La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -1630,6 +1643,9 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         raise ToolError("tile_buffer_m no puede ser negativo.")
     if simplify_tolerance_m < 0:
         raise ToolError("simplify_tolerance_m no puede ser negativo.")
+    if dxf_style == "civil3d":                  # antes de procesar la nube, no al final
+        terrain.check_dxf_style(Path("curvas." + contour_format), dxf_style, label_height_m, label_spacing_m,
+                                 label_decimal_sep)
     mem = batch.check_memory(npts, area, p.name, allow_large=True)
     canon = eng.canonical_choice(canonical_tile_m, density=(npts / area) if area else None)
     if canon.get("warning"):
@@ -1652,6 +1668,13 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         return _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile,
                                      ground, remove_noise, ground_method, slope, window, contour_format,
                                      contour_smooth_px, min_closed_length, allow_unknown_crs, allow_large)
+
+
+def _dxf_kwargs(params: dict) -> dict[str, Any]:
+    """Parámetros de H49-2 que process_terrain pasa a make_contours; con 'simple', ninguno (la llamada no cambia)."""
+    if params.get("dxf_style", "simple") == "simple":
+        return {}
+    return {k: params[k] for k in ("dxf_style", "label_height_m", "label_spacing_m", "label_decimal_sep")}
 
 
 class _w7_flow:
@@ -1761,7 +1784,8 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
     steps["contours"] = make_contours(dtm, interval=contour_interval, output_format=contour_format,
                                       smooth_sigma_px=contour_smooth_px,
                                       min_closed_length=min_closed_length,
-                                      simplify_tolerance_m=params.get("simplify_tolerance_m", 0.0))
+                                      simplify_tolerance_m=params.get("simplify_tolerance_m", 0.0),
+                                      **_dxf_kwargs(params))
     overlay = steps["contours"]["file"] if contour_format != "dxf" else None
     j.step("Vista de control", 0.95)
     img = view(dtm, contours_overlay=overlay)[0]

@@ -16,6 +16,7 @@ from rasterio.warp import Resampling, reproject
 from shapely import wkt as shapely_wkt
 from shapely.geometry import LineString, mapping
 
+from . import dxf_civil3d
 from .workspace import ToolError
 
 gdal.UseExceptions()
@@ -98,13 +99,17 @@ def raster_stats(path: Path) -> dict[str, Any]:
 def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
              index_every: int = 5, smooth_sigma_px: float = 0.0,
              min_closed_length: float = 0.0, max_change: float | None = None,
-             simplify_tolerance_m: float = 0.0) -> dict[str, Any]:
+             simplify_tolerance_m: float = 0.0, dxf_style: str = "simple", label_height_m: float = 2.0,
+             label_spacing_m: float = 250.0, label_decimal_sep: str = ",") -> dict[str, Any]:
     """smooth_sigma_px: suavizado gaussiano del MDT (en celdas) solo para generar las curvas;
     el MDT en disco no cambia. min_closed_length: descarta bucles cerrados más cortos (m),
     típicos de rugosidad o micro-relieve que no aporta a la cartografía. simplify_tolerance_m (H49):
-    Douglas-Peucker sobre los vértices de cada curva, después de ese filtro (ver simplify_contours)."""
+    Douglas-Peucker sobre los vértices de cada curva, después de ese filtro (ver simplify_contours).
+    dxf_style (H49-2): "simple" (el DXF de siempre) o "civil3d" (capas con color y grosor, bandera de cerrada,
+    rótulos TEXT sobre las maestras y $MEASUREMENT métrico; ver dxf_civil3d). Solo con salida DXF."""
     if interval <= 0:
         raise ToolError("El intervalo debe ser positivo.")
+    civil3d = check_dxf_style(out, dxf_style, label_height_m, label_spacing_m, label_decimal_sep)
     if smooth_sigma_px < 0 or min_closed_length < 0 or simplify_tolerance_m < 0:
         raise ToolError("smooth_sigma_px, min_closed_length y simplify_tolerance_m no pueden ser negativos.")
     src = gdal.Open(str(raster))
@@ -139,8 +144,11 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
 
     # Copia al formato final marcando curvas maestras (índice) e intermedias.
     drv = ogr.GetDriverByName(drv_name)
-    dst = drv.CreateDataSource(str(out))
-    if drv_name == "DXF":
+    template = dxf_civil3d.header_template() if civil3d else None
+    dst = drv.CreateDataSource(str(out), options=[f"HEADER={template}"]) if civil3d else drv.CreateDataSource(str(out))
+    if civil3d:                                 # puntos de rótulo además de curvas
+        dst_layer = dst.CreateLayer("entities", srs, ogr.wkbUnknown)
+    elif drv_name == "DXF":
         dst_layer = dst.CreateLayer("entities", srs, ogr.wkbLineString25D)
     else:
         dst_layer = dst.CreateLayer("curvas", srs, ogr.wkbLineString25D)
@@ -179,6 +187,7 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         kept = [(e, g if c is None else ogr.CreateGeometryFromWkb(shapely.to_wkb(shapely.LineString(c))))
                 for (e, g), c in zip(kept, new)]
         simp["vertices_after"] = sum(g.GetPointCount() for _, g in kept)
+    n_dec = dxf_civil3d.decimals(interval, base)
     for elev, geom in kept:
         k = round((elev - base) / interval)
         is_index = index_every > 0 and k % index_every == 0
@@ -192,11 +201,44 @@ def contours(raster: Path, out: Path, interval: float, base: float = 0.0,
         dst_layer.CreateFeature(out_feat)
         n += 1
         n_index += int(is_index)
+        if civil3d and is_index:
+            text = dxf_civil3d.label_text(elev, n_dec, label_decimal_sep)
+            min_label_len = 3 * len(text) * dxf_civil3d.CHAR_WIDTH * label_height_m
+            for x, y, ang in dxf_civil3d.label_positions(np.array(geom.GetPoints(), dtype=float), label_spacing_m,
+                                                         min_label_len):
+                lab = ogr.Feature(dst_layer.GetLayerDefn())
+                lab.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT Z ({x!r} {y!r} {elev!r})"))
+                lab.SetField("Layer", dxf_civil3d.TEXT_LAYER)
+                lab.SetStyleString(dxf_civil3d.label_style(text, ang, label_height_m))
+                dst_layer.CreateFeature(lab)
     dst = None
+    extra: dict[str, Any] = {}
+    if civil3d:
+        gdal.Unlink(template)
+        fixed = dxf_civil3d.rewrite_entities(out)
+        extra = {"dxf_style": "civil3d", "labels": fixed["labels"], "closed_contours": fixed["closed_contours"],
+                 "label_height_m": label_height_m, "label_spacing_m": label_spacing_m,
+                 "label_decimal_sep": label_decimal_sep, "label_decimals": n_dec}
     return {"file": str(out), "contours": n, "index_contours": n_index,
             "dropped_small_loops": dropped, "smooth_sigma_px": smooth_sigma_px, **smooth_stats,
             "interval": interval, "z_range": [round(zmin, 3), round(zmax, 3)],
-            **simp, "file_bytes": out.stat().st_size}
+            **simp, **extra, "file_bytes": out.stat().st_size}
+
+
+def check_dxf_style(out: Path, dxf_style: str, label_height_m: float, label_spacing_m: float,
+                     label_decimal_sep: str) -> bool:
+    if dxf_style not in ("simple", "civil3d"):
+        raise ToolError(f"dxf_style debe ser 'simple' o 'civil3d', no {dxf_style!r}.")
+    if dxf_style == "simple":
+        return False
+    if out.suffix.lower() != ".dxf":
+        raise ToolError(f"dxf_style='civil3d' solo se aplica a la salida DXF (aquí es {out.suffix}); "
+                        "usa output_format='dxf' o deja dxf_style='simple'.")
+    if not (label_height_m > 0 and label_spacing_m > 0):
+        raise ToolError("label_height_m y label_spacing_m deben ser positivos.")
+    if label_decimal_sep not in (",", "."):
+        raise ToolError("label_decimal_sep debe ser ',' o '.'.")
+    return True
 
 
 def _dp_keep(coords: np.ndarray, i0: int, i1: int, tol: float, keep: np.ndarray, seg_ok=None) -> int:
