@@ -1010,9 +1010,9 @@ def _breaklines_prepare(path: str, spacing: float | None, clearance: float | Non
     from . import breaklines as blm
     s_, c_ = blm.check_params(spacing, clearance, resolution)
     f = resolve_input(path)
-    lines = blm.load(f, eng.srs_of_cloud(cloud))
     ext = (grid["origin_x"], grid["origin_y"], grid["origin_x"] + grid["width"] * resolution,
            grid["origin_y"] + grid["height"] * resolution)
+    lines = blm.load(f, eng.srs_of_cloud(cloud), extent=ext, margin=blm.clip_margin(s_, c_))
     prep = blm.prepare(lines, ext, s_, c_)
     if len(prep.segs) == 0:
         raise ToolError(f"Ninguna línea de quiebre de {f.name} cae dentro del MDT.")
@@ -1791,9 +1791,10 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         raise ToolError("surface_tolerance_m debe ser >= 0 (m).")
     if breaklines is not None:                  # H59: la geometría y el CRS de las líneas, antes de leer la nube
         from . import breaklines as _blm
-        if breakline_spacing_m is not None:
-            _blm.check_params(breakline_spacing_m, breakline_clearance_m, 2 * breakline_spacing_m)
-        _blm.load(resolve_input(breaklines), eng.srs_of_cloud(p))
+        # Recorte con el margen de la mayor resolución razonable (2 m) si aún no se conoce: solo puede revisar algo más.
+        s0, c0 = _blm.check_params(breakline_spacing_m, breakline_clearance_m, resolution or 2.0)
+        _blm.load(resolve_input(breaklines), eng.srs_of_cloud(p), extent=(b["minx"], b["miny"], b["maxx"], b["maxy"]),
+                  margin=_blm.clip_margin(s0, c0) + (resolution or 2.0))
     if surface_format != "none":                # el núcleo se comprueba antes de procesar la nube
         from . import core
         core.lib()

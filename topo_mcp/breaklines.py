@@ -49,6 +49,7 @@ DATUM_MEDIAN_M = 0.25      # salvaguarda del datum vertical (mediana de |residuo
 DISCREPANCY_M = 0.30       # vértices a la capa quiebres_discrepancia
 SNAP_M = 1e-6              # dos vértices a menos de esto en planta son el mismo
 MIN_ANGLE_DEG = 5.0        # (d) ángulo mínimo entre dos tramos de un mismo vértice
+MAX_POINTS = 20_000_000    # tope de puntos densificados (un CRS equivocado o un vértice lejano)
 
 
 @dataclass
@@ -59,6 +60,8 @@ class Lines:
     warnings: list[str] = field(default_factory=list)
     crossings: list[dict] = field(default_factory=list)
     ignored: int = 0
+    total_length: float | None = None     # longitud de las líneas leídas, antes de recortarlas
+    kept_length: float | None = None      # de ella, la que cae dentro del MDT
 
 
 @dataclass
@@ -91,8 +94,80 @@ def _line_parts(g: ogr.Geometry) -> list[ogr.Geometry] | None:
     return None
 
 
-def load(path: str | Path, dtm_crs) -> Lines:
-    """Lee las líneas (OGR: DXF, GPKG, SHP, GeoJSON…). Exige Z y el CRS horizontal del MDT."""
+def clip_margin(spacing: float, clearance: float) -> float:
+    """Margen alrededor del MDT al recortar las líneas antes de densificar: el pasillo, el mayor R(θ) admisible
+    (θ ≥ 5°) y un paso. Lo que queda más lejos no puede cambiar ni la densificación ni el TIN dentro del MDT."""
+    return clearance + spacing / (2 * math.sin(math.radians(MIN_ANGLE_DEG) / 2)) + spacing
+
+
+def _clip_polyline(v: np.ndarray, xmin: float, ymin: float, xmax: float, ymax: float) -> list[np.ndarray]:
+    """Recorte de Liang–Barsky tramo a tramo, con la cota lineal. Un tramo que queda entero dentro conserva sus
+    vértices exactos; uno que sale se corta en el borde. Devuelve los trozos (≥ 2 vértices distintos)."""
+    pieces: list[list[np.ndarray]] = []
+    cur: list[np.ndarray] = []
+    for k in range(len(v) - 1):
+        a, b = v[k], v[k + 1]
+        d = b - a
+        t0, t1, ok = 0.0, 1.0, True
+        for p, q in ((-d[0], a[0] - xmin), (d[0], xmax - a[0]), (-d[1], a[1] - ymin), (d[1], ymax - a[1])):
+            if p == 0:
+                if q < 0:
+                    ok = False
+                    break
+            else:
+                r = q / p
+                if p < 0:
+                    t0 = max(t0, r)
+                else:
+                    t1 = min(t1, r)
+        if not ok or t0 > t1:
+            if cur:
+                pieces.append(cur)
+                cur = []
+            continue
+        pa = a if t0 == 0.0 else a + t0 * d
+        pb = b if t1 == 1.0 else a + t1 * d
+        if cur and np.array_equal(cur[-1], pa):
+            cur.append(pb)
+        else:
+            if cur:
+                pieces.append(cur)
+            cur = [pa, pb]
+        if t1 < 1.0:
+            pieces.append(cur)
+            cur = []
+    if cur:
+        pieces.append(cur)
+    out = []
+    for pc in pieces:
+        arr = np.array(pc, dtype=np.float64)
+        keep = np.r_[True, np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1])) > SNAP_M]
+        arr = arr[keep]
+        if len(arr) >= 2:
+            out.append(arr)
+    return out
+
+
+def _clip_lines(lines: Lines, extent: tuple[float, float, float, float], margin: float) -> None:
+    """Recorta las líneas al MDT ampliado con el margen ANTES de comprobar cruces, cercanía y ángulos y antes de
+    densificar: el coste deja de depender de lo que cae fuera. Guarda la longitud total y la que cae en el MDT."""
+    minx, miny, maxx, maxy = extent
+    rect = box(minx, miny, maxx, maxy)
+    lines.total_length = float(sum(LineString(v[:, :2]).length for v in lines.verts))
+    lines.kept_length = float(sum(LineString(v[:, :2]).intersection(rect).length for v in lines.verts))
+    verts, labels = [], []
+    for v, lab in zip(lines.verts, lines.labels):
+        ps = _clip_polyline(v, minx - margin, miny - margin, maxx + margin, maxy + margin)
+        for i, pc in enumerate(ps):
+            verts.append(pc)
+            labels.append(lab if len(ps) == 1 else f"{lab}[{i}]")
+    lines.verts, lines.labels = verts, labels
+
+
+def load(path: str | Path, dtm_crs, extent: tuple[float, float, float, float] | None = None,
+         margin: float = 0.0) -> Lines:
+    """Lee las líneas (OGR: DXF, GPKG, SHP, GeoJSON…). Exige Z y el CRS horizontal del MDT. Con extent, las recorta
+    al MDT ampliado con margin antes de las demás comprobaciones (ver _clip_lines)."""
     p = Path(path)
     if not p.exists():
         raise ToolError(f"No existe el archivo de líneas de quiebre: {p}")
@@ -144,6 +219,10 @@ def load(path: str | Path, dtm_crs) -> Lines:
         out.warnings.append(f"Se ignoraron {out.ignored} entidades de {p.name} que no son líneas.")
     if not out.verts:
         raise ToolError(f"{p.name} no tiene ninguna línea.")
+    if extent is not None:
+        _clip_lines(out, extent, margin)
+        if not out.verts:
+            raise ToolError(f"Ninguna línea de quiebre de {p.name} cae dentro del MDT.")
     _check_self_intersections(out)
     _split_crossings(out)
     return out
@@ -337,6 +416,11 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
                 if hv[ka] > m or hv[kb] > m:
                     hv[ka] = hv[kb] = m
                     changed = True
+    est = float(sum(math.ceil(lens[i] / min(step[i], hv[ends[i][0]], hv[ends[i][1]])) for i in range(nseg))) + len(lines.verts)
+    if est > MAX_POINTS:
+        raise ToolError(f"Las líneas de quiebre darían ~{est / 1e6:.0f} millones de puntos densificados (tope: "
+                        f"{MAX_POINTS / 1e6:.0f} millones). Revisa el CRS de las líneas o recorta el archivo a la zona del "
+                        "MDT.")
     key: dict[tuple[int, int], int] = {}
     pts: list[tuple[float, float, float]] = []
 
@@ -389,9 +473,10 @@ def prepare(lines: Lines, extent: tuple[float, float, float, float], spacing: fl
     remap = np.full(len(P), -1, np.int64)
     remap[used] = np.arange(len(used))
     P, S = P[used], remap[S]
-    total = sum(LineString(v[:, :2]).length for v in lines.verts)
     rect = box(minx, miny, maxx, maxy)
-    kept = sum(LineString(v[:, :2]).intersection(rect).length for v in lines.verts)
+    total = lines.total_length if lines.total_length is not None else sum(LineString(v[:, :2]).length for v in lines.verts)
+    kept = (lines.kept_length if lines.kept_length is not None
+            else sum(LineString(v[:, :2]).intersection(rect).length for v in lines.verts))
     uv = np.concatenate(lines.verts)
     uvl = np.concatenate([np.full(len(v), i) for i, v in enumerate(lines.verts)])
     uin = (uv[:, 0] >= minx) & (uv[:, 0] <= maxx) & (uv[:, 1] >= miny) & (uv[:, 1] <= maxy)

@@ -474,6 +474,33 @@ def test_clipped_outside_dtm(plane_laz, tmp_path):
         _cs(plane_laz, write_lines(tmp_path / "lejos.gpkg", [[(X0 - 50, Y0, 50.0), (X0 - 40, Y0, 50.0)]]))
 
 
+def test_huge_line_mostly_outside_is_fast(plane_laz, tmp_path):
+    """Robustez (DT): una línea de 10 000 km con ~135 m dentro del MDT se recorta antes de densificar."""
+    import time
+    inside = [(X0 + 5, Y0 + 5), (X0 + 55, Y0 + 5), (X0 + 55, Y0 + 55), (X0 + 25, Y0 + 55)]
+    far = (X0 + 25, Y0 + 55 + 1.0e7)                                  # 10 000 km al norte, sobre el mismo plano
+    L = _on_plane(inside + [far])
+    t0 = time.perf_counter()
+    r = _cs(plane_laz, write_lines(tmp_path / "enorme.gpkg", [L]))
+    dt = time.perf_counter() - t0
+    b = r["breaklines"]
+    assert dt < 5.0, dt
+    assert b["length_m"] == pytest.approx(130 + 1.0e7, abs=1e-3)
+    assert b["clipped_length_m"] == pytest.approx(1.0e7 - 5.0, abs=1e-3)   # dentro: 130 m + los 5 m hasta el borde
+    assert b["densified_points"] < 2000 and b["gabriel_violations"] == 0
+
+
+def test_point_cap(tmp_path):
+    """Tope de 20 M de puntos densificados, con error claro antes de generarlos."""
+    import time
+    v = np.array([[X0, Y0, 10.0], [X0 + 10000.0, Y0, 10.0]])
+    lines = blm.Lines([v], ["larga"])
+    t0 = time.perf_counter()
+    with pytest.raises(ToolError, match="demasiados|millones de puntos.*Revisa el CRS"):
+        blm.prepare(lines, (X0 - 1, Y0 - 1, X0 + 10001, Y0 + 1), 0.0004, 0.0004)
+    assert time.perf_counter() - t0 < 5.0
+
+
 # ------------------------------------------------------------------------------------------------ criterios 8 y 10
 
 def test_confidence_counts_line_as_data_and_log(tmp_path):

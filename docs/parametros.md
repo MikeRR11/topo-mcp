@@ -355,7 +355,8 @@ Así cada tramo queda como **arista del TIN**: el círculo que tiene el tramo co
 - **Caras verticales:** a menos de 1 cm en planta con más de 1 cm de desnivel (un bordillo dibujado a plomo), error. Un MDT 2,5D no las representa: separa las dos líneas al menos 2 cm.
 - **Ángulo mínimo:** dos tramos de un mismo vértice que forman menos de 5° dan error. Ábrelo o separa las líneas.
 - **Tramos cortos plegados:** una polilínea doblada sobre sí misma en ángulo agudo, en menos de 1 m, da error con su ubicación: simplifícala o separa sus tramos. Casi siempre es ruido de digitalización.
-- **Fuera del MDT:** lo que cae fuera se recorta, y se informa cuánto.
+- **Fuera del MDT:** lo que cae fuera se recorta antes de cualquier comprobación y antes de densificar. Se deja un margen de unos pocos metros (el pasillo, más lo que necesitan los vértices de ángulo cerrado), así que un archivo regional de líneas o un vértice erróneo lejano no encarecen el cálculo. El resultado informa cuánto se recortó.
+- **Tope:** más de 20 millones de puntos densificados dentro del MDT es un error. Revisa el CRS de las líneas o recorta el archivo.
 
 Junto a vértices y cruces, la densificación pone los primeros puntos de todos los tramos a las mismas distancias del vértice (capas concéntricas). Así la garantía vale con cualquier ángulo a partir de 5°.
 
