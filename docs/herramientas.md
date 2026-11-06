@@ -290,6 +290,18 @@ acción tomada; capa escarpe_revision con las zonas de escarpe y las de TIN ines
 TIN inestable (H31): celdas cuyo valor cambia > 0,1 m si una perturbación de 0,5 mm invierte la
 diagonal de un cuadrilátero casi cocircular (paredes). Se detectan de forma exhaustiva sobre la
 misma triangulación y se marcan para revisión; el MDT no se modifica.
+Líneas de quiebre (H59, solo MDT TIN): breaklines es un archivo de líneas 3D medidas en campo (bordes de vía,
+cunetas, crestas, pies de talud), en DXF, GPKG, SHP o GeoJSON, en el CRS del MDT (sin CRS declarado se asume
+el del MDT y se avisa). Cada línea se densifica cada breakline_spacing_m (por defecto 0,5 × resolución), se
+quitan los puntos de suelo a menos de breakline_clearance_m (por defecto el paso) y los puntos de la línea
+entran en la triangulación: cada tramo queda como arista del TIN y el MDT reproduce el pliegue. Los cruces
+deben tener la misma cota (|ΔZ| <= 1 cm); dos líneas a menos del paso en planta se densifican más fino; una cara
+vertical (< 1 cm en planta con > 1 cm de desnivel), dos tramos de un vértice a menos de 5° y los tramos cortos
+plegados en ángulo agudo son errores con su ubicación (así toda entrada aceptada deja cada tramo como arista del
+TIN, comprobado en exacto). Salvaguarda del datum: si la mediana de
+|línea - TIN de la nube| en los vértices supera 0,25 m se detiene (allow_breakline_offset=True para seguir);
+los vértices a más de 0,30 m van a la capa quiebres_discrepancia de *_huecos.gpkg. Las líneas cuentan como
+dato medido en la banda 1 de *_confianza.tif. El resultado informa todo en breaklines.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -304,6 +316,10 @@ misma triangulación y se marcan para revisión; el MDT no se modifica.
 | `fill_max_area_m2` | número | `100.0` |
 | `max_interp_dist_m` | número | `5.0` |
 | `tin_max_edge_m` | número (opcional) | — |
+| `breaklines` | texto (opcional) | — |
+| `breakline_spacing_m` | número (opcional) | — |
+| `breakline_clearance_m` | número (opcional) | — |
+| `allow_breakline_offset` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `allow_large` | sí/no | `False` |
 
@@ -526,6 +542,8 @@ label_decimal_sep: DXF listo para Civil 3D, con capas, cierre y rótulos (H49-2;
 Verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D.
 surface_format='landxml' (H58) añade la superficie TIN del MDT en LandXML 1.2, simplificada con
 surface_tolerance_m (0,05 m; 0 = malla completa); ver export_surface. Por defecto 'none': no se escribe.
+breaklines, breakline_spacing_m, breakline_clearance_m y allow_breakline_offset (H59): líneas de quiebre 3D
+impuestas en el MDT, también por teselas (ver create_surface). Se validan antes de procesar la nube.
 No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
 sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
 La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -564,6 +582,10 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `label_decimal_sep` | `,` \| `.` | `,` |
 | `surface_format` | `none` \| `landxml` | `none` |
 | `surface_tolerance_m` | número | `0.05` |
+| `breaklines` | texto (opcional) | — |
+| `breakline_spacing_m` | número (opcional) | — |
+| `breakline_clearance_m` | número (opcional) | — |
+| `allow_breakline_offset` | sí/no | `False` |
 | `tiling` | `auto` \| `none` | `auto` |
 | `tile_size_m` | número (opcional) | — |
 | `tile_buffer_m` | número (opcional) | — |
@@ -661,6 +683,10 @@ del mismo proyecto no caigan en redes distintas. Se informa en 'canonical'.
 | `profile` | `auto` \| `llano` \| `ondulado` \| `montana` \| `alta_montana` \| `selva_densa` \| `urbano` \| `fotogrametria` \| `manual` | `auto` |
 | `ground` | `auto` \| `reclassify` \| `existing` | `auto` |
 | `contour_format` | `gpkg` \| `dxf` \| `shp` | `gpkg` |
+| `breaklines` | texto (opcional) | — |
+| `breakline_spacing_m` | número (opcional) | — |
+| `breakline_clearance_m` | número (opcional) | — |
+| `allow_breakline_offset` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `canonical_tile_m` | número o texto | `auto` |
 

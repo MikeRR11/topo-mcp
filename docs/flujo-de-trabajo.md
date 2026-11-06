@@ -64,6 +64,7 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 - `*_confianza.tif`, banda 1: la distancia de cada celda al punto de suelo más cercano, que mide cuánto se interpoló.
 - `*_confianza.tif`, banda 2 (`tin_inestable`, H31): vale 1 donde el valor del MDT es **arbitrario entre dos triangulaciones** igual de válidas. Ocurre en paredones y bordes de muro, donde cuatro puntos casi equidistantes admiten dos diagonales; la diferencia puede ser de **varios metros**, y una perturbación de medio milímetro basta para cambiarla. En esas celdas no te fíes de la cota; revísalas en la capa `escarpe_revision` del GPKG, donde aparecen con `tipo = tin_inestable`. Suelen ser menos del 0,2 % del MDT.
 - `*_huecos.gpkg`: los polígonos de huecos con su área, causa, distancia máxima y acción tomada.
+- **Líneas de quiebre (opcional):** si el topógrafo midió en campo bordes de vía, cunetas, crestas o pies de talud, pásalas con `breaklines`. El MDT reproduce el pliegue en lugar de redondearlo. Antes de imponerlas se comprueba que su cota casa con la nube: si la mediana de la diferencia supera 0,25 m, se detiene, porque suele ser un datum vertical distinto. Reglas y preparación en [parámetros](parametros.md#9-líneas-de-quiebre-breaklines).
 
 ![MDT con vacíos enmascarados](img/mdt_enmascarado.png)
 

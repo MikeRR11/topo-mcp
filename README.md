@@ -25,7 +25,7 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Exploración** | Metadatos, CRS, densidad y espaciado, conteo por clase ASPRS, vistas en planta, frontal y lateral |
 | **Preparación** | Asignar o transformar el CRS (incluso compuestos con geoide: requiere la rejilla de PROJ y, si falta, se detiene; el tipo de altura de la nube no se detecta, hay que declararlo), limpiar ruido (estadístico, radio, ELM), submuestrear, recortar por rectángulo, polígono o cota, unir, convertir a LAZ/LAS/COPC/CSV/PLY |
 | **Clasificación** | Suelo con SMRF, CSF o PMF; vegetación baja, media y alta por altura sobre el terreno; edificaciones por planaridad y agrupamiento de objetos |
-| **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad |
+| **Superficies** | MDT por TIN o IDW, MDS, modelo de alturas (CHM), imagen de intensidad; líneas de quiebre 3D medidas en campo (bordes de vía, cunetas, crestas, pies de talud) impuestas en el MDT TIN, con salvaguarda del datum vertical (`breaklines`) |
 | **Calidad del MDT** | Diagnóstico de huecos por causa, máscara de vacíos grandes, ráster de confianza, despike y suavizado con tope de cambio vertical; al reclasificar una nube que ya trae suelo, aviso W7 donde nuestro suelo contradice al de la entrada |
 | **Exactitud** | `check_accuracy`: exactitud vertical absoluta del MDT contra puntos de chequeo GNSS según ASPRS 2.ª ed. (2023): NVA con aprobado o rechazo, VVA tal como resulta, RMSEV con el error del levantamiento, sesgo, errores groseros listados (no eliminados), pendiente ≤ 10 % y frase de informe de la §7.15.1 |
 | **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP); con `dxf_style='civil3d'`, el DXF va listo para Civil 3D (capas con color y grosor, bucles cerrados, rótulos de cota sobre las maestras, cabecera métrica), verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas) y sin probar todavía en Civil 3D; superficie TIN en LandXML 1.2 (`export_surface`, o `surface_format='landxml'` en `process_terrain`), simplificada con tolerancia vertical garantizada en todo punto (0,05 m por defecto) y con el contorno y los huecos del MDT, verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D; perfiles longitudinales, volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada), diferencias entre superficies |
@@ -281,7 +281,9 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT
 - [x] Etiquetas de cota y capas listas para Civil 3D en el DXF (`dxf_style='civil3d'` en `make_contours` y `process_terrain`, H49-2; verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas); sin probar todavía en Civil 3D)
 - [x] Superficie TIN en LandXML 1.2 (`export_surface`; `surface_format='landxml'` en `process_terrain`, H58): inserción voraz con tolerancia vertical exacta, contorno y huecos del MDT; verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D
-- [ ] Secciones transversales sobre un eje, líneas de quiebre y bordes de vía
+- [x] Líneas de quiebre 3D del usuario impuestas en el MDT (`breaklines` en `create_surface`, `process_terrain` y `process_batch`, H59 paso 1): cada tramo queda como arista del TIN; validación de cruces, caras verticales y ángulos; salvaguarda del datum vertical. Probado con superficies analíticas; sin validar con líneas de campo independientes
+- [ ] Extracción automática de bordes y crestas (H59 paso 2)
+- [ ] Secciones transversales sobre un eje y bordes de vía
 - [ ] Visor web COPC/Potree
 
 ## Licencia

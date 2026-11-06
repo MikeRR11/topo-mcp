@@ -877,7 +877,9 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     quitan los puntos de suelo a menos de breakline_clearance_m (por defecto el paso) y los puntos de la línea
     entran en la triangulación: cada tramo queda como arista del TIN y el MDT reproduce el pliegue. Los cruces
     deben tener la misma cota (|ΔZ| <= 1 cm); dos líneas a menos del paso en planta se densifican más fino; una cara
-    vertical (< 1 cm en planta con > 1 cm de desnivel) es un error. Salvaguarda del datum: si la mediana de
+    vertical (< 1 cm en planta con > 1 cm de desnivel), dos tramos de un vértice a menos de 5° y los tramos cortos
+    plegados en ángulo agudo son errores con su ubicación (así toda entrada aceptada deja cada tramo como arista del
+    TIN, comprobado en exacto). Salvaguarda del datum: si la mediana de
     |línea - TIN de la nube| en los vértices supera 0,25 m se detiene (allow_breakline_offset=True para seguir);
     los vértices a más de 0,30 m van a la capa quiebres_discrepancia de *_huecos.gpkg. Las líneas cuentan como
     dato medido en la banda 1 de *_confianza.tif. El resultado informa todo en breaklines."""

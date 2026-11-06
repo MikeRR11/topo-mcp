@@ -328,6 +328,70 @@ El resultado y la descripción de la superficie (`desc`) informan el error máxi
 - El MDT debe estar en un CRS proyectado en metros, norte arriba y sin rotación.
 - Antes de leer el MDT se estima la RAM (con `tin_tolerance_m > 0`, en el peor caso, unos 160 B por celda). Si no cabe, se para; `allow_large=True` salta esta comprobación.
 
+## 9. Líneas de quiebre (`breaklines`)
+
+Un MDT hecho solo con LiDAR **redondea los pliegues**: en un borde de vía, una cuneta, una cresta o un pie de talud, la celda queda a medias entre los dos planos, con un error de hasta pendiente × espaciado / 2. Una línea de quiebre medida en campo (GNSS o estación total) **manda sobre la nube en su entorno**, y el MDT reproduce el pliegue. Se pasa con `breaklines` en `create_surface` (solo MDT TIN), `process_terrain` (también por teselas) y `process_batch`.
+
+**Cómo se impone.**
+1. Cada línea se densifica cada `breakline_spacing_m`, con la cota interpolada entre los vértices medidos.
+2. Se quitan los puntos de suelo a menos de `breakline_clearance_m` de la línea (el pasillo).
+3. Los puntos de la línea entran en la triangulación como datos.
+
+Así cada tramo queda como **arista del TIN**: el círculo que tiene el tramo como diámetro no contiene ningún otro punto. Se comprueba siempre, de forma exacta, y no hace falta una triangulación restringida. Las clases de la nube no cambian.
+
+| Parámetro | Por defecto | Qué hace |
+|---|---|---|
+| `breaklines` | — | Archivo de líneas 3D: DXF (`POLYLINE` 3D, `LWPOLYLINE` con elevación, `LINE`), GPKG, SHP o GeoJSON. |
+| `breakline_spacing_m` | 0,5 × celda | Paso de densificación. |
+| `breakline_clearance_m` | el paso | Pasillo sin suelo a cada lado de la línea. Debe ser ≥ paso / 2. |
+| `allow_breakline_offset` | `False` | Sigue aunque las líneas no casen en cota con la nube (ver la salvaguarda). |
+
+**Reglas de entrada.** Cada una da un error claro con la ubicación; ninguna se salta con un parámetro.
+- **Z obligatoria.** Una línea 2D no sirve.
+- **El CRS de las líneas es el del MDT.** Si el archivo no declara CRS (un DXF), se asume el del MDT y se avisa.
+- **Menos de 2 vértices** y **autointersecciones**: error.
+- **Cruces:** dos líneas que se cruzan deben tener la misma cota en el cruce. Con |ΔZ| ≤ 1 cm se aceptan: el cruce pasa a ser un vértice común, con la media de las dos cotas, y se informa. Con más, error. Dos líneas superpuestas también dan error.
+- **Líneas cercanas:** si dos tramos que no comparten vértice están a menos del paso en planta, como la parte alta y la baja de un bordillo, se densifican más fino (paso ≤ distancia / 2) y se informa.
+- **Caras verticales:** a menos de 1 cm en planta con más de 1 cm de desnivel (un bordillo dibujado a plomo), error. Un MDT 2,5D no las representa: separa las dos líneas al menos 2 cm.
+- **Ángulo mínimo:** dos tramos de un mismo vértice que forman menos de 5° dan error. Ábrelo o separa las líneas.
+- **Tramos cortos plegados:** una polilínea doblada sobre sí misma en ángulo agudo, en menos de 1 m, da error con su ubicación: simplifícala o separa sus tramos. Casi siempre es ruido de digitalización.
+- **Fuera del MDT:** lo que cae fuera se recorta, y se informa cuánto.
+
+Junto a vértices y cruces, la densificación pone los primeros puntos de todos los tramos a las mismas distancias del vértice (capas concéntricas). Así la garantía vale con cualquier ángulo a partir de 5°.
+
+**Salvaguarda del datum vertical.** En cada vértice medido se calcula el residuo entre la línea y el TIN de la nube sin líneas.
+- **Si la mediana de |residuo| supera 0,25 m, se detiene.** El error nombra la causa probable: alturas elipsoidales frente al datum vertical del MDT (decenas de metros), otro datum vertical (decímetros), o líneas de otro proyecto o de otra fecha.
+- **`allow_breakline_offset=True`** sigue igualmente y lo deja escrito en el resultado. Úsalo solo si la diferencia es real, por ejemplo una obra nueva.
+- **Los vértices con |residuo| > 0,30 m** salen en la capa `quiebres_discrepancia` de `*_huecos.gpkg`, con su residuo.
+- El resultado informa la mediana, el p95 y el máximo.
+
+**Confianza.** En la banda 1 de `*_confianza.tif`, los puntos de la línea cuentan como dato medido: la distancia al dato es 0 sobre la línea.
+
+**Efecto y coste medidos.** En una tesela PNOA de 1 km² con 10 km de líneas trazadas sobre su propio MDT de 0,5 m:
+- **Celdas que cambian:** el 1,7 %. Fuera de la franja de 1 m del borde exterior del MDT, todas están a menos de 10 m de una línea (p99 a 2,4 m).
+- **Borde exterior:** donde una línea llega al borde del MDT, cambia los triángulos del casco del TIN. En la franja de 1 m del borde (la misma que acota «por teselas = entero», H38), las celdas cambian hasta a 27 m de la línea y, lejos de ella, hasta ~0,2 m. Esos triángulos de borde ya son poco fiables sin líneas.
+
+  | En la franja, distancia a la línea | Celdas | \|Δz\| máximo | p95 |
+  |---|---|---|---|
+  | 0–1 m | 139 | 1,04 m | 0,30 m |
+  | 1–2 m | 95 | 0,43 m | 0,29 m |
+  | 2–5 m | 138 | 0,37 m | 0,31 m |
+  | 5–10 m | 103 | 0,34 m | 0,24 m |
+  | 10–30 m | 91 | 0,17 m | 0,16 m |
+
+  Junto a la línea, el cambio es el propio pliegue que impone. Las líneas de esta medición van rectas entre vértices cada 10 m, así que se apartan del relieve entre ellos.
+- **Coste:** `create_surface` tarda un 5 % más; la RAM no cambia.
+
+**Cómo preparar las líneas.**
+- **Civil 3D:** exporta las líneas características o las polilíneas 3D a DXF (polilínea 3D, con una cota por vértice) o, desde Map 3D, a SHP o GPKG con Z. Una `LWPOLYLINE` solo tiene una cota para toda la línea: sirve para bordes horizontales, no para una cuneta con pendiente. Exporta en el mismo sistema de coordenadas y con el mismo datum vertical que la nube.
+- **QGIS:** guarda las líneas en una capa `LineStringZ` (GPKG). Si vienen de puntos GNSS, une los puntos en el orden del levantamiento (Procesamiento → «Puntos a ruta») conservando la Z. Revisa el CRS de la capa antes de exportar.
+- **En los dos casos:** mide los cruces con una sola cota, no dupliques un tramo en dos líneas y no digitalices a mano zigzags de pocos centímetros.
+
+**Lo que no hace todavía.**
+- No extrae las líneas de la nube: eso es el paso 2.
+- No escribe las líneas como `Breaklines` en el LandXML. La superficie de `export_surface` sale del MDT, que ya lleva el pliegue a la resolución de la celda.
+- La exactitud con datos reales no está validada con líneas de campo independientes; las pruebas son analíticas (ver el README).
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -340,5 +404,6 @@ El resultado y la descripción de la superficie (`desc`) informan el error máxi
 | Curvas para planos | `smooth_sigma_px` 1–2, `min_closed_length` por defecto |
 | Curvas para ingeniería | `smooth_sigma_px=0`, `min_closed_length=0` |
 | Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
+| Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

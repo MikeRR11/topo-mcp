@@ -8,6 +8,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Líneas de quiebre del usuario en el MDT (H59):** `breaklines`, `breakline_spacing_m`, `breakline_clearance_m` y `allow_breakline_offset` en `create_surface` (MDT TIN), `process_terrain` (también por teselas) y `process_batch`. Sin líneas, nada cambia.
+  - **Entrada:** líneas 3D medidas en campo (bordes de vía, cunetas, crestas, pies de talud) en DXF, GPKG, SHP o GeoJSON.
+  - **Método:** cada línea se densifica (paso por defecto 0,5 × celda) y se quitan los puntos de suelo de un pasillo a su alrededor. Sus puntos entran en la misma triangulación de PDAL, así que cada tramo queda como arista del TIN y el MDT reproduce el pliegue. Se comprueba siempre, de forma exacta. Junto a vértices y cruces, los primeros puntos de todos los tramos van a las mismas distancias del vértice.
+  - **Reglas de entrada**, con errores claros que dan la ubicación: Z obligatoria; CRS del MDT; cruces con la misma cota (|ΔZ| ≤ 1 cm, el cruce pasa a ser un vértice común); caras verticales; ángulos de menos de 5°; tramos cortos plegados. Las líneas cercanas se densifican más fino, y lo que cae fuera del MDT se recorta.
+  - **Salvaguarda del datum vertical:** si la mediana de |línea − TIN de la nube| supera 0,25 m, se detiene y nombra la causa probable. Los vértices a más de 0,30 m salen en la capa `quiebres_discrepancia` del GPKG de huecos.
+  - **Confianza:** las líneas cuentan como dato medido en la banda 1 de `*_confianza.tif`.
+  - **Pruebas analíticas:** valle en V oblicuo, cresta, talud con cresta y pie, y tronco de pirámide de 20 caras. Con las líneas, el MDT queda a ≤ 1 mm de la superficie en todas las celdas; sin ellas, a ≥ 10 cm junto al pliegue.
+  - **En una tesela PNOA de 1 km² con 10 km de líneas:** el efecto es local (fuera de la franja de 1 m del borde exterior, todo cambio está a menos de 10 m de una línea) y `create_surface` tarda un 5 % más.
+  - **Sin validar** con líneas de campo independientes.
 - **Superficie TIN en LandXML 1.2 (H58):** herramienta nueva `export_surface(raster, tin_tolerance_m=0.05)`, que escribe `<mdt>_superficie.xml`, y `surface_format='landxml'` en `process_terrain` (con `surface_tolerance_m`). Por defecto `'none'`: las salidas de `process_terrain` no cambian. Verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D.
   - **Archivo:** nodos en el centro de las celdas con dato, con `P` = norte este cota y cotas a mm. `CoordinateSystem` lleva el EPSG del CRS horizontal (también con un CRS compuesto) y el datum vertical. La descripción de la superficie da el error máximo, el RMS y la media con signo de la simplificación. La misma entrada da siempre los mismos bytes.
   - **Con `tin_tolerance_m=0`:** la malla completa del MDT, con un nodo por celda con dato que use alguna cara y diagonal constante NO-SE. Los nodos aislados no se escriben y se cuentan en `isolated_nodes_omitted`.
