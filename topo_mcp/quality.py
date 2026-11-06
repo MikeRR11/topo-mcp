@@ -115,12 +115,22 @@ def bin_grids(pts: np.ndarray, transform, width: int, height: int, into: dict | 
 
 def analyze(cloud: Path, transform, width: int, height: int,
             fill_max_area: float, max_interp_dist: float,
-            void_policy: str = "mask_large") -> dict[str, Any]:
-    """Calcula medida/hueco/causa/acción por celda en la rejilla indicada."""
+            void_policy: str = "mask_large", extra_ground: np.ndarray | None = None) -> dict[str, Any]:
+    """Calcula medida/hueco/causa/acción por celda en la rejilla indicada. extra_ground (H59): puntos (X, Y) que
+    cuentan como suelo medido (los de las líneas de quiebre)."""
     if void_policy not in ("mask_large", "interpolate_all", "mask_all"):
         raise ToolError("void_policy debe ser mask_large, interpolate_all o mask_all.")
     grids = bin_grids(_points_xy_class(cloud), transform, width, height)
+    if extra_ground is not None and len(extra_ground):
+        add_extra_ground(grids, extra_ground, transform, width, height)
     return analyze_grids(grids, transform, width, height, fill_max_area, max_interp_dist, void_policy)
+
+
+def add_extra_ground(grids: dict, pts: np.ndarray, transform, width: int, height: int) -> None:
+    """H59: los puntos de las líneas de quiebre cuentan como suelo medido (y como dato) en las rejillas."""
+    c = _bin(pts, transform, width, height)
+    grids["ground"] += c
+    grids["all"] += c
 
 
 def analyze_grids(grids: dict, transform, width: int, height: int, fill_max_area: float, max_interp_dist: float,
@@ -235,7 +245,8 @@ def analyze_grids(grids: dict, transform, width: int, height: int, fill_max_area
 
 # --------------------------------------------------------------------------- escritura
 
-def data_footprint(cloud: Path, transform, width: int, height: int, ground_only: bool = False):
+def data_footprint(cloud: Path, transform, width: int, height: int, ground_only: bool = False,
+                   extra_ground: np.ndarray | None = None):
     """Huella de los datos (la misma que en analyze: celdas con puntos sin ruido, cierre de 2 celdas
     y huecos internos rellenos) y distancia, en m, de cada celda a la celda más cercana con datos
     (con suelo si ground_only). Para declarar el relleno de MDS, CHM, intensidad y MDT sin control
@@ -243,11 +254,13 @@ def data_footprint(cloud: Path, transform, width: int, height: int, ground_only:
     res = abs(transform.a)
     pts = _points_xy_class(cloud)
     allpts = _bin(pts, transform, width, height)
+    extra = _bin(extra_ground, transform, width, height) if extra_ground is not None and len(extra_ground) else 0
+    allpts = allpts + extra
     st = np.ones((3, 3))
     has_data = ndimage.binary_erosion(ndimage.binary_dilation(allpts > 0, st, iterations=2),
                                       st, iterations=2, border_value=1)
     footprint = ndimage.binary_fill_holes(has_data)
-    src = _bin(pts, transform, width, height, pts["Classification"] == 2) > 0 if ground_only else allpts > 0
+    src = (_bin(pts, transform, width, height, pts["Classification"] == 2) + extra) > 0 if ground_only else allpts > 0
     dist = ndimage.distance_transform_edt(~src) * res if src.any() else np.full((height, width), np.inf)
     return footprint, dist
 

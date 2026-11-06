@@ -13,6 +13,7 @@ import contextvars  # noqa: E402
 import functools  # noqa: E402
 import inspect  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any, Literal  # noqa: E402
@@ -839,6 +840,8 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
                    void_policy: Literal["mask_large", "interpolate_all", "mask_all"] = "mask_large",
                    fill_max_area_m2: float = 100.0, max_interp_dist_m: float = 5.0,
                    tin_max_edge_m: float | None = None,
+                   breaklines: str | None = None, breakline_spacing_m: float | None = None,
+                   breakline_clearance_m: float | None = None, allow_breakline_offset: bool = False,
                    allow_unknown_crs: bool = False,
                    allow_large: bool = False) -> dict[str, Any]:
     """Genera un ráster GeoTIFF.
@@ -867,7 +870,17 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     acción tomada; capa escarpe_revision con las zonas de escarpe y las de TIN inestable).
     TIN inestable (H31): celdas cuyo valor cambia > 0,1 m si una perturbación de 0,5 mm invierte la
     diagonal de un cuadrilátero casi cocircular (paredes). Se detectan de forma exhaustiva sobre la
-    misma triangulación y se marcan para revisión; el MDT no se modifica."""
+    misma triangulación y se marcan para revisión; el MDT no se modifica.
+    Líneas de quiebre (H59, solo MDT TIN): breaklines es un archivo de líneas 3D medidas en campo (bordes de vía,
+    cunetas, crestas, pies de talud), en DXF, GPKG, SHP o GeoJSON, en el CRS del MDT (sin CRS declarado se asume
+    el del MDT y se avisa). Cada línea se densifica cada breakline_spacing_m (por defecto 0,5 × resolución), se
+    quitan los puntos de suelo a menos de breakline_clearance_m (por defecto el paso) y los puntos de la línea
+    entran en la triangulación: cada tramo queda como arista del TIN y el MDT reproduce el pliegue. Los cruces
+    deben tener la misma cota (|ΔZ| <= 1 cm); dos líneas a menos del paso en planta se densifican más fino; una cara
+    vertical (< 1 cm en planta con > 1 cm de desnivel) es un error. Salvaguarda del datum: si la mediana de
+    |línea - TIN de la nube| en los vértices supera 0,25 m se detiene (allow_breakline_offset=True para seguir);
+    los vértices a más de 0,30 m van a la capa quiebres_discrepancia de *_huecos.gpkg. Las líneas cuentan como
+    dato medido en la banda 1 de *_confianza.tif. El resultado informa todo en breaklines."""
     params = dict(locals())
     _check_positive(resolution=resolution)
     started = time.time()
@@ -883,6 +896,11 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
     cells = grid["width"] * grid["height"]
     if cells > 400e6:
         raise ToolError(f"Saldrían ~{cells / 1e6:.0f} millones de celdas; aumenta la resolución.")
+    bl = None
+    if breaklines is not None:
+        if not (kind == "dtm" and method == "tin"):
+            raise ToolError("Las líneas de quiebre solo se usan con kind='dtm' y method='tin'.")
+        bl = _breaklines_prepare(breaklines, breakline_spacing_m, breakline_clearance_m, resolution, p, grid)
 
     stages: list[dict] = [_reader(p)]
     if kind in ("dtm", "chm"):
@@ -926,6 +944,8 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         mem = eng.memory_array(p)
         allp = mem if mem is not None else eng.read_cloud(p)
         tp = ground.tin_points(allp[allp["Classification"] == 2])
+        if bl is not None:
+            tp = _breaklines_apply(bl, tp, allow_breakline_offset, out)
         eng.run(stages[2:], allowed_out=output_dir(p), arrays=tp, srs_from=p)
         result = {"output": str(out), "points_processed": int(len(tp)), "summary": terrain.raster_stats(out)}
         j.output(out)
@@ -944,7 +964,8 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         # declararlo. Fuera de la huella siempre queda sin dato, y se entrega la distancia al dato.
         import numpy as np
         transform, w, h, crs = quality.grid_of_raster(out)
-        foot, dist = quality.data_footprint(p, transform, w, h, ground_only=kind in ("dtm", "chm"))
+        foot, dist = quality.data_footprint(p, transform, w, h, ground_only=kind in ("dtm", "chm"),
+                                            extra_ground=_bl_xy(bl))
         with rasterio.open(out, "r+") as ds:
             z = ds.read(1); nod = ds.nodata if ds.nodata is not None else -9999.0
             outside = ~foot & (z != nod)
@@ -960,12 +981,84 @@ def create_surface(path: str, kind: Literal["dtm", "dsm", "chm", "intensity"] = 
         if fill_gaps:
             result["filled_cells"] = int((valid1 & ~valid0).sum())
     if kind == "dtm" and gap_control:
-        gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m, unstable=unstable)
+        gc = _apply_gap_control(p, out, void_policy, fill_max_area_m2, max_interp_dist_m, unstable=unstable,
+                                extra_ground=_bl_xy(bl))
         result["gap_control"] = gc
         outputs += [Path(f) for f in (gc["confidence_raster"], gc["gaps_vector"]) if f]
+    if bl is not None:
+        gpkg = Path(result.get("gap_control", {}).get("gaps_vector") or sibling_output(out, "huecos", ".gpkg"))
+        _breaklines_finish(bl, result, gpkg, out, outputs)
     result["summary"] = terrain.raster_stats(out)
-    log_job("create_surface", params, [p], outputs, pipeline=stages, result=result, started=started)
+    log_job("create_surface", params, [p] + ([bl["file"]] if bl else []), outputs, pipeline=stages, result=result,
+            started=started)
     return result
+
+
+def _bl_xy(bl: dict | None):
+    """Puntos de las líneas de quiebre (X, Y) para las rejillas de huella y distancia (H59, criterio 8)."""
+    if bl is None:
+        return None
+    from . import breaklines as blm
+    return blm.line_points(bl["prep"])
+
+
+def _breaklines_prepare(path: str, spacing: float | None, clearance: float | None, resolution: float, cloud: Path,
+                        grid: dict) -> dict:
+    """H59: lee, valida, densifica y recorta las líneas de quiebre a la rejilla del MDT (antes de leer la nube)."""
+    from . import breaklines as blm
+    s_, c_ = blm.check_params(spacing, clearance, resolution)
+    f = resolve_input(path)
+    lines = blm.load(f, eng.srs_of_cloud(cloud))
+    ext = (grid["origin_x"], grid["origin_y"], grid["origin_x"] + grid["width"] * resolution,
+           grid["origin_y"] + grid["height"] * resolution)
+    prep = blm.prepare(lines, ext, s_, c_)
+    if len(prep.segs) == 0:
+        raise ToolError(f"Ninguna línea de quiebre de {f.name} cae dentro del MDT.")
+    return {"file": f, "lines": lines, "prep": prep, "spacing": s_, "clearance": c_}
+
+
+def _breaklines_apply(bl: dict, tp, allow_offset: bool, out: Path):
+    """H59: salvaguarda del datum, pasillo y puntos de la línea en la triangulación. Devuelve los puntos del TIN."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    from . import breaklines as blm
+    xy = np.c_[tp["X"], tp["Y"]]
+    tree = cKDTree(xy)
+    res = blm.residuals(bl["prep"], tp, tree)
+    bl["residuals"] = res
+    bl["datum"] = blm.datum_check(res, allow_offset)          # se detiene aquí si el datum no casa
+    cor = blm.corridor(xy, bl["prep"], bl["clearance"], tree)
+    bl["corridor"] = {k: v for k, v in cor.items() if k != "keep"}
+    tin = np.concatenate([tp[cor["keep"]], blm.line_points(bl["prep"])])
+    if os.environ.get("TOPO_MCP_BREAKLINE_DIAG"):
+        # Modo diagnóstico (criterio 3): los puntos que entran al Delaunay y los tramos de la línea.
+        diag = sibling_output(out, "quiebres_tin", ".npz")
+        np.savez(diag, tin=np.c_[tin["X"], tin["Y"], tin["Z"]], line=bl["prep"].pts, segs=bl["prep"].segs,
+                 n_ground=int(cor["keep"].sum()))
+        bl["diagnostic"] = str(diag)
+    return tin
+
+
+def _breaklines_finish(bl: dict, result: dict, gpkg: Path, out: Path, outputs: list) -> None:
+    from . import breaklines as blm
+    crs = quality.grid_of_raster(out)[3]
+    n_disc = blm.write_discrepancy(gpkg, bl["prep"], bl["residuals"], bl["lines"].labels, crs.to_wkt() if crs else None)
+    if n_disc and gpkg not in outputs:
+        outputs.append(gpkg)
+        result.setdefault("gap_control", {})["gaps_vector"] = str(gpkg)
+    warns = list(bl["lines"].warnings) + ([bl["datum"]["warning"]] if bl["datum"].get("warning") else [])
+    if bl["corridor"]["gabriel_violations"]:
+        warns.append(f"{bl['corridor']['gabriel_violations']} tramos de las líneas de quiebre tienen un punto dentro de "
+                     "su círculo diametral: puede que no queden como arista del TIN.")
+    result["breaklines"] = {"file": str(bl["file"]), **bl["prep"].info,
+                            "ground_points_removed": bl["corridor"]["removed"],
+                            "gabriel_violations": bl["corridor"]["gabriel_violations"],
+                            "gabriel_violation_xy": bl["corridor"].get("gabriel_violation_xy", []),
+                            "datum": bl["datum"], "discrepancy_layer": "quiebres_discrepancia" if n_disc else None,
+                            "discrepancy_vertices": n_disc, "warnings": warns,
+                            **({"diagnostic": bl["diagnostic"]} if bl.get("diagnostic") else {})}
+    if warns:
+        result.setdefault("warnings", []).extend(warns)
 
 
 def _tin_h31(cloud: Path, dtm: Path, face: dict, resolution: float, gpts=None):
@@ -1007,7 +1100,8 @@ def _tin_h31_arrays(gpts, z0, T, face: dict, resolution: float, nod: float = -99
 
 def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: float,
                        max_interp_dist: float, grids: dict | None = None,
-                       unstable: Any = None, review_layers: list[dict] | None = None) -> dict[str, Any]:
+                       unstable: Any = None, review_layers: list[dict] | None = None,
+                       extra_ground: Any = None) -> dict[str, Any]:
     """review_layers: [{"mask", "layer", "tipo", "aviso", "nodata"}] (H41: tesela fallida, NoData en su núcleo;
     H42: ruido bajo a revisar). Con nodata=True las celdas quedan sin cota (nunca se interpolan) y sin confianza."""
     import numpy as np
@@ -1015,7 +1109,8 @@ def _apply_gap_control(cloud: Path, dtm: Path, void_policy: str, fill_max_area: 
 
     transform, w, h, crs = quality.grid_of_raster(dtm)
     an = (quality.analyze_grids(grids, transform, w, h, fill_max_area, max_interp_dist, void_policy) if grids is not None
-          else quality.analyze(cloud, transform, w, h, fill_max_area, max_interp_dist, void_policy))
+          else quality.analyze(cloud, transform, w, h, fill_max_area, max_interp_dist, void_policy,
+                               extra_ground=extra_ground))
     mask = an["action"] == 2
     interp = an["action"] == 1
     labels = an["labels"]
@@ -1547,6 +1642,8 @@ def process_batch(paths: list[str] | str, workers: int | None = None,
                                    "urbano", "fotogrametria", "manual"] = "auto",
                   ground: Literal["auto", "reclassify", "existing"] = "auto",
                   contour_format: Literal["gpkg", "dxf", "shp"] = "gpkg",
+                  breaklines: str | None = None, breakline_spacing_m: float | None = None,
+                  breakline_clearance_m: float | None = None, allow_breakline_offset: bool = False,
                   allow_unknown_crs: bool = False,
                   canonical_tile_m: float | Literal["auto"] = "auto") -> dict[str, Any]:
     """Ejecuta process_terrain sobre varias nubes EN PARALELO (un proceso por archivo).
@@ -1582,6 +1679,9 @@ def process_batch(paths: list[str] | str, workers: int | None = None,
                                     ground=ground, contour_format=contour_format,
                                     allow_unknown_crs=allow_unknown_crs,
                                     canonical_tile_m=canon["tile_m"]).items() if v is not None}
+    if breaklines is not None:   # H59: el mismo archivo de líneas para todo el lote; cada nube recorta lo suyo
+        kwargs.update(breaklines=str(resolve_input(breaklines)), breakline_spacing_m=breakline_spacing_m,
+                      breakline_clearance_m=breakline_clearance_m, allow_breakline_offset=allow_breakline_offset)
     res = batch.run(files, pts, kwargs, workers,
                     on_done=lambda i, n, r: j.step(f"{i}/{n} terminados ({Path(r['path']).name})", 0.02 + 0.96 * i / n))
     for r in res["results"]:
@@ -1626,6 +1726,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
                     dxf_style: Literal["simple", "civil3d"] = "simple", label_height_m: float = 2.0,
                     label_spacing_m: float = 250.0, label_decimal_sep: Literal[",", "."] = ",",
                     surface_format: Literal["none", "landxml"] = "none", surface_tolerance_m: float = 0.05,
+                    breaklines: str | None = None, breakline_spacing_m: float | None = None,
+                    breakline_clearance_m: float | None = None, allow_breakline_offset: bool = False,
                     tiling: Literal["auto", "none"] = "auto", tile_size_m: float | None = None,
                     tile_buffer_m: float | None = None,
                     allow_unknown_crs: bool = False,
@@ -1650,6 +1752,8 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
     Verificado con el lector CAD de ArcGIS Pro 3.2; sin probar todavía en Civil 3D.
     surface_format='landxml' (H58) añade la superficie TIN del MDT en LandXML 1.2, simplificada con
     surface_tolerance_m (0,05 m; 0 = malla completa); ver export_surface. Por defecto 'none': no se escribe.
+    breaklines, breakline_spacing_m, breakline_clearance_m y allow_breakline_offset (H59): líneas de quiebre 3D
+    impuestas en el MDT, también por teselas (ver create_surface). Se validan antes de procesar la nube.
     No ejecuta classify_above_ground: con mask_large, las oclusiones grandes sin clasificar quedan
     sin dato. Para interpolar bajo edificios, usa el flujo paso a paso.
     La nube se lee una sola vez y pasa en memoria por ruido, suelo y MDT: solo se escribe la nube
@@ -1685,6 +1789,11 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         raise ToolError("simplify_tolerance_m no puede ser negativo.")
     if surface_format != "none" and not surface_tolerance_m >= 0:
         raise ToolError("surface_tolerance_m debe ser >= 0 (m).")
+    if breaklines is not None:                  # H59: la geometría y el CRS de las líneas, antes de leer la nube
+        from . import breaklines as _blm
+        if breakline_spacing_m is not None:
+            _blm.check_params(breakline_spacing_m, breakline_clearance_m, 2 * breakline_spacing_m)
+        _blm.load(resolve_input(breaklines), eng.srs_of_cloud(p))
     if surface_format != "none":                # el núcleo se comprueba antes de procesar la nube
         from . import core
         core.lib()
@@ -1713,6 +1822,14 @@ def process_terrain(path: str, resolution: float | None = None, contour_interval
         return _process_terrain_flow(p, params, started, steps, cloud, j, resolution, contour_interval, profile,
                                      ground, remove_noise, ground_method, slope, window, contour_format,
                                      contour_smooth_px, min_closed_length, allow_unknown_crs, allow_large)
+
+
+def _bl_kwargs(params: dict) -> dict[str, Any]:
+    """Parámetros de H59 que process_terrain pasa a create_surface; sin líneas, ninguno (la llamada no cambia)."""
+    if params.get("breaklines") is None:
+        return {}
+    return {k: params[k] for k in ("breaklines", "breakline_spacing_m", "breakline_clearance_m",
+                                   "allow_breakline_offset")}
 
 
 def _dxf_kwargs(params: dict) -> dict[str, Any]:
@@ -1781,7 +1898,7 @@ def _process_terrain_flow(p, params, started, steps, cloud, j, resolution, conto
         cloud = steps["ground"]["output"]
     j.step("MDT con control de huecos", 0.45, until=0.85)
     steps["dtm"] = create_surface(cloud, kind="dtm", resolution=resolution, method="tin", allow_large=allow_large,
-                                  allow_unknown_crs=allow_unknown_crs)
+                                  allow_unknown_crs=allow_unknown_crs, **_bl_kwargs(params))
     dtm = steps["dtm"]["output"]
     gc = steps["dtm"].get("gap_control") or {}
     if gc.get("confidence_raster"):
@@ -1852,6 +1969,7 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
         "resolution_m": resolution, "contour_interval_m": contour_interval,
         "ground_classes": steps["ground"].get("classes"),
         "dtm_stats": steps["dtm"]["summary"],
+        **({"breaklines": steps["dtm"]["breaklines"]} if steps["dtm"].get("breaklines") else {}),
         "gap_control": {k: v for k, v in steps["dtm"].get("gap_control", {}).items() if k != "largest_gaps"},
         "contours": {k: v for k, v in steps["contours"].items() if k != "file"},
         **({"surface": {k: v for k, v in steps["surface"].items() if k != "file"}} if surface else {}),
@@ -1866,6 +1984,8 @@ def _finish_terrain(p, params, started, steps, j, suggestion, use_existing, clou
     bq = eng.quickinfo(p).get("bounds") or {}
     area = (bq.get("maxx", 0) - bq.get("minx", 0)) * (bq.get("maxy", 0) - bq.get("miny", 0)) if bq else None
     w4 = _implausible_ground_warning(steps["ground"].get("classes"), area)
+    for w_ in ((steps["dtm"].get("breaklines") or {}).get("warnings") or []):                    # H59
+        summary.setdefault("warnings", []).append(w_)
     for w_ in ((suggestion.get("warnings") or []) + (steps["ground"].get("warnings") or [])   # H41
                + [x_ for x_ in (w1, w4) if x_] + (steps.get("warnings") or [])):              # H42: W1-W4
         if w_ not in summary.get("warnings", []):
@@ -1908,6 +2028,22 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
     transform, w, h = quality.grid_from_bounds(b["minx"], b["miny"], b["maxx"], b["maxy"], resolution)
     if w * h > 400e6:
         raise ToolError(f"Saldrían ~{w * h / 1e6:.0f} millones de celdas; aumenta la resolución.")
+    bl = None
+    if params.get("breaklines") is not None:   # H59: las mismas líneas densificadas para todas las teselas
+        from . import breaklines as _blm
+        bl = _breaklines_prepare(params["breaklines"], params.get("breakline_spacing_m"),
+                                 params.get("breakline_clearance_m"), resolution, p,
+                                 {"origin_x": transform.c, "origin_y": transform.f - h * resolution, "width": w,
+                                  "height": h})
+        bl_lp = _blm.line_points(bl["prep"])
+        bl_uv = np.zeros(len(bl["prep"].user_vertices), dtype=[("X", "f8"), ("Y", "f8")])
+        bl_uv["X"], bl_uv["Y"] = bl["prep"].user_vertices[:, 0], bl["prep"].user_vertices[:, 1]
+        _bp, _bs = bl["prep"].pts, bl["prep"].segs
+        bl_mid = np.zeros(len(_bs), dtype=[("X", "f8"), ("Y", "f8")])
+        bl_mid["X"] = 0.5 * (_bp[_bs[:, 0], 0] + _bp[_bs[:, 1], 0])
+        bl_mid["Y"] = 0.5 * (_bp[_bs[:, 0], 1] + _bp[_bs[:, 1], 1])
+        bl_res = np.full(len(bl_uv), np.nan)
+        bl_cor = {"removed": 0, "gabriel_violations": 0, "gabriel_violation_xy": []}
     # (ii-b): las teselas de F3d agrupan teselas canónicas de SMRF y su buffer las cubre enteras
     gp_c, _ = profiles.resolve(suggestion["profile"], p, {"window": window})
     window_c = float(gp_c["window"])
@@ -2064,6 +2200,23 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
                 grids = quality.bin_grids(arr[core_m & (arr["Classification"] != 7) & (arr["Classification"] != 18)],
                                           transform, w, h, into=grids)
                 gpts = _ground_mod.tin_points(arr[arr["Classification"] == 2])
+                if bl is not None and len(gpts):
+                    # H59: residuos de los vértices del núcleo, pasillo y puntos de la línea de la tesela con buffer
+                    from scipy.spatial import cKDTree as _KD
+                    gxy = np.c_[gpts["X"], gpts["Y"]]
+                    gtree = _KD(gxy)
+                    vm = _tiling.core_mask(bl_uv, t, tiles)
+                    rk = _blm.residuals(bl["prep"], gpts, gtree, mask=vm)
+                    bl_res[vm] = rk[vm]
+                    cor_k = _blm.corridor(gxy, bl["prep"], bl["clearance"], gtree,
+                                          seg_mask=_tiling.core_mask(bl_mid, t, tiles))
+                    bl_cor["removed"] += int((~cor_k["keep"] & _tiling.core_mask(gpts, t, tiles)).sum())
+                    bl_cor["gabriel_violations"] += cor_k["gabriel_violations"]
+                    bl_cor["gabriel_violation_xy"] += cor_k.get("gabriel_violation_xy", [])
+                    bx0, by0, bx1, by1 = t.buffered
+                    lin = (bl_lp["X"] >= bx0) & (bl_lp["X"] <= bx1) & (bl_lp["Y"] >= by0) & (bl_lp["Y"] <= by1)
+                    gpts = np.concatenate([gpts[cor_k["keep"]], bl_lp[lin]])
+                    del gxy, gtree, cor_k
                 # W2 (H42): lo que necesita los puntos se calcula aquí, con la tesela y su buffer, antes de liberarla
                 low_prep = noise.low_review_prepare(arr[["X", "Y", "Z", "Classification"]],
                                                     max_width_m=_gross_low_width(canon_m))
@@ -2108,6 +2261,11 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
         if grids is None or grids["ground"].sum() == 0:
             raise ToolError("No quedó suelo (clase 2) en ninguna tesela."
                             + (f" Fallaron {len(failed_tiles)} teselas: {failed_tiles[0]['error']}" if failed_tiles else ""))
+        if bl is not None:   # H59: con todos los vértices evaluados; se detiene antes de entregar nada
+            bl["residuals"] = bl_res
+            bl["datum"] = _blm.datum_check(bl_res, bool(params.get("allow_breakline_offset")))
+            bl["corridor"] = {**bl_cor, "gabriel_violation_xy": bl_cor["gabriel_violation_xy"][:10]}
+            quality.add_extra_ground(grids, bl_lp, transform, w, h)
         # Todas las teselas terminaron: ahora sí, a sus nombres finales
         cloud_part.replace(out_cloud)
         dtm_part.replace(dtm)
@@ -2151,6 +2309,9 @@ def _process_terrain_tiled(p, params, started, steps, j, resolution, contour_int
             steps.setdefault("warnings", []).append(warn7)
     steps["dtm"] = {"output": str(dtm), "filled_cells": filled, "gap_control": gc, "summary": terrain.raster_stats(dtm)}
     outs = [dtm, Path(gc["confidence_raster"])] + ([Path(gc["gaps_vector"])] if gc.get("gaps_vector") else [])
+    if bl is not None:
+        _breaklines_finish(bl, steps["dtm"], Path(gc.get("gaps_vector") or sibling_output(Path(dtm), "huecos", ".gpkg")),
+                           Path(dtm), outs)
     log_job("create_surface", {"path": str(out_cloud), "kind": "dtm", "resolution": resolution, "method": "tin",
                                "tiled": True}, [out_cloud], outs, result=steps["dtm"], started=started)
     return _finish_terrain(p, params, started, steps, j, suggestion, use_existing, str(out_cloud), str(dtm),
