@@ -8,6 +8,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Rasante, áreas de corte y relleno y volumen por áreas extremas (H52 paso 2):** `grade_line`, `template`, `allow_partial`, `sigma_z_m`, `accuracy_json`, `accuracy_cover` y `correlation_length_m` en `cross_sections`. Sin `grade_line` nada cambia: las salidas de `cross_sections` y de las demás herramientas son idénticas a las de antes.
+  - **Rasante:** PIV con curvas verticales parabólicas simétricas (Lv), en lista o CSV; el perfil y las secciones usan la misma.
+  - **Sección típica** simétrica, sin valores por defecto: semiancho de la corona, bombeo hacia abajo desde el eje y taludes de corte y relleno en H:V. El talud lo decide el terreno en el borde de la corona y el chaflán es la primera intersección hacia afuera.
+  - **Áreas** exactas entre chaflanes (terreno lineal entre muestras, cortando en los cruces) y **volumen** (A_i + A_{i+1})/2·Δs con acumulados, sin factores. Error conocido del método: Δs³/12·A'' por tramo.
+  - **Secciones incompletas** (chaflán fuera del ancho o hueco sin dato): error con las abscisas, o con `allow_partial`, excluidas y sus tramos sin volumen.
+  - **Incertidumbre** con las reglas de H51: pesos trapeciales × Δs̄ repartidos en el bilineal, sobre un ráster de pesos; la rasante y la sección típica son exactas. u y U95 del corte, el relleno y el neto, y u por tramo en el CSV.
+  - **Salidas:** `*_areas.csv`, `*_volumenes.csv`, la rasante en el perfil, la capa `chaflanes` del GPKG y `SECCION_DISENO` con el rótulo de áreas en el DXF.
+  - **Pruebas exactas:** corte y relleno en llano (24,91 y 43,5 m²), sección mixta (3,125 y 25/7 m²), primera intersección con un cerro más allá, áreas extremas (2436,0 m³), curva vertical (99,25 en el PIV), u conservadora (140 m³), u con JSON y L frente a la suma directa sobre los pesos, y linealización con el MDT desplazado 1 mm.
+  - **Costo en una tesela PNOA de 1 km² (MDT de 1 m):** eje en zigzag de 3 km, secciones cada 20 m, ±30 m y paso de 0,25 m (155 secciones): con rasante y sección típica, 8 s y 460 MB de pico; con accuracy_json y L = 30 m, 8 s y 490 MB (sin rasante, 7 s).
+  - Sin peralte, sobreancho, cunetas, bermas, secciones asimétricas ni corrección por curvatura (Pappus). DXF sin probar todavía en Civil 3D.
 - **Incertidumbre de los volúmenes y nivel de detección de la DoD (H51):** `sigma_z_m`, `sigma_z_base_m`, `accuracy_json`, `accuracy_json_base`, `accuracy_cover` y `correlation_length_m` en `compute_volume`; `threshold` numérico o `"lod95"`, `sigma_z_new_m`, `sigma_z_old_m`, `accuracy_json_new`, `accuracy_json_old`, `accuracy_cover` y `correlation_length_m` en `compare_surfaces`. Sin σ, nada cambia salvo el campo nuevo `incertidumbre` («sin incertidumbre»).
   - **Modelo:** u_V² = (A_w·u_b)² + a²·σ_r²·ΣΣ wᵢwⱼρ(dᵢⱼ), con la parte sistemática común a la superficie y la aleatoria con correlación esférica de alcance L (suma doble exacta por FFT). Las varianzas de las dos superficies se suman (levantamientos independientes).
   - **σ:** `sigma_z_m` da la cota conservadora (todo correlacionado, u = A·σz). El JSON de `check_accuracy` da u_b = √(ME² + SD²/n) y σ_r = SD; sin L, la parte aleatoria también se toma correlacionada, y siempre se informan las cotas L = 0 y L = ∞. El volumen no se corrige por el sesgo.

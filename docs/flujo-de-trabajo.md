@@ -74,7 +74,7 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 ### 7. Productos
 - `make_contours`: curvas 3D con maestras, generalizadas para quitar los bucles de rugosidad (comparación abajo).
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
-- `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda).
+- `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda). Con una rasante (`grade_line`) y la sección típica del proyecto (`template`), también los chaflanes, las áreas de corte y relleno por sección y el volumen por áreas extremas con su acumulado, y con la σ del MDT, su incertidumbre.
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas. Con la σ de cada superficie (`sigma_z_m`, o el JSON de `check_accuracy`), el volumen sale ± su incertidumbre (u y U95), y la diferencia puede usar como umbral el nivel de detección (`threshold="lod95"`). Ver la sección 11 de `parametros.md`.
 
 | Sin generalizar (59 curvas) | Generalizadas (12 curvas) |

@@ -429,6 +429,22 @@ Salidas: perfil longitudinal (CSV y PNG, con las abscisas de las secciones); con
 tres): CSV de muestras y resumen por sección; GPKG con capas eje, secciones y abscisas; DXF con la planta (EJE,
 SECCION_PLANTA, ABSCISA_TEXTO) y las secciones en una cuadrícula de hojas (SECCION_PERFIL, con su abscisa, la marca
 del eje y su origen), cabecera métrica. El resultado avisa de las secciones que se cruzan dentro de su ancho.
+Rasante, áreas y volúmenes (H52 paso 2; sin grade_line no cambia nada):
+- grade_line: PIV [[abscisa_m, cota], …] o [[abscisa_m, cota, Lv_m], …], o CSV (abscisa_m, cota, lv_m opcional).
+  Pendiente recta entre PIV; con Lv > 0, curva vertical parabólica simétrica (PCV = PIV − Lv/2, PTV = PIV + Lv/2).
+  Debe cubrir el eje; sin Lv en el primer ni en el último PIV; curvas sin solaparse. Solo con grade_line, la rasante
+  va en el perfil y en las secciones.
+- template: sección típica simétrica, con las cuatro claves obligatorias y sin valores por defecto: half_width_m
+  (semiancho de la corona), crossfall_pct (bombeo hacia abajo desde el eje), cut_slope_h y fill_slope_h (taludes en
+  H:V, horizontal por 1 de vertical). La rasante es la cota del eje de la corona. El talud de cada lado lo decide el
+  terreno en el borde de la corona (por encima o igual: corte); el chaflán es la PRIMERA intersección hacia afuera.
+- Áreas de corte y relleno exactas entre chaflanes (terreno lineal entre muestras) y volumen por áreas extremas,
+  (A_i + A_{i+1})/2·Δs, con acumulados y sin factores. Una sección con el chaflán fuera del ancho o con un hueco sin
+  dato es un error, salvo allow_partial (se excluye y sus tramos quedan sin volumen).
+- Incertidumbre (con template; reglas de H51): sigma_z_m (cota conservadora) o accuracy_json del MDT
+  (accuracy_cover, correlation_length_m). Áreas linealizadas; la rasante y la sección típica son exactas.
+Salidas nuevas: *_areas.csv, *_volumenes.csv, rasante en el perfil, capa chaflanes del GPKG y SECCION_DISENO con el
+rótulo de áreas en el DXF.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -447,6 +463,13 @@ del eje y su origen), cabecera métrica. El resultado avisa de las secciones que
 | `label_decimal_sep` | `,` \| `.` | `,` |
 | `vertical_exaggeration` | número | `1.0` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `grade_line` | lista de lista de número o texto (opcional) | — |
+| `template` | objeto (opcional) | — |
+| `allow_partial` | sí/no | `False` |
+| `sigma_z_m` | número (opcional) | — |
+| `accuracy_json` | texto (opcional) | — |
+| `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
+| `correlation_length_m` | número (opcional) | — |
 
 ## Calidad del MDT
 

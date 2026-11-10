@@ -395,7 +395,7 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
 
 ## 10. Eje, abscisado y secciones transversales (`cross_sections`)
 
-`cross_sections` toma un **eje en planta** y un MDT, y entrega el abscisado, el perfil longitudinal y las secciones transversales. El eje puede ser un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT `LINESTRING` o una lista de vértices. La Z del eje se ignora. La herramienta solo muestrea el MDT: no diseña rasante ni calcula volúmenes por secciones.
+`cross_sections` toma un **eje en planta** y un MDT, y entrega el abscisado, el perfil longitudinal y las secciones transversales. El eje puede ser un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT `LINESTRING` o una lista de vértices. La Z del eje se ignora. Sin rasante, la herramienta solo muestrea el MDT. Con `grade_line` y `template` añade la sección de diseño, las áreas de corte y relleno y los volúmenes (ver abajo).
 
 **Abscisado.** Abscisa = `start_station_m` + distancia a lo largo del eje, en el sentido en que se digitalizó (`reverse=True` lo invierte). Las secciones redondas llevan los decimales del intervalo (K1+240; K0+012,5 con 2,5 m). Las demás (inicio, fin y vértices) van siempre al centímetro (K1+234,57), así que un rótulo nunca redondea una abscisa que no es redonda. El separador es `label_decimal_sep`. La abscisa numérica (`abscisa_m`) va completa en los CSV y en el GPKG.
 
@@ -431,6 +431,43 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
   - a la derecha, las secciones en una cuadrícula (`SECCION_PERFIL`, con la marca del eje en `SECCION_EJE`, el origen en `SECCION_ORIGEN` y la abscisa y la cota base en `SECCION_TEXTO`).
   - En la cuadrícula, cada vértice va en (x_origen + desplazamiento, y_origen + (z − cota_base) × exageración). El origen y la cota base de cada sección están en el resumen (`dxf_origen_x`, `dxf_origen_y`, `dxf_cota_base`).
   - Cabecera métrica y rótulos `TEXT`, como el DXF `civil3d` de curvas. Sin probar todavía en Civil 3D.
+
+### Rasante, sección típica, áreas y volúmenes
+
+Con `grade_line` y `template`, `cross_sections` cuelga en cada sección una **sección típica de diseño** de la rasante y entrega sus **chaflanes**, las **áreas de corte y relleno** y el **volumen por áreas extremas**, con el acumulado. Sin `grade_line` no cambia nada. Con `grade_line` y sin `template`, solo se dibuja e informa la rasante (en el perfil y en las secciones).
+
+**La sección típica la da entera el usuario.** No hay valores por defecto ni valores «normativos»: el ancho de la corona, el bombeo y los taludes dependen del proyecto y de su norma, y la herramienta no los fija.
+
+**Rasante (`grade_line`).** PIV como lista `[[abscisa_m, cota], …]` o `[[abscisa_m, cota, Lv_m], …]`, o un CSV con las columnas `abscisa_m`, `cota` y `lv_m` (opcional).
+- Entre PIV, la pendiente es recta.
+- En un PIV con Lv > 0 hay una **curva vertical parabólica simétrica** del PCV = PIV − Lv/2 al PTV = PIV + Lv/2: y(s) = z_PCV + g₁·(s − s_PCV) + (g₂ − g₁)/(2·Lv)·(s − s_PCV)². En el PIV, la cota es z_PIV + (g₂ − g₁)·Lv/8.
+- Errores: abscisas no crecientes, Lv en el primer o el último PIV, curvas que se solapan, o una rasante que no cubre el eje.
+- El perfil y las secciones usan la misma rasante en la misma abscisa.
+
+**Convenciones de la sección típica (`template`)**, con las cuatro claves obligatorias:
+- `half_width_m` (b): semiancho de la corona. La **rasante es la cota del eje de la corona**.
+- `crossfall_pct`: bombeo, **hacia abajo desde el eje hacia los bordes**: la corona tiene cota z_r − (bombeo/100)·|x|.
+- `cut_slope_h` y `fill_slope_h`: taludes en **H:V, horizontal por 1 de vertical**. Un talud 1,5 baja 1 m cada 1,5 m (Δz = Δx/m), no 1,5 m por metro.
+- El talud de cada lado lo decide el terreno **en el borde de la corona**: si está por encima o a la misma cota, es corte; si no, relleno. No lo decide el terreno en el eje.
+- El **chaflán** es la **primera** intersección del talud con el terreno hacia afuera. Si el terreno vuelve a cortar el talud más lejos (un cerro, una vaguada), esa intersección no cuenta.
+
+**Áreas.** Integral exacta de (terreno − diseño) entre los chaflanes, con el terreno lineal entre las muestras. La parte positiva es corte y la negativa relleno, cortando en los cruces. El CSV de áreas da, por sección, la cota de rasante, la del terreno en el eje, las áreas, los chaflanes (desplazamiento y cota), el talud de cada lado, los anchos de corte y de relleno, y si está completa.
+
+**Secciones incompletas.** Si el chaflán no cae dentro de −`left_m`…+`right_m`, o hay una muestra sin cota entre los chaflanes, la sección es incompleta y la herramienta se detiene con las abscisas y el motivo. Amplía el ancho o, con `allow_partial=True`, exclúyelas: sus tramos quedan sin volumen y se informan.
+
+**Volumen por áreas extremas.** V = (A_i + A_{i+1})/2·Δs entre secciones consecutivas, para el corte y el relleno, con los acumulados de corte, de relleno y neto (diagrama de masas). El método tiene un error conocido: frente a la integral exacta, la diferencia en un tramo es Δs³/12·A''. Con A = h·(10 + h) y h lineal (1 a 3 m en 100 m, secciones cada 20 m), da 2436,0 m³ frente a 2433,3 m³ exactos. Para reducirlo, acorta `interval_m` donde el área cambia de forma no lineal. **No hay factores de esponjamiento ni de compactación**: son volúmenes geométricos en banco.
+
+**En curva horizontal** las secciones van perpendiculares al eje y Δs se mide sobre el eje. No se corrige la excentricidad del centroide de las áreas (teorema de Pappus): con secciones asimétricas en curvas cerradas, el volumen real difiere del calculado.
+
+**Incertidumbre.** Con `sigma_z_m` o `accuracy_json` (las reglas de la sección 11), las áreas se **linealizan** en las cotas del terreno, con los chaflanes y los cruces fijos (ahí el integrando vale 0).
+- El peso de cada muestra es su peso trapecial dentro del corte (o del relleno), por Δs̄, la mitad de los tramos que tocan la sección (la mitad en los extremos). Se reparte en las celdas de su bilineal, y con el ráster de pesos se aplica la fórmula de la sección 11.
+- Con `sigma_z_m`, la cota conservadora es u_corte = σz·Σ Δs̄·ancho de corte.
+- La rasante y la sección típica son de diseño y se toman exactas.
+- Se informan u y U95 del corte, el relleno y el neto totales. El CSV de volúmenes da también la u de cada tramo, como información: los tramos están correlacionados y sus u no se suman.
+
+**Salidas nuevas:** `*_areas.csv`, `*_volumenes.csv`; la rasante con sus PIV y la columna terreno − rasante en el perfil (CSV y PNG); la capa `chaflanes` del GPKG (las líneas de chaflán izquierda y derecha, el límite del movimiento de tierras); y en el DXF, la sección de diseño en `SECCION_DISENO` (con la exageración) y el rótulo «C = 24,91 m2  R = 0,00 m2» en `SECCION_TEXTO`.
+
+**Fuera de este paso:** peralte y sobreancho; cunetas, bermas y taludes en terrazas; secciones asimétricas o variables por abscisa; descapote; esponjamiento, compactación y distancias de acarreo; correcciones prismoidal y de curvatura; alineamientos y corredores en LandXML; la superficie de diseño del corredor.
 
 ## 11. Incertidumbre de los volúmenes y nivel de detección (`compute_volume`, `compare_surfaces`)
 
@@ -488,5 +525,6 @@ La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, 
 | Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
+| Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |
