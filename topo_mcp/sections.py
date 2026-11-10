@@ -37,6 +37,7 @@ MAX_SAMPLES = 20_000_000
 DXF_LAYERS = (("EJE", 1, 35), ("SECCION_PLANTA", 8, 18), ("ABSCISA_TEXTO", 7, 18), ("SECCION_PERFIL", 30, 25),
               ("SECCION_EJE", 1, 18), ("SECCION_TEXTO", 7, 18), ("SECCION_ORIGEN", 8, 13))
 DXF_TEXT_LAYERS = ("ABSCISA_TEXTO", "SECCION_TEXTO")
+DXF_DESIGN_LAYER = ("SECCION_DISENO", 5, 30)                      # H52 paso 2: rasante y sección de diseño
 
 
 # ------------------------------------------------------------------------------------------------- eje
@@ -294,7 +295,7 @@ def _fmt(x: float, nd: int = 4) -> str:
     return "" if x is None or not np.isfinite(x) else f"{x:.{nd}f}"
 
 
-def write_csv(c: dict, out: Path, summary: Path, sheet: dict | None) -> None:
+def write_csv(c: dict, out: Path, summary: Path, sheet: dict | None, design: dict | None = None) -> None:
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["abscisa_m", "abscisa", "desplazamiento_m", "x", "y", "z", "dist_dato_m"])
@@ -308,14 +309,16 @@ def write_csv(c: dict, out: Path, summary: Path, sheet: dict | None) -> None:
         w = csv.writer(f)
         w.writerow(["abscisa_m", "abscisa", "tipo", "x_eje", "y_eje", "dir_derecha_x", "dir_derecha_y", "muestras",
                     "sin_cota", "frac_medida", "frac_a_1_celda", "cruces", "dxf_origen_x", "dxf_origen_y",
-                    "dxf_cota_base"])
+                    "dxf_cota_base"] + (["cota_rasante_m", "terreno_menos_rasante_m"] if design is not None else []))
+        j0 = int(np.flatnonzero(np.abs(c["offsets"]) < 1e-12)[0])
         for i, st in enumerate(_section_stats(c)):
             o = (sheet or {}).get(i, (None, None, None))
             w.writerow([f"{c['station'][i]:.4f}", c["labels"][i], c["kind"][i], f"{c['P'][i, 0]:.4f}",
                         f"{c['P'][i, 1]:.4f}", f"{c['normal'][i, 0]:.12f}", f"{c['normal'][i, 1]:.12f}",
                         st["samples"], st["no_data"], f"{st['frac_measured']:.4f}",
                         "" if st["frac_within_1_cell"] is None else f"{st['frac_within_1_cell']:.4f}",
-                        int(c["crosses"][i]), _fmt(o[0], 4), _fmt(o[1], 4), _fmt(o[2], 3)])
+                        int(c["crosses"][i]), _fmt(o[0], 4), _fmt(o[1], 4), _fmt(o[2], 3)]
+                       + ([_fmt(design["zr"][i]), _fmt(c["z"][i, j0] - design["zr"][i])] if design is not None else []))
 
 
 def _section_stats(c: dict) -> list[dict]:
@@ -329,18 +332,21 @@ def _section_stats(c: dict) -> list[dict]:
     return out
 
 
-def write_profile(c: dict, out_csv: Path) -> None:
+def write_profile(c: dict, out_csv: Path, design: dict | None = None) -> None:
     p = c["profile"]
+    zr = design["zr_profile"] if design is not None else None
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["abscisa_m", "abscisa", "x", "y", "z", "dist_dato_m"])
+        w.writerow(["abscisa_m", "abscisa", "x", "y", "z", "dist_dato_m"]
+                   + (["cota_rasante_m", "terreno_menos_rasante_m"] if zr is not None else []))
         for k in range(len(p["s"])):
             d = p["dist"][k] if p["dist"] is not None else np.nan
             w.writerow([f"{p['station'][k]:.4f}", station_text(p["station"][k], c["interval"], c["n_dec"], c["sep"]), f"{p['xy'][k, 0]:.4f}",
-                        f"{p['xy'][k, 1]:.4f}", _fmt(p["z"][k]), _fmt(d, 3)])
+                        f"{p['xy'][k, 1]:.4f}", _fmt(p["z"][k]), _fmt(d, 3)]
+                       + ([_fmt(zr[k]), _fmt(p["z"][k] - zr[k])] if zr is not None else []))
 
 
-def render_profile(c: dict, out_png: Path, title: str, sep: str) -> Path:
+def render_profile(c: dict, out_png: Path, title: str, sep: str, design: dict | None = None) -> Path:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -350,6 +356,16 @@ def render_profile(c: dict, out_png: Path, title: str, sep: str) -> Path:
     zf = p["z"][np.isfinite(p["z"])]
     if len(zf):
         axp.fill_between(p["station"], p["z"], zf.min(), color="#d7ccc8", alpha=0.6)
+    if design is not None:
+        g = design["grade"]
+        axp.plot(p["station"], design["zr_profile"], color="#1565c0", lw=1.4, label="rasante")
+        inr = (g.s >= p["station"][0] - 1e-6) & (g.s <= p["station"][-1] + 1e-6)
+        axp.plot(g.s[inr], g.z[inr], "o", color="#1565c0", ms=4, mfc="white", label="PIV")
+        for sp, zp, lv in zip(g.s[inr], g.z[inr], g.lv[inr]):
+            if lv > 0:
+                axp.annotate(f"Lv = {lv:g} m", (sp, zp), textcoords="offset points", xytext=(0, 8), ha="center",
+                             fontsize=7, color="#1565c0")
+        axp.legend(loc="best", fontsize=8)
     red = [k for k, kk in enumerate(c["kind"]) if "redonda" in kk]
     ticks = c["station"][red] if red else c["station"]
     if len(ticks) > 12:
@@ -375,7 +391,7 @@ def _srs(crs) -> osr.SpatialReference | None:
     return s
 
 
-def write_gpkg(c: dict, out: Path, interval: float) -> None:
+def write_gpkg(c: dict, out: Path, interval: float, design: dict | None = None) -> None:
     srs = _srs(c["crs"])
     ds = ogr.GetDriverByName("GPKG").CreateDataSource(str(out))
     ax = c["axis"]
@@ -421,10 +437,35 @@ def write_gpkg(c: dict, out: Path, interval: float) -> None:
         f.SetField("abscisa_m", float(st))
         f.SetField("abscisa", station_text(st, interval, c["n_dec"], c["sep"]))
         lp.CreateFeature(f)
+    if design is not None and design.get("sections") is not None:
+        lc = ds.CreateLayer("chaflanes", srs, ogr.wkbLineString)
+        for name, t in (("lado", ogr.OFTString), ("abscisa_inicial_m", ogr.OFTReal), ("abscisa_final_m", ogr.OFTReal),
+                        ("secciones", ogr.OFTInteger)):
+            lc.CreateField(ogr.FieldDefn(name, t))
+        for side, key in (("izquierda", "xl"), ("derecha", "xr")):
+            runs, run = [], []
+            for i, r in enumerate(design["sections"]):
+                if r["complete"]:
+                    run.append(i)
+                elif run:
+                    runs.append(run)
+                    run = []
+            if run:
+                runs.append(run)
+            for run in runs:
+                pts = [tuple(c["P"][i] + design["sections"][i][key] * c["normal"][i]) for i in run]
+                f = ogr.Feature(lc.GetLayerDefn())
+                f.SetGeometry(ogr.CreateGeometryFromWkt(LineString(pts if len(pts) > 1 else [pts[0], pts[0]]).wkt))
+                f.SetField("lado", side)
+                f.SetField("abscisa_inicial_m", float(c["station"][run[0]]))
+                f.SetField("abscisa_final_m", float(c["station"][run[-1]]))
+                f.SetField("secciones", len(run))
+                lc.CreateFeature(f)
     ds = None
 
 
-def sheet_layout(c: dict, exaggeration: float, label_height: float) -> dict[int, tuple[float, float, float]]:
+def sheet_layout(c: dict, exaggeration: float, label_height: float,
+                 design: dict | None = None) -> dict[int, tuple[float, float, float]]:
     """Origen (x, y) y cota de referencia de cada sección en la cuadrícula de hojas del DXF, a la derecha de la planta.
     Vértice de la sección: (x_origen + desplazamiento, y_origen + (z − cota_base) × exageración)."""
     left, right = -c["offsets"][0], c["offsets"][-1]
@@ -434,11 +475,13 @@ def sheet_layout(c: dict, exaggeration: float, label_height: float) -> dict[int,
     base = []
     for i in range(len(c["s"])):
         zi = c["z"][i][np.isfinite(c["z"][i])]
+        if design is not None:
+            zi = np.r_[zi, design["zr"][i], design_vertices(design, i)[1]]
         b = math.floor(zi.min()) if len(zi) else 0.0
         base.append(b)
         zr.append((zi.max() - b) if len(zi) else 0.0)
     cw = left + right + 4 * label_height + 5.0
-    ch = max(zr, default=0.0) * exaggeration + 6 * label_height + 5.0
+    ch = max(zr, default=0.0) * exaggeration + (8 if design is not None else 6) * label_height + 5.0
     ncol = max(1, min(8, int(math.ceil(math.sqrt(len(c["s"]))))))
     gx0 = float(np.max(allx)) + 2 * cw
     gy0 = float(np.max(ally))
@@ -449,8 +492,23 @@ def sheet_layout(c: dict, exaggeration: float, label_height: float) -> dict[int,
     return out
 
 
-def write_dxf(c: dict, out: Path, sheet: dict, exaggeration: float, label_height: float) -> dict[str, int]:
-    template = dxf_civil3d.header_template(DXF_LAYERS)
+def design_vertices(design: dict, i: int) -> tuple[np.ndarray, np.ndarray]:
+    """(x, z) de la sección de diseño de la sección i entre chaflanes; vacío si no hay sección típica o está incompleta."""
+    from . import design as dsg
+    if design.get("sections") is None or not design["sections"][i]["complete"]:
+        return np.zeros(0), np.zeros(0)
+    return dsg.design_polyline(design["sections"][i], design["template"])
+
+
+def area_label(r: dict, sep: str) -> str:
+    if not r["complete"]:
+        return "incompleta"
+    return (f"C = {r['a_cut']:.2f} m2  R = {r['a_fill']:.2f} m2").replace(".", sep)
+
+
+def write_dxf(c: dict, out: Path, sheet: dict, exaggeration: float, label_height: float,
+              design: dict | None = None) -> dict[str, int]:
+    template = dxf_civil3d.header_template(DXF_LAYERS + ((DXF_DESIGN_LAYER,) if design is not None else ()))
     try:
         ds = ogr.GetDriverByName("DXF").CreateDataSource(str(out), options=[f"HEADER={template}"])
         lyr = ds.CreateLayer("entities", _srs(c["crs"]), ogr.wkbUnknown)
@@ -466,7 +524,7 @@ def write_dxf(c: dict, out: Path, sheet: dict, exaggeration: float, label_height
         ax = c["axis"]
         add(LineString(ax.v).wkt, "EJE")
         left, right = -c["offsets"][0], c["offsets"][-1]
-        n_poly = 0
+        n_poly = n_design = 0
         for i in range(len(c["s"])):
             a = c["P"][i] - left * c["normal"][i]
             b = c["P"][i] + right * c["normal"][i]
@@ -496,8 +554,21 @@ def write_dxf(c: dict, out: Path, sheet: dict, exaggeration: float, label_height
             add(f"POINT ({float(ox)!r} {float(oy)!r})", "SECCION_ORIGEN")
             add(f"POINT Z ({float(ox)!r} {float(oy - 1.5 * label_height)!r} 0)", "SECCION_TEXTO",
                 dxf_civil3d.label_style(f"{c['labels'][i]}  base {zb:g} m", 0.0, label_height))
+            if design is not None:
+                xv, zv = design_vertices(design, i)
+                if len(xv):
+                    add(LineString([(ox + float(x), oy + (float(z) - zb) * exaggeration) for x, z in zip(xv, zv)]).wkt,
+                        "SECCION_DISENO")
+                    n_design += 1
+                else:                       # rasante sola (o sección incompleta): marca de la rasante en el eje
+                    yr = oy + (float(design["zr"][i]) - zb) * exaggeration
+                    add(LineString([(ox - label_height, yr), (ox + label_height, yr)]).wkt, "SECCION_DISENO")
+                if design.get("sections") is not None:
+                    add(f"POINT Z ({float(ox)!r} {float(oy - 3.0 * label_height)!r} 0)", "SECCION_TEXTO",
+                        dxf_civil3d.label_style(area_label(design["sections"][i], c["sep"]), 0.0, label_height))
         ds = None
     finally:
         gdal.Unlink(template)
     fixed = dxf_civil3d.rewrite_entities(out, DXF_TEXT_LAYERS)
-    return {"profile_polylines": n_poly, "labels": fixed["labels"]}
+    return {"profile_polylines": n_poly, "labels": fixed["labels"],
+            **({"design_polylines": n_design} if design is not None else {})}

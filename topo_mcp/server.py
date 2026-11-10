@@ -1509,7 +1509,11 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
                    at_vertices: bool = True, vertex_min_deflection_deg: float = 5.0, reverse: bool = False,
                    output_formats: list[Literal["csv", "gpkg", "dxf"]] | None = None, label_height_m: float = 2.0,
                    label_decimal_sep: Literal[",", "."] = ",", vertical_exaggeration: float = 1.0,
-                   allow_unknown_crs: bool = False) -> list[Any]:
+                   allow_unknown_crs: bool = False,
+                   grade_line: list[list[float]] | str | None = None, template: dict[str, float] | None = None,
+                   allow_partial: bool = False, sigma_z_m: float | None = None, accuracy_json: str | None = None,
+                   accuracy_cover: Literal["NVA", "VVA"] = "NVA",
+                   correlation_length_m: float | None = None) -> list[Any]:
     """Eje con abscisado (K0+000), perfil longitudinal y secciones transversales sobre un MDT (H52).
     - axis: archivo con UNA línea (DXF, GPKG, SHP o GeoJSON; si hay varias, error que las nombra), WKT LINESTRING o
       lista de vértices [[x, y], ...]. La Z del eje se ignora. En el CRS del MDT (un archivo sin CRS se asume y se avisa).
@@ -1526,10 +1530,28 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
     Salidas: perfil longitudinal (CSV y PNG, con las abscisas de las secciones); con output_formats (por defecto los
     tres): CSV de muestras y resumen por sección; GPKG con capas eje, secciones y abscisas; DXF con la planta (EJE,
     SECCION_PLANTA, ABSCISA_TEXTO) y las secciones en una cuadrícula de hojas (SECCION_PERFIL, con su abscisa, la marca
-    del eje y su origen), cabecera métrica. El resultado avisa de las secciones que se cruzan dentro de su ancho."""
+    del eje y su origen), cabecera métrica. El resultado avisa de las secciones que se cruzan dentro de su ancho.
+    Rasante, áreas y volúmenes (H52 paso 2; sin grade_line no cambia nada):
+    - grade_line: PIV [[abscisa_m, cota], …] o [[abscisa_m, cota, Lv_m], …], o CSV (abscisa_m, cota, lv_m opcional).
+      Pendiente recta entre PIV; con Lv > 0, curva vertical parabólica simétrica (PCV = PIV − Lv/2, PTV = PIV + Lv/2).
+      Debe cubrir el eje; sin Lv en el primer ni en el último PIV; curvas sin solaparse. Solo con grade_line, la rasante
+      va en el perfil y en las secciones.
+    - template: sección típica simétrica, con las cuatro claves obligatorias y sin valores por defecto: half_width_m
+      (semiancho de la corona), crossfall_pct (bombeo hacia abajo desde el eje), cut_slope_h y fill_slope_h (taludes en
+      H:V, horizontal por 1 de vertical). La rasante es la cota del eje de la corona. El talud de cada lado lo decide el
+      terreno en el borde de la corona (por encima o igual: corte); el chaflán es la PRIMERA intersección hacia afuera.
+    - Áreas de corte y relleno exactas entre chaflanes (terreno lineal entre muestras) y volumen por áreas extremas,
+      (A_i + A_{i+1})/2·Δs, con acumulados y sin factores. Una sección con el chaflán fuera del ancho o con un hueco sin
+      dato es un error, salvo allow_partial (se excluye y sus tramos quedan sin volumen).
+    - Incertidumbre (con template; reglas de H51): sigma_z_m (cota conservadora) o accuracy_json del MDT
+      (accuracy_cover, correlation_length_m). Áreas linealizadas; la rasante y la sección típica son exactas.
+    Salidas nuevas: *_areas.csv, *_volumenes.csv, rasante en el perfil, capa chaflanes del GPKG y SECCION_DISENO con el
+    rótulo de áreas en el DXF."""
     params = dict(locals())
     started = time.time()
     from . import sections as sec
+    from . import design as dsg
+    from . import uncertainty as unc_mod
     r = resolve_input(raster)
     terrain.require_projected_raster(r, allow_unknown_crs)
     fmts = ["csv", "gpkg", "dxf"] if output_formats is None else list(output_formats)
@@ -1545,35 +1567,53 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
         raise ToolError("vertex_min_deflection_deg debe estar entre 0 y 180 (grados).")
     if set(fmts) - {"csv", "gpkg", "dxf"}:
         raise ToolError("output_formats admite csv, gpkg y dxf.")
-    axis_in = str(resolve_input(axis)) if isinstance(axis, str) and Path(axis).suffix and Path(axis).exists() else axis
+    if template is not None and grade_line is None:
+        raise ToolError("template necesita grade_line: la sección típica se cuelga de la rasante (cota del eje de la corona).")
+    sigma_given = sigma_z_m is not None or accuracy_json is not None
+    if sigma_given and template is None:
+        raise ToolError("sigma_z_m o accuracy_json necesitan template: la incertidumbre es la de las áreas y los volúmenes.")
+    tpl = dsg.check_template(template) if template is not None else None
+    unc_warns: list[str] = []
+    src = unc_mod.source("superficie", sigma_z_m, resolve_input(accuracy_json) if accuracy_json else None,
+                         accuracy_cover, r, unc_warns)
+    L = unc_mod.check_length(correlation_length_m, [src] if src is not None else [])
+    axis_in =str(resolve_input(axis)) if isinstance(axis, str) and Path(axis).suffix and Path(axis).exists() else axis
     with rasterio.open(r) as ds:
         dtm_crs = ds.crs.to_wkt() if ds.crs else None
     v, warns = sec.load_axis(axis_in, dtm_crs)
     c = sec.compute(r, v, interval_m, left_m, right_m, step_m, start_station_m, at_vertices, reverse,
                     label_decimal_sep, vertex_min_deflection_deg)
+    dz = None
+    if grade_line is not None:
+        gl = str(resolve_input(grade_line)) if isinstance(grade_line, str) else grade_line
+        grade = dsg.load_grade(gl, c["axis"].st0, c["axis"].st0 + c["axis"].length)
+        dz = dsg.apply(c, grade, tpl, allow_partial)
     outputs: list[Path] = []
     prof_csv = new_output(r, "perfil_eje", ".csv")
-    sec.write_profile(c, prof_csv)
+    sec.write_profile(c, prof_csv, dz)
     png = sec.render_profile(c, sibling_output(prof_csv, "", ".png"),
-                             f"Perfil del eje sobre {r.name} · L = {c['axis'].length:.2f} m", label_decimal_sep)
+                             f"Perfil del eje sobre {r.name} · L = {c['axis'].length:.2f} m", label_decimal_sep, dz)
     outputs += [prof_csv, png]
-    sheet = sec.sheet_layout(c, vertical_exaggeration, label_height_m)
+    sheet = sec.sheet_layout(c, vertical_exaggeration, label_height_m, dz)
     files: dict[str, str] = {"profile_csv": str(prof_csv), "profile_png": str(png)}
+    design_res: dict[str, Any] = {}
+    if dz is not None:
+        design_res = _design_result(c, dz, r, src, L, unc_warns, files, outputs)
     if "csv" in fmts:
         sc = new_output(r, "secciones", ".csv")
         summ = sibling_output(sc, "resumen", ".csv")
-        sec.write_csv(c, sc, summ, sheet)
+        sec.write_csv(c, sc, summ, sheet, dz)
         outputs += [sc, summ]
         files.update(sections_csv=str(sc), summary_csv=str(summ))
     if "gpkg" in fmts:
         gp = new_output(r, "secciones", ".gpkg")
-        sec.write_gpkg(c, gp, interval_m)
+        sec.write_gpkg(c, gp, interval_m, dz)
         outputs.append(gp)
         files["gpkg"] = str(gp)
     dxf_info = {}
     if "dxf" in fmts:
         dx = new_output(r, "secciones", ".dxf")
-        dxf_info = sec.write_dxf(c, dx, sheet, vertical_exaggeration, label_height_m)
+        dxf_info = sec.write_dxf(c, dx, sheet, vertical_exaggeration, label_height_m, dz)
         outputs.append(dx)
         files["dxf"] = str(dx)
     stats = sec._section_stats(c)
@@ -1605,9 +1645,54 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
         "vertex_sections": int(sum("vertice" in k for k in c["kind"])), "vertical_exaggeration": vertical_exaggeration, **({"dxf": files["dxf"], **dxf_info} if dxf_info else {}),
         "warnings": warns,
     }
-    log_job("cross_sections", params, [r] + ([Path(axis_in)] if isinstance(axis_in, str) and Path(axis_in).exists() else []),
-            outputs, result=result, started=started)
+    if dz is not None:
+        warns.extend(design_res.pop("_warnings", []))
+        result.update(design_res)
+    ins = [r] + ([Path(axis_in)] if isinstance(axis_in, str) and Path(axis_in).exists() else [])
+    ins += [resolve_input(x) for x in (grade_line if isinstance(grade_line, str) else None, accuracy_json) if x]
+    log_job("cross_sections", params, ins, outputs, result=result, started=started)
     return [Image(path=png), json.dumps(result, ensure_ascii=False)]
+
+
+def _design_result(c: dict, dz: dict, r: Path, src, L, unc_warns: list[str], files: dict, outputs: list) -> dict:
+    """H52 paso 2: CSV de áreas y de volúmenes, totales, secciones excluidas e incertidumbre."""
+    from . import design as dsg
+    g = dz["grade"]
+    res: dict[str, Any] = {"grade_line": {"piv": g.summary(),
+                                          "convencion": "rasante = cota del eje de la corona; curvas verticales "
+                                                        "parabólicas simétricas"}}
+    if dz["template"] is None:
+        res["grade_line"]["nota"] = "sin template: solo la rasante, sin áreas ni volúmenes"
+        return res
+    secs = dz["sections"]
+    unc_block: Any = "sin incertidumbre: no se dio sigma_z ni accuracy_json"
+    seg_u = None
+    warns: list[str] = []
+    if src is not None:
+        wr = dsg.weight_rasters(c, dz, r)
+        unc_block, seg_u = dsg.uncertainty(c, dz, wr, [src], L, unc_warns)
+    ac = new_output(r, "secciones_areas", ".csv")
+    dsg.write_areas(c, dz, ac)
+    vc = new_output(r, "secciones_volumenes", ".csv")
+    dsg.write_volumes(c, dz, vc, seg_u)
+    outputs += [ac, vc]
+    files.update(areas_csv=str(ac), volumes_csv=str(vc))
+    excl = [{"abscisa": c["labels"][i], "abscisa_m": round(float(c["station"][i]), 4), "motivo": secs[i]["why"]}
+            for i in dz["incomplete"]]
+    no_vol = [f"{c['labels'][i]} – {c['labels'][i + 1]}" for i in range(len(dz["seg_ok"])) if not dz["seg_ok"][i]]
+    if excl:
+        warns.append(f"{len(excl)} secciones incompletas excluidas (allow_partial) y {len(no_vol)} tramos sin volumen: "
+                     "el volumen total no los incluye.")
+    vc_tot, vf_tot = float(dz["v_cut"].sum()), float(dz["v_fill"].sum())
+    res.update({
+        "areas_csv": str(ac), "volumes_csv": str(vc), "template": dz["template"],
+        "volumes": {"cut_m3": round(vc_tot, 6), "fill_m3": round(vf_tot, 6), "net_m3": round(vc_tot - vf_tot, 6),
+                    "metodo": "áreas extremas, (A_i + A_{i+1})/2·Δs; sin factores de esponjamiento ni compactación"},
+        "sections_complete": len(secs) - len(excl), "sections_incomplete": len(excl),
+        "sections_excluded": excl, "segments_without_volume": no_vol, "incertidumbre": unc_block,
+        "_warnings": warns,
+    })
+    return res
 
 
 @tool()
