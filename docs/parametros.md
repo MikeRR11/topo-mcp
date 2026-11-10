@@ -464,7 +464,9 @@ La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, 
 
 **El volumen no se corrige por el sesgo.** Si el JSON tiene un error medio de 4 cm, el volumen se entrega tal cual y su incertidumbre lo incluye. Para corregirlo, corrige antes la superficie.
 
-**Nivel de detección (LoD95) en `compare_surfaces`.** LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda, con σ² = u_b² + σ_r² (o σz²). Con dos superficies sin cambio real, el 5 % de las celdas lo supera por azar.
+**Nivel de detección (LoD95) en `compare_surfaces`.** LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda, con σ² = u_b² + σ_r² (o σz²). Con dos superficies sin cambio real, el 5 % de las celdas lo supera por azar, pero **solo en promedio y sin sesgo entre las dos fechas**: vale cuando el error de cada celda es aleatorio e independiente.
+- **Un sesgo entre los levantamientos desplaza toda la DoD.** El sesgo de cada fecha es una sola realización (b₁ − b₂ es el mismo en todas las celdas), así que la fracción marcada puede ir de casi el 0 % a casi el 100 % aunque el LoD lo incluya a través de u_b.
+- **Comprueba el sesgo antes de leer la DoD:** con `check_accuracy` en las dos fechas (error medio de cada una) o con la diferencia media en zonas estables conocidas (pavimento, edificaciones, roca).
 - `threshold="lod95"`: el umbral es el LoD95.
 - Un umbral numérico se respeta, y el resultado da `lod95_m` al lado (con un aviso si es menor).
 - La ganancia, la pérdida y el neto llevan su u y U95, con el mismo modelo, sobre las celdas significativas. **No incluyen el sesgo que introduce el propio umbral**: los cambios menores que él quedan fuera de los volúmenes.
