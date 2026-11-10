@@ -1668,7 +1668,11 @@ def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_cla
 @tool()
 def compute_volume(surface: str, base_elevation: float | None = None, base_surface: str | None = None,
                    polygon_wkt: str | None = None, allow_partial: bool = False,
-                   fill_nodata: bool = False, allow_unknown_crs: bool = False) -> dict[str, Any]:
+                   fill_nodata: bool = False, allow_unknown_crs: bool = False,
+                   sigma_z_m: float | None = None, sigma_z_base_m: float | None = None,
+                   accuracy_json: str | None = None, accuracy_json_base: str | None = None,
+                   accuracy_cover: Literal["NVA", "VVA"] = "NVA",
+                   correlation_length_m: float | None = None) -> dict[str, Any]:
     """Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
     o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
     Útil para acopios, explanaciones y movimientos de tierra.
@@ -1679,7 +1683,15 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     (volumen parcial, declarado). El resultado informa coverage (área, sin dato, cobertura_pct).
     Con polígono (H50), cada celda del borde cuenta por la fracción de su área dentro del polígono, en el volumen
     y en la cobertura; coverage informa aoi_area_m2 (área exacta del polígono) y aoi_area_ponderada_m2 (la suma
-    de las fracciones de las celdas del ráster; menor si el polígono sale del ráster)."""
+    de las fracciones de las celdas del ráster; menor si el polígono sale del ráster).
+    Incertidumbre (H51; sin σ no cambia nada y incertidumbre = «sin incertidumbre»):
+    - sigma_z_m: σ vertical total de la superficie (p. ej. su RMSEV). Cota conservadora, todo correlacionado: u = A·σz.
+    - accuracy_json: el JSON de check_accuracy (bloque accuracy_cover, NVA por defecto): u_b = √(ME² + SD²/n) sistemática
+      y σ_r = SD aleatoria. correlation_length_m (L, solo con JSON) aplica a la parte aleatoria una correlación esférica de
+      alcance L; sin L, se toma totalmente correlacionada. Se informan también las cotas L = 0 y L = ∞.
+    - Con base_surface, da también la σ de la base (sigma_z_base_m o accuracy_json_base; 0 si es de diseño). Con
+      base_elevation la base es exacta. Una sola fuente por superficie.
+    - Entrega u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto, y la zona ambigua (|d| < 1,96·σ_celda)."""
     params = dict(locals())
     started = time.time()
     s = resolve_input(surface)
@@ -1687,28 +1699,76 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     b = resolve_input(base_surface) if base_surface else None
     if b:
         terrain.require_same_crs(s, b, allow_unknown_crs)
-    result = terrain.volume(s, base_elevation, b, polygon_wkt, allow_partial, fill_nodata)
-    log_job("compute_volume", params, [s] + ([b] if b else []), [], result=result, started=started)
+    unc = _volume_sources(s, b, sigma_z_m, sigma_z_base_m, accuracy_json, accuracy_json_base, accuracy_cover,
+                          correlation_length_m)
+    result = terrain.volume(s, base_elevation, b, polygon_wkt, allow_partial, fill_nodata, unc=unc)
+    ins = [s] + ([b] if b else []) + [resolve_input(j) for j in (accuracy_json, accuracy_json_base) if j]
+    log_job("compute_volume", params, ins, [], result=result, started=started)
     return result
 
 
+def _volume_sources(s: Path, b: Path | None, sigma_z_m, sigma_z_base_m, accuracy_json, accuracy_json_base,
+                    accuracy_cover, correlation_length_m) -> dict[str, Any] | None:
+    """H51: las σ de compute_volume, validadas; None si no se dio ninguna."""
+    from . import uncertainty as u
+    warns: list[str] = []
+    top = u.source("superficie", sigma_z_m, resolve_input(accuracy_json) if accuracy_json else None, accuracy_cover,
+                   s, warns)
+    base_given = sigma_z_base_m is not None or accuracy_json_base is not None
+    if b is None and base_given:
+        raise ToolError("Con base_elevation la base es una cota fija y exacta: quita sigma_z_base_m y accuracy_json_base.")
+    base = (u.source("base", sigma_z_base_m, resolve_input(accuracy_json_base) if accuracy_json_base else None,
+                     accuracy_cover, b, warns, "sigma_z_base_m", "accuracy_json_base") if b is not None else None)
+    if b is not None:
+        u.require_pair(top, base, "superficie", "base", "sigma_z_m o accuracy_json", "sigma_z_base_m o accuracy_json_base")
+    sources = [x for x in (top, base) if x is not None]
+    if not sources:
+        if correlation_length_m is not None:
+            u.check_length(correlation_length_m, sources)
+        return None
+    return {"sources": sources, "L": u.check_length(correlation_length_m, sources), "warnings": warns}
+
+
 @tool(structured_output=False)
-def compare_surfaces(surface_new: str, surface_old: str, threshold: float = 0.0,
-                     allow_unknown_crs: bool = False) -> list[Any]:
+def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Literal["lod95"] = 0.0,
+                     allow_unknown_crs: bool = False,
+                     sigma_z_new_m: float | None = None, sigma_z_old_m: float | None = None,
+                     accuracy_json_new: str | None = None, accuracy_json_old: str | None = None,
+                     accuracy_cover: Literal["NVA", "VVA"] = "NVA",
+                     correlation_length_m: float | None = None) -> list[Any]:
     """Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
     volúmenes ganados/perdidos e imagen. threshold es el nivel de detección: la DoD se entrega completa,
     las celdas con |cambio| >= threshold se marcan en *_significativo.tif y solo ellas cuentan en los
-    volúmenes; las estadísticas (cambio medio, RMSE, subida/bajada máximas) usan todas las celdas comunes."""
+    volúmenes; las estadísticas (cambio medio, RMSE, subida/bajada máximas) usan todas las celdas comunes.
+    Incertidumbre (H51; sin σ no cambia nada): σ de cada superficie con sigma_z_*_m (cota conservadora) o con el JSON de
+    check_accuracy (accuracy_json_*, bloque accuracy_cover; correlation_length_m como en compute_volume); hay que dar las
+    dos. LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda. threshold="lod95" lo usa como umbral; con un umbral numérico
+    se respeta y se informa lod95_m al lado. Entrega u y U95 = 1,96·u de la ganancia, la pérdida y el neto, sobre las
+    celdas significativas (sin el sesgo que introduce el propio umbral)."""
     params = dict(locals())
     started = time.time()
     a, b = resolve_input(surface_new), resolve_input(surface_old)
     terrain.require_same_crs(a, b, allow_unknown_crs)
+    from . import uncertainty as u
+    warns: list[str] = []
+    jn = resolve_input(accuracy_json_new) if accuracy_json_new else None
+    jo = resolve_input(accuracy_json_old) if accuracy_json_old else None
+    sn = u.source("superficie nueva", sigma_z_new_m, jn, accuracy_cover, a, warns, "sigma_z_new_m", "accuracy_json_new")
+    so = u.source("superficie antigua", sigma_z_old_m, jo, accuracy_cover, b, warns, "sigma_z_old_m", "accuracy_json_old")
+    u.require_pair(sn, so, "superficie nueva", "superficie antigua", "sigma_z_new_m o accuracy_json_new",
+                   "sigma_z_old_m o accuracy_json_old")
+    srcs = [x for x in (sn, so) if x is not None]
+    L = u.check_length(correlation_length_m, srcs)
+    if threshold == "lod95" and not srcs:
+        raise ToolError("threshold=\"lod95\" necesita la σ de las dos superficies: sigma_z_new_m/accuracy_json_new y "
+                        "sigma_z_old_m/accuracy_json_old.")
+    unc = {"new": sn, "old": so, "L": L, "warnings": warns} if srcs else None
     out = new_output(a, "diferencia", ".tif")
-    res = terrain.difference(a, b, out, threshold)
+    res = terrain.difference(a, b, out, threshold, unc=unc)
     png = render.render_raster(out, sibling_output(out, "", ".png"), hillshade=False, diverging=True)
     res["plot"] = str(png)
     outs = [out, png] + ([Path(res["significance_raster"])] if res.get("significance_raster") else [])
-    log_job("compare_surfaces", params, [a, b], outs, result=res, started=started)
+    log_job("compare_surfaces", params, [a, b] + [j for j in (jn, jo) if j], outs, result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
 
 

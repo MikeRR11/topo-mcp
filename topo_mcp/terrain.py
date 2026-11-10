@@ -17,6 +17,7 @@ from shapely import wkt as shapely_wkt
 from shapely.geometry import LineString, mapping
 
 from . import dxf_civil3d
+from . import uncertainty as unc_mod
 from .workspace import ToolError
 
 gdal.UseExceptions()
@@ -537,7 +538,7 @@ def _polygon_weights(ds, polygon_wkt: str | None) -> np.ndarray | None:
 
 def volume(surface: Path, base_elevation: float | None = None, base_surface: Path | None = None,
            polygon_wkt: str | None = None, allow_partial: bool = False, fill_nodata: bool = False,
-           min_coverage_pct: float = 99.0) -> dict[str, Any]:
+           min_coverage_pct: float = 99.0, unc: dict[str, Any] | None = None) -> dict[str, Any]:
     """Corte = material por encima de la referencia; relleno = vacío por debajo.
     El área de cálculo es el polígono o, sin polígono, la huella de datos de la superficie (celdas
     válidas con sus huecos interiores; el exterior sin dato no cuenta).
@@ -545,12 +546,14 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     superficie o de la base, y la parte del polígono fuera del ráster, no tienen volumen: si cubren
     más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
     fill_nodata (se interpolan antes los huecos de las superficies, y se informa). Con polígono, cada celda del borde
-    cuenta por la fracción de su área dentro (H50, _polygon_weights)."""
+    cuenta por la fracción de su área dentro (H50, _polygon_weights).
+    unc (H51): {"sources": [uncertainty.Source], "L": alcance o None}; sin él, incertidumbre = «sin incertidumbre»."""
     if (base_elevation is None) == (base_surface is None):
         raise ToolError("Indica una sola referencia: base_elevation (cota) o base_surface (ráster).")
     with rasterio.open(surface) as ds:
         top = ds.read(1, masked=True).astype("float64")
         cell = abs(ds.res[0] * ds.res[1])
+        dx, dy = abs(ds.res[0]), abs(ds.res[1])
         weights = _polygon_weights(ds, polygon_wkt)
         nodata = ds.nodata if ds.nodata is not None else -9999.0
     if weights is None:
@@ -618,21 +621,73 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         "area_m2": round(valid_area, 3), "cell_m2": round(cell, 4), "coverage": report,
         **({"warnings": warnings} if warnings else {}),
         "note": "Corte: superficie por encima de la referencia. Relleno: por debajo.",
+        "incertidumbre": (unc_mod.NO_UNCERTAINTY if unc is None else
+                          _volume_uncertainty(diff, w, cell, dx, dy, unc, coverage < min_coverage_pct, filled,
+                                              base_elevation is not None)),
     }
 
 
+def _volume_uncertainty(diff: np.ma.MaskedArray, w, cell: float, dx: float, dy: float, unc: dict[str, Any],
+                        partial: bool, filled: int, fixed_base: bool) -> dict[str, Any]:
+    """H51: u y U95 del corte (pesos w·[d > 0]), el relleno (w·[d < 0]) y el neto (w), y la zona ambigua
+    (|d| < 1,96·σ_celda, con σ_celda² = σ²_sup + σ²_base): ahí la división corte/relleno es lineal solo de forma aproximada."""
+    sources, L = unc["sources"], unc.get("L")
+    valid = ~np.ma.getmaskarray(diff)
+    d = diff.filled(0.0)
+    wv = np.where(valid, np.broadcast_to(np.asarray(w, dtype="float64"), d.shape), 0.0)
+    w_cut, w_fill = np.where(d > 0, wv, 0.0), np.where(d < 0, wv, 0.0)
+    res = unc_mod.header(sources, L)
+    if fixed_base:
+        res["fuentes"]["base"] = {"fuente": "base_elevation", "tratamiento": "cota fija: exacta (σ = 0)"}
+    for name, ww in (("corte", w_cut), ("relleno", w_fill), ("neto", wv)):
+        res[name] = unc_mod.volume_u(ww, cell, dx, dy, sources, L)
+    sig_cell = float(np.sqrt(sum(s.var_cell for s in sources)))
+    amb = valid & (np.abs(d) < unc_mod.K95 * sig_cell)
+    a_amb, a_amb_c, a_amb_f = (float(np.sum(wv[m]) * cell) for m in (amb, amb & (d > 0), amb & (d < 0)))
+    a_cut, a_fill = float(np.sum(w_cut) * cell), float(np.sum(w_fill) * cell)
+    pc = 100.0 * a_amb_c / a_cut if a_cut > 0 else 0.0
+    pf = 100.0 * a_amb_f / a_fill if a_fill > 0 else 0.0
+    res["zona_ambigua"] = {"criterio": "|d| < 1,96·σ_celda", "sigma_celda_m": unc_mod._num(sig_cell),
+                           "umbral_m": unc_mod._num(unc_mod.K95 * sig_cell), "area_m2": round(a_amb, 3),
+                           "area_corte_m2": round(a_amb_c, 3), "pct_del_corte": round(pc, 2),
+                           "area_relleno_m2": round(a_amb_f, 3), "pct_del_relleno": round(pf, 2)}
+    warns = list(unc.get("warnings", []))
+    lim = 100.0 * unc_mod.AMBIGUOUS_WARN_FRACTION
+    if pc > lim or pf > lim:
+        warns.append(f"Zona ambigua grande: {pc:.1f} % del área de corte y {pf:.1f} % del área de relleno tienen "
+                     f"|d| < 1,96·σ_celda ({unc_mod.K95 * sig_cell:.3f} m). Ahí no se sabe si es corte o relleno, y la "
+                     f"incertidumbre de cada uno es lineal solo de forma aproximada (aviso a partir del {lim:g} %, valor "
+                     "de la herramienta).")
+    if partial:
+        warns.append("Volumen PARCIAL: el área sin dato no entra en el volumen ni en su incertidumbre.")
+    if filled:
+        warns.append(f"Las {filled} celdas interpoladas (fill_nodata) usan la misma σ que las medidas: es optimista.")
+    res["avisos"] = warns
+    return res
+
+
 def difference(surface_new: Path, surface_old: Path, out: Path,
-               threshold: float = 0.0) -> dict[str, Any]:
+               threshold: float | str = 0.0, unc: dict[str, Any] | None = None) -> dict[str, Any]:
     """Diferencia de superficies (DoD): nueva - antigua, en la malla de la nueva (H25).
     - out: la DoD COMPLETA en todas las celdas comunes (las estables no se borran).
     - Con threshold > 0 (nivel de detección): *_significativo.tif marca con 1 las celdas con
       |cambio| >= threshold; los volúmenes ganados y perdidos solo cuentan esas celdas.
     - Las estadísticas (cambio medio, RMSE, subida y bajada máximas) se calculan sobre TODAS las celdas
-      comunes; max_rise >= 0 y max_drop <= 0."""
+      comunes; max_rise >= 0 y max_drop <= 0.
+    - unc (H51): {"new": Source, "old": Source, "L": alcance o None}. threshold="lod95" usa como umbral el
+      LoD95 = 1,96·√(σ²_nueva + σ²_antigua); con un umbral numérico se respeta y se informa lod95_m al lado."""
+    lod = unc_mod.lod95(unc["new"], unc["old"]) if unc is not None else None
+    threshold_in = threshold
+    if threshold == "lod95":
+        if lod is None:
+            raise ToolError("threshold=\"lod95\" necesita la σ de las dos superficies (sigma_z_new_m/accuracy_json_new y "
+                            "sigma_z_old_m/accuracy_json_old).")
+        threshold = lod
     with rasterio.open(surface_new) as ds:
         new = ds.read(1, masked=True).astype("float64")
         profile_ = ds.profile.copy()
         cell = abs(ds.res[0] * ds.res[1])
+        dx, dy = abs(ds.res[0]), abs(ds.res[1])
     old = _read_aligned(surface_new, surface_old)
     dod = new - old
     profile_.update(dtype="float32", nodata=-9999.0, count=1, compress="deflate", num_threads="all_cpus")
@@ -661,4 +716,24 @@ def difference(surface_new: Path, surface_old: Path, out: Path,
         res.update({"significance_raster": str(sig_path), "significant_cells": int(sv.size),
                     "significant_pct": round(100 * sv.size / valid.size, 2) if valid.size else 0.0,
                     "note": "Volúmenes solo con las celdas significativas (|cambio| >= threshold); estadísticas con todas."})
+    if unc is None:
+        res["incertidumbre"] = unc_mod.NO_UNCERTAINTY
+        return res
+    sources, L = [unc["new"], unc["old"]], unc.get("L")
+    sm = np.ma.getmaskarray(sig)
+    s = sig.filled(0.0)
+    u = unc_mod.header(sources, L)
+    u.update({"lod95_m": unc_mod._num(lod), "umbral": "lod95" if threshold_in == "lod95" else "numerico",
+              "threshold_m": unc_mod._num(threshold)})
+    for name, m in (("ganancia", ~sm & (s > 0)), ("perdida", ~sm & (s < 0)), ("neto", ~sm)):
+        u[name] = unc_mod.volume_u(m.astype("float64"), cell, dx, dy, sources, L)
+    warns = list(unc.get("warnings", []))
+    if threshold > 0:
+        warns.append("La incertidumbre no incluye el sesgo que introduce el propio umbral: los cambios menores que "
+                     "él quedan excluidos de los volúmenes.")
+    if 0 < threshold < lod and threshold_in != "lod95":
+        warns.append(f"El umbral ({threshold:g} m) es menor que el LoD95 ({lod:.3f} m): parte de las celdas "
+                     "significativas pueden ser ruido.")
+    u["avisos"] = warns
+    res["incertidumbre"] = u
     return res
