@@ -8,6 +8,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Incertidumbre de los volúmenes y nivel de detección de la DoD (H51):** `sigma_z_m`, `sigma_z_base_m`, `accuracy_json`, `accuracy_json_base`, `accuracy_cover` y `correlation_length_m` en `compute_volume`; `threshold` numérico o `"lod95"`, `sigma_z_new_m`, `sigma_z_old_m`, `accuracy_json_new`, `accuracy_json_old`, `accuracy_cover` y `correlation_length_m` en `compare_surfaces`. Sin σ, nada cambia salvo el campo nuevo `incertidumbre` («sin incertidumbre»).
+  - **Modelo:** u_V² = (A_w·u_b)² + a²·σ_r²·ΣΣ wᵢwⱼρ(dᵢⱼ), con la parte sistemática común a la superficie y la aleatoria con correlación esférica de alcance L (suma doble exacta por FFT). Las varianzas de las dos superficies se suman (levantamientos independientes).
+  - **σ:** `sigma_z_m` da la cota conservadora (todo correlacionado, u = A·σz). El JSON de `check_accuracy` da u_b = √(ME² + SD²/n) y σ_r = SD; sin L, la parte aleatoria también se toma correlacionada, y siempre se informan las cotas L = 0 y L = ∞. El volumen no se corrige por el sesgo.
+  - **Salidas:** u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto (y de la ganancia, la pérdida y el neto de la DoD, sobre las celdas significativas), con sus componentes, y la zona ambigua (|d| < 1,96·σ_celda) con aviso si pasa del 10 % del corte o del relleno.
+  - **LoD95** = 1,96·√(σ²_nueva + σ²_antigua): `threshold="lod95"` lo usa como umbral; con un umbral numérico se informa al lado.
+  - **Errores claros:** dos fuentes de σ para una superficie, la σ de una sola de dos superficies, L con solo `sigma_z_m`, `"lod95"` sin σ, un JSON sin el bloque pedido o con n < 2, y L < 0. Avisos: JSON de otro MDT, veredicto RECHAZADO, volumen parcial y `fill_nodata`.
+  - **Pruebas exactas:** caja sistemática, fórmulas cerradas con el JSON (L = 0, sin L y L = 1e9), suma doble frente a la directa con pesos de polígono, Monte Carlo, corte y relleno, LoD sin ruido y con ruido (5 % de falsos positivos).
+  - **Costo en una tesela PNOA de 1 km² (MDT de 1 m)** con polígono y L = 30 m: +0,7 s y +80 MB de pico de RAM sobre el volumen sin incertidumbre.
+  - Los valores de 1,96 (normal) y del 10 % del aviso son de la herramienta. Sin estimación de L desde los datos ni σ por celda.
 - **Eje con abscisado, perfil y secciones transversales (H52):** herramienta nueva `cross_sections(raster, axis, interval_m=20, left_m=20, right_m=20)`. Nada de lo existente cambia: las salidas de `process_terrain`, `make_contours` (también el DXF `civil3d`) y `extract_profile` son idénticas a las de antes.
   - **Eje:** un archivo con una sola línea (DXF, GPKG, SHP o GeoJSON), un WKT o una lista de vértices, en el CRS del MDT. Si un archivo trae varias líneas, el error las nombra; con otro CRS, error.
   - **Abscisado:** `start_station_m` + distancia a lo largo del eje; `reverse` invierte el sentido. Rótulos K1+240 en las redondas, con los decimales del intervalo, y al centímetro en el inicio, el fin y los vértices (K1+234,57).

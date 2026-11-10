@@ -34,6 +34,8 @@ GROUPS = [
 def _type_of(schema: dict) -> str:
     if "enum" in schema:
         return " \\| ".join(f"`{v}`" for v in schema["enum"])
+    if "const" in schema:
+        return f"`{schema['const']}`"
     if "anyOf" in schema:
         parts = [_type_of(s) for s in schema["anyOf"] if s.get("type") != "null"]
         opt = any(s.get("type") == "null" for s in schema["anyOf"])

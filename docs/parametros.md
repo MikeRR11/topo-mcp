@@ -432,6 +432,45 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
   - En la cuadrícula, cada vértice va en (x_origen + desplazamiento, y_origen + (z − cota_base) × exageración). El origen y la cota base de cada sección están en el resumen (`dxf_origen_x`, `dxf_origen_y`, `dxf_cota_base`).
   - Cabecera métrica y rótulos `TEXT`, como el DXF `civil3d` de curvas. Sin probar todavía en Civil 3D.
 
+## 11. Incertidumbre de los volúmenes y nivel de detección (`compute_volume`, `compare_surfaces`)
+
+Un volumen sin incertidumbre no se puede cobrar ni certificar. Con la σ de cada superficie, `compute_volume` entrega el corte, el relleno y el neto **± su incertidumbre**, y `compare_surfaces` el **nivel de detección** de un cambio (LoD95). Sin σ, nada cambia: el resultado lleva `incertidumbre` = «sin incertidumbre: no se dio sigma_z ni accuracy_json».
+
+**Modelo (de la herramienta, no de una norma).** El error de cota de una superficie en la celda i es eᵢ = b + εᵢ:
+- **b**, sistemático y común a toda la superficie, con incertidumbre típica u_b;
+- **εᵢ**, aleatorio, con desviación σ_r y **correlación espacial esférica** de alcance L entre centros de celda: ρ(d) = 1 − 1,5·(d/L) + 0,5·(d/L)³ si d < L, y 0 si no.
+
+Para V = a·Σ wᵢ·dᵢ (a, área de la celda; w, el peso de cada celda: 1 sin polígono y, con polígono, la fracción de la celda que queda dentro), la ley de propagación de la GUM da:
+
+u_V² = (A_w·u_b)² + a²·σ_r²·Σᵢ Σⱼ wᵢ wⱼ ρ(dᵢⱼ), con A_w = a·Σ wᵢ
+
+La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, haya 10 o 10 000 celdas. La suma doble se calcula por convolución FFT y es exacta: el núcleo cubre todos los pares de celdas del ráster.
+
+**De dónde sale σ.** Una sola fuente por superficie:
+- **`sigma_z_m`** (o `sigma_z_base_m`, `sigma_z_new_m`, `sigma_z_old_m`): la σ vertical total, p. ej. el RMSEV del levantamiento. Como no se sabe qué parte es sistemática, se usa la **cota conservadora**: todo correlacionado, u = A_w·σz. Es la mayor posible, porque ρ ≤ 1. Con solo `sigma_z_m`, `correlation_length_m` es un error.
+- **`accuracy_json`** (o `accuracy_json_base`, `_new`, `_old`): el JSON de `check_accuracy`. Del bloque `accuracy_cover` (NVA por defecto) se toman los puntos usados: n, el error medio ME y la desviación típica SD.
+  - u_b = √(ME² + SD²/n): el sesgo y la incertidumbre de estimarlo.
+  - σ_r = SD. Es conservador: SD incluye también el ruido de los puntos de chequeo.
+  - **Sin `correlation_length_m`**, la parte aleatoria se toma totalmente correlacionada (conservador). **Con L**, se usa el modelo esférico. En los dos casos se informan las **cotas** con L = 0 (ruido independiente por celda) y L = ∞.
+  - El JSON debe tener el bloque pedido con n ≥ 2. Si es de otro MDT o su veredicto es RECHAZADO, hay un aviso.
+
+**Dos superficies.** Con `base_surface` (o en `compare_surfaces`) hay que dar la σ de las dos; una superficie de diseño se declara con σ = 0. Se suman las varianzas: **se suponen levantamientos independientes**. Con `base_elevation`, la base es una cota fija y exacta.
+
+**Qué se entrega** (bloque `incertidumbre`):
+- u (k = 1) y **U95 = 1,96·u** (distribución normal) del corte (pesos w·[d > 0]), el relleno (w·[d < 0]) y el neto (w), con sus partes sistemática y aleatoria, y las cotas L = 0 y L = ∞ cuando hay JSON;
+- la fuente de cada σ y el modelo;
+- la **zona ambigua**: celdas con |d| < 1,96·σ_celda, con σ_celda² = σ²_superficie + σ²_base. Ahí no se sabe si hay corte o relleno, y la incertidumbre de cada uno es una **linealización**: solo es aproximada. Su área va por separado en el corte y en el relleno, y hay un aviso si pasa del 10 % de alguno de los dos (valor de la herramienta).
+- avisos: volumen parcial (el área sin dato no entra en u) y `fill_nodata` (las celdas interpoladas usan la misma σ que las medidas: es optimista).
+
+**El volumen no se corrige por el sesgo.** Si el JSON tiene un error medio de 4 cm, el volumen se entrega tal cual y su incertidumbre lo incluye. Para corregirlo, corrige antes la superficie.
+
+**Nivel de detección (LoD95) en `compare_surfaces`.** LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda, con σ² = u_b² + σ_r² (o σz²). Con dos superficies sin cambio real, el 5 % de las celdas lo supera por azar.
+- `threshold="lod95"`: el umbral es el LoD95.
+- Un umbral numérico se respeta, y el resultado da `lod95_m` al lado (con un aviso si es menor).
+- La ganancia, la pérdida y el neto llevan su u y U95, con el mismo modelo, sobre las celdas significativas. **No incluyen el sesgo que introduce el propio umbral**: los cambios menores que él quedan fuera de los volúmenes.
+
+**Fuera de este paso:** estimar L (el variograma) desde los datos o los puntos de chequeo; una σ distinta por celda (p. ej. mayor en las interpoladas, desde `*_confianza.tif`); un Monte Carlo no lineal del corte y el relleno; corregir el volumen por el sesgo; la incertidumbre de las secciones transversales.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -447,4 +486,5 @@ Junto a vértices y cruces, la densificación pone los primeros puntos de todos 
 | Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
+| Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

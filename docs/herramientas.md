@@ -233,7 +233,7 @@ no cuál tiene razón. No actúa con neighbors. Solo salida: las clases no cambi
 | `allow_unknown_crs` | sí/no | `False` |
 | `output_format` | `laz` \| `las` | `laz` |
 | `allow_large` | sí/no | `False` |
-| `canonical_tile_m` | número o texto | `auto` |
+| `canonical_tile_m` | número o `auto` | `auto` |
 
 ### `classify_above_ground`
 
@@ -392,7 +392,7 @@ los nodos). Necesita el núcleo compilado (python scripts/build_core.py).
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
 | `raster` | texto | **obligatorio** |
-| `output_format` | texto | `landxml` |
+| `output_format` | `landxml` | `landxml` |
 | `tin_tolerance_m` | número | `0.05` |
 | `surface_name` | texto (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
@@ -508,6 +508,14 @@ o, sin él, la huella de datos de la superficie con sus huecos interiores), fall
 Con polígono (H50), cada celda del borde cuenta por la fracción de su área dentro del polígono, en el volumen
 y en la cobertura; coverage informa aoi_area_m2 (área exacta del polígono) y aoi_area_ponderada_m2 (la suma
 de las fracciones de las celdas del ráster; menor si el polígono sale del ráster).
+Incertidumbre (H51; sin σ no cambia nada y incertidumbre = «sin incertidumbre»):
+- sigma_z_m: σ vertical total de la superficie (p. ej. su RMSEV). Cota conservadora, todo correlacionado: u = A·σz.
+- accuracy_json: el JSON de check_accuracy (bloque accuracy_cover, NVA por defecto): u_b = √(ME² + SD²/n) sistemática
+  y σ_r = SD aleatoria. correlation_length_m (L, solo con JSON) aplica a la parte aleatoria una correlación esférica de
+  alcance L; sin L, se toma totalmente correlacionada. Se informan también las cotas L = 0 y L = ∞.
+- Con base_surface, da también la σ de la base (sigma_z_base_m o accuracy_json_base; 0 si es de diseño). Con
+  base_elevation la base es exacta. Una sola fuente por superficie.
+- Entrega u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto, y la zona ambigua (|d| < 1,96·σ_celda).
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -518,6 +526,12 @@ de las fracciones de las celdas del ráster; menor si el polígono sale del rás
 | `allow_partial` | sí/no | `False` |
 | `fill_nodata` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `sigma_z_m` | número (opcional) | — |
+| `sigma_z_base_m` | número (opcional) | — |
+| `accuracy_json` | texto (opcional) | — |
+| `accuracy_json_base` | texto (opcional) | — |
+| `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
+| `correlation_length_m` | número (opcional) | — |
 
 ### `compare_surfaces`
 
@@ -525,13 +539,24 @@ Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, est
 volúmenes ganados/perdidos e imagen. threshold es el nivel de detección: la DoD se entrega completa,
 las celdas con |cambio| >= threshold se marcan en *_significativo.tif y solo ellas cuentan en los
 volúmenes; las estadísticas (cambio medio, RMSE, subida/bajada máximas) usan todas las celdas comunes.
+Incertidumbre (H51; sin σ no cambia nada): σ de cada superficie con sigma_z_*_m (cota conservadora) o con el JSON de
+check_accuracy (accuracy_json_*, bloque accuracy_cover; correlation_length_m como en compute_volume); hay que dar las
+dos. LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda. threshold="lod95" lo usa como umbral; con un umbral numérico
+se respeta y se informa lod95_m al lado. Entrega u y U95 = 1,96·u de la ganancia, la pérdida y el neto, sobre las
+celdas significativas (sin el sesgo que introduce el propio umbral).
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
 | `surface_new` | texto | **obligatorio** |
 | `surface_old` | texto | **obligatorio** |
-| `threshold` | número | `0.0` |
+| `threshold` | número o `lod95` | `0.0` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `sigma_z_new_m` | número (opcional) | — |
+| `sigma_z_old_m` | número (opcional) | — |
+| `accuracy_json_new` | texto (opcional) | — |
+| `accuracy_json_old` | texto (opcional) | — |
+| `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
+| `correlation_length_m` | número (opcional) | — |
 
 ## Visualización
 
@@ -629,7 +654,7 @@ Devuelve la imagen del MDT con curvas y la lista de productos.
 | `tile_buffer_m` | número (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
 | `allow_large` | sí/no | `False` |
-| `canonical_tile_m` | número o texto | `auto` |
+| `canonical_tile_m` | número o `auto` | `auto` |
 
 ## Avanzado y trazabilidad
 
@@ -692,7 +717,7 @@ Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
 | `checkpoints_csv` | texto | **obligatorio** |
 | `points_crs` | texto | **obligatorio** |
 | `accuracy_class_cm` | número | **obligatorio** |
-| `rmsev2_cm` | número o texto (opcional) | — |
+| `rmsev2_cm` | número o `desconocido` (opcional) | — |
 | `confidence` | texto (opcional) | `auto` |
 | `dtm_crs` | texto (opcional) | — |
 | `exclude_ids` | objeto (opcional) | — |
@@ -726,7 +751,7 @@ del mismo proyecto no caigan en redes distintas. Se informa en 'canonical'.
 | `breakline_clearance_m` | número (opcional) | — |
 | `allow_breakline_offset` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
-| `canonical_tile_m` | número o texto | `auto` |
+| `canonical_tile_m` | número o `auto` | `auto` |
 
 ### `suggest_profile`
 
