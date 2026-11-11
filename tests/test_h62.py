@@ -147,3 +147,23 @@ def test_check_accuracy_block_and_report(tmp_path):
         e = s.check_accuracy(str(TA._dtm(tmp_path / "mdt_e.tif")), str(TA._csv(tmp_path / "e.csv", pts)), "EPSG:4979", 10, 2,
                              dtm_crs="EPSG:9377+11513")
         assert e["transformacion"]["vertical_change"] and e["modelo_alturas"] == vertical.MODELO_ALTURAS
+
+
+def _texts():
+    files = sorted((REPO / "topo_mcp").rglob("*.py")) + sorted((REPO / "docs").rglob("*.md")) + [REPO / "README.md"]
+    return [(f, f.read_text(encoding="utf-8")) for f in files]
+
+
+def test_no_fixed_end_date_for_the_transition():
+    for f, t in _texts() + [(REPO / "CHANGELOG.md", (REPO / "CHANGELOG.md").read_text(encoding="utf-8"))]:
+        for m in re.finditer("2027", t):
+            near = t[max(0, m.start() - 400):m.end() + 400]
+            assert not re.search(r"0515|GEOCOL|QGeoidCOL|transici", near), (f.name, near)
+
+
+def test_quasigeoid_language():
+    """Al hablar de QGeoidCOL2023: «anomalía de altura» y «altura normal», no «ondulación» ni «ortométrica»."""
+    for f, t in _texts():
+        for line in t.splitlines():
+            if "QGeoidCOL2023" in line:
+                assert not re.search(r"ondulaci|ortom[eé]tric", line, re.I), (f.name, line[:200])

@@ -95,17 +95,21 @@ Cómo se distribuirá la biblioteca ya compilada está pendiente de decidir.
 
 ## Rejillas de geoide (alturas en Colombia)
 
-Para pasar alturas elipsoidales (GNSS, DJI) a alturas normales del datum vertical oficial de Colombia hay que instalar la rejilla del geoide. El datum es COLGVD2023 (`EPSG:11513`; compuesto con Origen Nacional: `EPSG:9377+11513` o `EPSG:11895`), y su modelo, QGeoidCOL2023 del IGAC. Esta rejilla no viene con el entorno ni con el repositorio.
+Para pasar alturas elipsoidales (GNSS, DJI) a alturas normales del datum vertical oficial de Colombia hay que instalar la rejilla del cuasigeoide. El datum es COLGVD2023 (`EPSG:11513`; compuesto con Origen Nacional: `EPSG:9377+11513`; con MAGNA-SIRGAS 2018 geográfico: `EPSG:11895`), y su modelo, QGeoidCOL2023 del IGAC, adoptado por la Res. IGAC 0515 de 2026. Esta rejilla no viene con el entorno ni con el repositorio.
 
 ```bash
 projsync --file co_igac_QGeoidCOL2023.tif
 ```
 
-`projsync` necesita conexión. Si no la tienes, descarga `https://cdn.proj.org/co_igac_QGeoidCOL2023.tif`, que tiene licencia abierta, y cópiala en la carpeta `Library\share\proj` del entorno conda (en Linux y macOS, `share/proj`). `PROJ_NETWORK` puede seguir desactivado.
+`projsync` necesita conexión. Si no la tienes, descarga `https://cdn.proj.org/co_igac_QGeoidCOL2023.tif`, que tiene licencia CC BY 4.0 (IGAC), con atribución, y cópiala en la carpeta `Library\share\proj` del entorno conda (en Linux y macOS, `share/proj`). `PROJ_NETWORK` puede seguir desactivado.
 
 - **Sin la rejilla**, `reproject` hacia `EPSG:9377+11513` falla con un error que indica qué archivo falta. Así no deja Z sin cambiar con una etiqueta falsa. Pasa lo mismo con cualquier transformación vertical que necesite una rejilla ausente; por ejemplo, EGM96 necesita `us_nga_egm96_15.tif`.
 - **Si la nube no declara el tipo de altura** (CRS solo horizontal), declara antes su CRS real con `reproject(assign_crs=...)`. Para alturas elipsoidales usa un CRS 3D: `EPSG:4979` (WGS 84) o `EPSG:20045` (MAGNA-SIRGAS 2018). El tipo de altura nunca se supone.
-- La ondulación de QGeoidCOL2023 va de unos 0 m en el nororiente a más de 20 m en el suroccidente. Por ejemplo, en Bogotá h = 2600 m equivale a H = 2576,64 m. La rejilla no cubre San Andrés.
+- La anomalía de altura ζ de QGeoidCOL2023 va de unos 0 m en el nororiente a más de 20 m en el suroccidente. Por ejemplo, en Bogotá h = 2600 m equivale a H = 2576,64 m (altura normal). La rejilla no cubre San Andrés.
+- **Nombre de la banda:** la banda de la rejilla se llama `geoid_undulation`. Es el nombre genérico que PROJ da a todas sus rejillas de geoide y viene de la conversión del archivo del IGAC: en QGeoidCOL2023, el valor es la anomalía de altura ζ de un cuasigeoide.
+- **Sin σζ:** la Res. 0515 anuncia las desviaciones estándar de ζ, pero el IGAC aún no las publica (el archivo público trae latitud, longitud y ζ). topo-mcp no aplica ninguna σζ.
+- **Plazo:** la Res. 0515 rige desde el día siguiente a su publicación en el Diario Oficial. El IGAC publica el modelo dentro de un año contado desde esa publicación; vencido ese año, la información oficial de alturas físicas usa solo QGeoidCOL2023, y mientras tanto GEOCOL 2004 sigue siendo válido.
+- **Atribución:** un producto hecho con la rejilla cita «Modelo de alturas QGeoidCOL2023 del Instituto Geográfico Agustín Codazzi (IGAC), publicado con licencia CC BY 4.0 (Res. IGAC 0515 de 2026)». `inspect_cloud`, `reproject` y `check_accuracy` la dan en el bloque `modelo_alturas`.
 
 ## Variables de entorno opcionales
 

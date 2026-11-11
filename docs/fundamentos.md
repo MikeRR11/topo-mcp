@@ -272,7 +272,18 @@ Los puntos NVA deben estar en zonas abiertas con pendiente < 10° y homogeneidad
 Normativa nacional: las especificaciones de referencia para los MDT oficiales son las **Resoluciones IGAC 471 y 529 de 2020** [N3]. Hay que consultarlas para la exactitud exigida a cada escala.
 
 **Alturas en Colombia durante la transición (H34):**
-- **Marco oficial:** QGeoidCOL2023, adoptado por la **Resolución IGAC 0515 del 5 de mayo de 2026**, con un año de transición en que GEOCOL2004 sigue siendo válido. «COLGVD2023» es el nombre que le da EPSG (11513 / 11895); la resolución no lo usa.
+- **Marco oficial: la Resolución IGAC 0515 de 2026** (expedida el 5 de mayo de 2026). En paráfrasis de su texto:
+  - **art. 1:** adopta QGeoidCOL2023, asociado a MAGNA-SIRGAS, como superficie de conversión de alturas elipsoidales a alturas físicas, y reemplaza a GEOCOL 2004. Es un **cuasigeoide**: da la anomalía de altura ζ y, con ella, **alturas normales** (H = h − ζ);
+  - **art. 3:** se aplica a la captura y el procesamiento de datos geodésicos y a la generación de productos espaciales, por el Gobierno, las entidades públicas o privadas y la ciudadanía en general;
+  - **art. 4:** el IGAC publica el modelo, gratis y con licencia **CC BY 4.0**, dentro de un año contado desde la publicación de la resolución;
+  - **art. 5 y 7:** rige desde el día siguiente a su publicación en el Diario Oficial. Vencido ese año, la información **oficial** de alturas físicas se genera, procesa y valida solo con QGeoidCOL2023; mientras tanto, GEOCOL 2004 sigue siendo válido. La fecha de publicación no está leída aquí, así que no se da ninguna fecha de fin **[NV]**;
+  - «COLGVD2023» es el nombre que le da EPSG (11513 / 11895); la resolución no lo usa.
+- **Exactitud del modelo, bien dicha:**
+  - **consistencia con GNSS/nivelación** en 3025 puntos (considerandos y anexo técnico, tabla 2): desviación estándar de las diferencias de **21,27 cm** sin corrección (media 19,21 cm) y de **15,76 cm** con la superficie de corrección de 7 parámetros. Mide cómo concuerda el modelo con la red; no es la σ de ζ en un punto;
+  - la norma anuncia que el modelo se entregará con las desviaciones estándar de ζ, pero el archivo público del IGAC solo trae latitud, longitud y ζ: **σζ no está publicada** (revisado el 2026-11-11);
+  - el **0,04 m** que muestra PROJ es el campo `accuracy` de EPSG para la operación 11896 («MAGNA-SIRGAS 2018 to COLGVD2023 height (1)»): un metadato del catálogo, no la exactitud absoluta del modelo;
+  - **topo-mcp no aplica σζ** y no usa ninguna de estas cifras en un cálculo (ni en U, ni en LoD, ni en RMSEV): solo las informa.
+- **Licencia y atribución:** un producto hecho con la rejilla cita el modelo, al IGAC y la licencia: «Modelo de alturas QGeoidCOL2023 del Instituto Geográfico Agustín Codazzi (IGAC), publicado con licencia CC BY 4.0 (Res. IGAC 0515 de 2026)».
 - **Datos oficiales del IGAC:** la red de nivelación y los MDT oficiales están en **datum Buenaventura**; el instructivo **IGAC IN-CAR-PC03-03** lo fija como sistema vertical.
 - **Diferencia entre marcos:** en Chía y Sopó (dato indicativo, una sola zona), h − ζ(QGeoidCOL2023) queda **+0,3 a +0,4 m** por encima de la H nivelada en Buenaventura. Una «altura sobre el nivel del mar» puede diferir varios decímetros según el marco.
 - **A escala nacional** (análisis de la dirección técnica del 2026-10-22, indicativo). Se calcula D = (h − ζ_QGeoidCOL2023) − H_nivelada (Buenaventura, ajuste «2024») en los **6.116 vértices** de la red de control vertical del IGAC que tienen coordenada calculada y altura elipsoidal. ζ se interpola en bilineal en `co_igac_QGeoidCOL2023.tif`. Fuente: servicio REST `redcontrolverticaldeprecision` del IGAC. Los datos por punto no se incluyen en el repositorio: el portal los publica como CC BY 4.0, pero no está confirmado capa por capa. Aquí va solo el resumen.
@@ -295,8 +306,9 @@ Normativa nacional: las especificaciones de referencia para los MDT oficiales so
   - cuando una nube o un MDT tienen H en QGeoidCOL2023, `inspect_cloud` y `reproject` avisan: «H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle. Diferencia típica frente a cotas niveladas IGAC: ≈ 0 m en la costa, +0,2 a +0,45 m en zona andina (mediana nacional +0,21 m; análisis DT 2026-10-22 con 6.116 vértices IGAC; indicativo)»;
   - además dan la **diferencia esperada** a la altura media de la nube (`diferencia_esperada_frente_a_nivelacion_IGAC`). Sale de interpolar linealmente las medianas de la tabla entre los centros de tramo, con el rótulo «indicativo, no es una transformación» (`vertical.H34_TABLE`, `vertical.h34_expected`);
   - **NUNCA se aplica como corrección:** no hay una transformación oficial entre ambos marcos;
-  - el informe de exactitud declara siempre el marco vertical.
-- **NUNCA se calcula H = h − `Ondula` con el campo de la red pasiva GNSS del IGAC.** Ese campo no es una ondulación absoluta: difiere −2,96 ± 0,11 m de QGeoidCOL2023 en Chía y Sopó, lo que es compatible con un GEOCOL2004 relativo. La ondulación sale de la rejilla `co_igac_QGeoidCOL2023.tif`, mediante PROJ.
+  - con COLGVD2023 en juego, `inspect_cloud` (`heights`), `reproject` (`vertical`, en las dos direcciones) y `check_accuracy` dan el bloque **`modelo_alturas`** (H62): modelo, tipo, norma, nombre de EPSG, licencia y atribución, consistencia con GNSS/nivelación, `sigma_zeta = null` con su nota, `exactitud_epsg_m` con su rótulo y el plazo de transición. Son solo metadatos: los productos no cambian;
+  - si el MDT o los puntos están en COLGVD2023, el informe de exactitud añade dos líneas: el marco vertical («alturas normales, cuasigeoide QGeoidCOL2023, Res. IGAC 0515/2026») y la atribución CC BY 4.0. Las cifras de consistencia van solo en el JSON, como información, y nunca entran en RMSEV.
+- **NUNCA se calcula H = h − `Ondula` con el campo de la red pasiva GNSS del IGAC.** Ese campo no es una separación absoluta: difiere −2,96 ± 0,11 m de la ζ de QGeoidCOL2023 en Chía y Sopó, lo que es compatible con un GEOCOL2004 relativo. La anomalía de altura ζ sale de la rejilla `co_igac_QGeoidCOL2023.tif`, mediante PROJ.
 
 ---
 

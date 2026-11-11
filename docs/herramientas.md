@@ -43,8 +43,9 @@ dimensiones disponibles y (con full_stats=True, lee todo el archivo) conteo por 
 heights: tipo de altura (elipsoidal, normal_COLGVD2023, geoide_global, otra_gravedad o
 no_declarado) con su evidencia y un aviso. Con DJI Terra y sin vertical declarada añade
 tipo_probable=elipsoidal (Geoid=Default ⇒ elipsoidal, heurístico); si la cabecera declara la
-vertical, manda la cabecera. Solo informa: nunca asigna ni convierte el tipo de
-altura; si falta, pregúntalo al usuario.
+vertical, manda la cabecera. Con normal_COLGVD2023, heights.modelo_alturas da los metadatos de
+QGeoidCOL2023 (Res. IGAC 0515/2026; CC BY 4.0; sigma_zeta = null: no publicada). Solo informa: nunca
+asigna ni convierte el tipo de altura; si falta, pregúntalo al usuario.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -67,12 +68,16 @@ Asigna y/o transforma el sistema de coordenadas.
 - assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
 - target_crs: transforma las coordenadas a otro CRS. Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen
   Nacional), 'EPSG:32618' (WGS84 UTM 18N).
-Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (geoide oficial
-QGeoidCOL2023); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
+Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (cuasigeoide oficial
+QGeoidCOL2023, Res. IGAC 0515/2026); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
 compuesto solo si conoces el tipo de altura real de la nube. Si cambia el tipo de altura
 (elipsoidal <-> normal/ortométrica) y falta la rejilla, falla en vez de dejar Z igual; si la nube
 no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
 EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió.
+Si el origen o el destino está en COLGVD2023, vertical.modelo_alturas da los metadatos del modelo
+(norma, licencia CC BY 4.0 y atribución, consistencia con GNSS/nivelación, sigma_zeta = null: no publicada).
+Plazo de la Res. IGAC 0515/2026: un año contado desde su publicación; vencido, la información oficial de
+alturas físicas usa solo QGeoidCOL2023 (mientras tanto, GEOCOL 2004 sigue siendo válido).
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -733,6 +738,8 @@ Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
   exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA
   o VVA se usa la frase especial de la §7.15.1 (§7.13).
 Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
+- Si el MDT o los puntos están en COLGVD2023, el resultado lleva modelo_alturas (metadatos de QGeoidCOL2023;
+  no entra en RMSEV) y el informe de texto, dos líneas: el marco vertical y la atribución CC BY 4.0.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|

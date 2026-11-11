@@ -205,7 +205,9 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
     no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
     EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió.
     Si el origen o el destino está en COLGVD2023, vertical.modelo_alturas da los metadatos del modelo
-    (norma, licencia CC BY 4.0 y atribución, consistencia con GNSS/nivelación, sigma_zeta = null: no publicada)."""
+    (norma, licencia CC BY 4.0 y atribución, consistencia con GNSS/nivelación, sigma_zeta = null: no publicada).
+    Plazo de la Res. IGAC 0515/2026: un año contado desde su publicación; vencido, la información oficial de
+    alturas físicas usa solo QGeoidCOL2023 (mientras tanto, GEOCOL 2004 sigue siendo válido)."""
     params = dict(locals())
     if not target_crs and not assign_crs:
         raise ToolError("Indica target_crs, assign_crs o ambos.")

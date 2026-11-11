@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Alturas según la Res. IGAC 0515 de 2026 (H62):** bloque `modelo_alturas` (una sola constante, `vertical.MODELO_ALTURAS`) en `inspect_cloud` (`heights`), `reproject` (`vertical`, en las dos direcciones y también sin cambio vertical) y `check_accuracy`, solo cuando hay COLGVD2023 en juego.
+  - **Contenido:** QGeoidCOL2023, cuasigeoide (anomalía de altura ζ) con alturas normales; la norma; el nombre de EPSG; CC BY 4.0 con su atribución; consistencia con GNSS/nivelación de 21,27 cm (15,76 cm con la superficie de corrección de 7 parámetros; 3025 puntos), informativa; `sigma_zeta = null` (no publicada por el IGAC); el 0,04 m solo como metadato EPSG de la operación 11896; y el plazo de transición.
+  - **Plazo, bien dicho:** el año se cuenta desde la publicación de la resolución en el Diario Oficial (antes: «un año de transición» desde el 5 de mayo, la fecha de expedición). Sin fecha de fin.
+  - **Informe de exactitud:** con el MDT o los puntos en COLGVD2023, dos líneas más (marco vertical y atribución). El resto del informe y la estadística no cambian.
+  - Ningún producto cambia: con el comparador de contenido, las nubes, los TIFF y los CSV son idénticos a los de antes, y sin COLGVD2023 también lo son los JSON. `H34_WARNING` no cambia. Ninguna cifra del bloque entra en un cálculo.
+  - Docs: `fundamentos.md` §7 (art. 1, 3, 4 y 5; exactitud; σζ; licencia) e `instalacion.md` (CC BY 4.0, la banda `geoid_undulation`, σζ, plazo y atribución). Al hablar de QGeoidCOL2023: «anomalía de altura ζ» y «altura normal».
 - **Rasante, áreas de corte y relleno y volumen por áreas extremas (H52 paso 2):** `grade_line`, `template`, `allow_partial`, `sigma_z_m`, `accuracy_json`, `accuracy_cover` y `correlation_length_m` en `cross_sections`. Sin `grade_line` nada cambia: las salidas de `cross_sections` y de las demás herramientas son idénticas a las de antes.
   - **Rasante:** PIV con curvas verticales parabólicas simétricas (Lv), en lista o CSV; el perfil y las secciones usan la misma.
   - **Sección típica** simétrica, sin valores por defecto: semiancho de la corona, bombeo hacia abajo desde el eje y taludes de corte y relleno en H:V. El talud lo decide el terreno en el borde de la corona y el chaflán es la primera intersección hacia afuera.
