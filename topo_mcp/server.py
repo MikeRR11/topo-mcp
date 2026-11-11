@@ -153,8 +153,9 @@ def inspect_cloud(path: str, full_stats: bool = False) -> dict[str, Any]:
     heights: tipo de altura (elipsoidal, normal_COLGVD2023, geoide_global, otra_gravedad o
     no_declarado) con su evidencia y un aviso. Con DJI Terra y sin vertical declarada añade
     tipo_probable=elipsoidal (Geoid=Default ⇒ elipsoidal, heurístico); si la cabecera declara la
-    vertical, manda la cabecera. Solo informa: nunca asigna ni convierte el tipo de
-    altura; si falta, pregúntalo al usuario."""
+    vertical, manda la cabecera. Con normal_COLGVD2023, heights.modelo_alturas da los metadatos de
+    QGeoidCOL2023 (Res. IGAC 0515/2026; CC BY 4.0; sigma_zeta = null: no publicada). Solo informa: nunca
+    asigna ni convierte el tipo de altura; si falta, pregúntalo al usuario."""
     p = resolve_input(path)
     qi = eng.quickinfo(p)
     b = qi.get("bounds", {})
@@ -197,20 +198,25 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
     - assign_crs: declara el CRS real de un archivo que no lo tiene o lo tiene mal (no mueve los puntos).
     - target_crs: transforma las coordenadas a otro CRS. Ejemplos: 'EPSG:9377' (MAGNA-SIRGAS Origen
       Nacional), 'EPSG:32618' (WGS84 UTM 18N).
-    Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (geoide oficial
-    QGeoidCOL2023); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
+    Alturas: 'EPSG:9377+11513' = Origen Nacional + alturas normales COLGVD2023 (cuasigeoide oficial
+    QGeoidCOL2023, Res. IGAC 0515/2026); requiere la rejilla co_igac_QGeoidCOL2023.tif (ver docs/instalacion.md). Usa un
     compuesto solo si conoces el tipo de altura real de la nube. Si cambia el tipo de altura
     (elipsoidal <-> normal/ortométrica) y falta la rejilla, falla en vez de dejar Z igual; si la nube
     no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
-    EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió."""
+    EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió.
+    Si el origen o el destino está en COLGVD2023, vertical.modelo_alturas da los metadatos del modelo
+    (norma, licencia CC BY 4.0 y atribución, consistencia con GNSS/nivelación, sigma_zeta = null: no publicada)."""
     params = dict(locals())
     if not target_crs and not assign_crs:
         raise ToolError("Indica target_crs, assign_crs o ambos.")
     started = time.time()
     p = resolve_input(path)
     vinfo = None
+    colgvd = False
     if target_crs:
-        vinfo = vertical.check_transform(assign_crs or eng.srs_of_cloud(p), target_crs)
+        src_crs = assign_crs or eng.srs_of_cloud(p)
+        vinfo = vertical.check_transform(src_crs, target_crs)
+        colgvd = vertical.in_colgvd2023(src_crs) or vertical.in_colgvd2023(target_crs)   # H62: en las dos direcciones
     stages: list[dict] = [_reader(p, assign_crs)]
     if target_crs:
         stages.append({"type": "filters.reprojection", "out_srs": target_crs})
@@ -227,7 +233,12 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
                  "offset_x": "auto", "offset_y": "auto", "offset_z": "auto"}
     stages.append(eng.writer_for(out, extra))
     if not (vinfo and vinfo["vertical_change"]):
-        return _execute("reproject", params, [p], stages, out, started)
+        if not colgvd:
+            return _execute("reproject", params, [p], stages, out, started)
+        result = _execute("reproject", params, [p], stages, out, started, log=False)
+        result["vertical"] = {**vinfo, "modelo_alturas": vertical.modelo_alturas()}   # H62: solo metadatos
+        log_job("reproject", params, [p], [out], pipeline=stages, result=result, started=started)
+        return result
     result = _execute("reproject", params, [p], stages, out, started, log=False)
     # Comprobación posterior: con cambio de tipo de altura, Z tiene que haber cambiado (H17).
     import numpy as np
@@ -251,6 +262,8 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
         if exp:
             exp["altura_media_m_origen"] = f"media de {int(dz.size)} puntos de la salida"
             vinfo["diferencia_esperada_frente_a_nivelacion_IGAC"] = exp
+    if colgvd:
+        vinfo["modelo_alturas"] = vertical.modelo_alturas()   # H62: solo metadatos; no entra en ningún cálculo
     result["vertical"] = vinfo
     log_job("reproject", params, [p], [out], pipeline=stages, result=result, started=started)
     return result
@@ -1719,7 +1732,9 @@ def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_cla
       errores groseros si |e| > 3·X (§7.2): se LISTAN y nunca se eliminan solos. Para excluir alguno,
       exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA
       o VVA se usa la frase especial de la §7.15.1 (§7.13).
-    Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1."""
+    Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
+    - Si el MDT o los puntos están en COLGVD2023, el resultado lleva modelo_alturas (metadatos de QGeoidCOL2023;
+      no entra en RMSEV) y el informe de texto, dos líneas: el marco vertical y la atribución CC BY 4.0."""
     params = dict(locals())
     started = time.time()
     from . import accuracy
@@ -1743,6 +1758,8 @@ def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_cla
     accuracy.sample_dtm(pts, d, conf)
     res = accuracy.evaluate(pts, accuracy_class_cm, rmsev2_cm, exclude_ids)
     res.update({"mdt": str(d), "confianza": str(conf) if conf else None, "puntos": str(c), "transformacion": tinfo})
+    if vertical.in_colgvd2023(points_crs) or vertical.in_colgvd2023(dst):
+        res["modelo_alturas"] = vertical.modelo_alturas()   # H62: solo metadatos; la estadística ya está hecha
     base = new_output(d, "exactitud", ".json").with_suffix("")
     files = accuracy.write_outputs(pts, res, base)
     res["archivos"] = files

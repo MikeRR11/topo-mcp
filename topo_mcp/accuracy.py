@@ -332,6 +332,9 @@ def write_outputs(pts: list[dict], res: dict, base: Path) -> dict[str, str]:
             w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in p.items()})
     json_p.write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     lines = ["INFORME DE EXACTITUD VERTICAL (ASPRS Positional Accuracy Standards, 2.ª ed., v1.0.0, 2023)", ""]
+    if res.get("modelo_alturas"):   # H62: MDT o puntos en COLGVD2023; el resto del informe no cambia
+        from .vertical import COLGVD2023_REPORT_LINES
+        lines[1:1] = list(COLGVD2023_REPORT_LINES)
     for cover in ("NVA", "VVA"):
         b = res.get(cover, {}); u = b.get("usados", {})
         if not u.get("n"):

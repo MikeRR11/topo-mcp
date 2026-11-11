@@ -2,12 +2,13 @@
 
 PROJ, si le falta la rejilla del geoide, aplica sin avisar una operación aproximada («ballpark»)
 que deja Z igual: una nube elipsoidal acabaría etiquetada como alturas normales u ortométricas.
-En Colombia la ondulación de QGeoidCOL2023 pasa de 20 m. Aquí nunca se continúa con esa
+En Colombia la anomalía de altura ζ de QGeoidCOL2023 pasa de 20 m. Aquí nunca se continúa con esa
 aproximación y nunca se supone el tipo de altura de una nube que no lo declara.
 """
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import numpy as np
@@ -69,10 +70,57 @@ def check_transform(src: Any, dst: Any) -> dict[str, Any]:
 GLOBAL_GEOIDS = {5773: "EGM96", 3855: "EGM2008", 5798: "EGM84"}
 COLGVD2023 = 11513
 COLGVD2023_CODES = {11513, 11895}   # nombre de EPSG para el marco de QGeoidCOL2023 (la resolución IGAC no lo usa)
-# H34: transición de alturas en Colombia. QGeoidCOL2023 es oficial desde la Res. IGAC 0515 (5 de mayo de
-# 2026), con un año en que GEOCOL2004 sigue siendo válido; la nivelación y los MDT oficiales del IGAC están
-# en datum Buenaventura (instructivo IGAC IN-CAR-PC03-03). En Chía y Sopó (indicativo, una zona) h − ζ2023
-# queda +0,3 a +0,4 m por encima de la H nivelada en Buenaventura.
+# H62: plazo de la Res. IGAC 0515 de 2026, leído en su texto (art. 4, 5 y 7). El año se cuenta desde la publicación en
+# el Diario Oficial, cuya fecha no se ha leído: no se escribe ninguna fecha de fin.
+COLGVD2023_TRANSITION = (
+    "La Res. IGAC 0515 de 2026 (expedida el 5 de mayo de 2026) rige desde el día siguiente a su publicación en el "
+    "Diario Oficial. El IGAC publica el modelo dentro de un año contado desde esa publicación; vencido ese año, la "
+    "información oficial de alturas físicas se genera, procesa y valida solo con QGeoidCOL2023. Mientras tanto, "
+    "GEOCOL 2004 sigue siendo válido.")
+# H62: metadatos del modelo de alturas, una sola constante. Se emite (copia) en inspect_cloud -> heights,
+# reproject -> vertical y check_accuracy cuando hay COLGVD2023 en juego. SOLO INFORMA: ninguna cifra de este
+# bloque entra en un cálculo (ni en U, ni en LoD, ni en RMSEV).
+MODELO_ALTURAS: dict[str, Any] = {
+    "modelo": "QGeoidCOL2023",
+    "tipo": "cuasigeoide (anomalía de altura ζ); alturas normales",
+    "norma": "Resolución IGAC 0515 de 2026",
+    "nombre_epsg": "COLGVD2023 (EPSG:11513; compuesto 11895)",
+    "licencia": "CC BY 4.0",
+    "atribucion": "Modelo de alturas QGeoidCOL2023 del Instituto Geográfico Agustín Codazzi (IGAC), "
+                  "publicado con licencia CC BY 4.0 (Res. IGAC 0515 de 2026).",
+    "consistencia_gnss_nivelacion_cm": {
+        "sin_correccion": 21.27, "con_superficie_7_parametros": 15.76, "n_puntos": 3025,
+        "fuente": "Res. 0515, considerandos; anexo técnico, tabla 2",
+        "nota": "desviación estándar de las diferencias con GNSS/nivelación; informativa: no es la σζ de un punto "
+                "y no entra en ningún cálculo",
+    },
+    "sigma_zeta": None,
+    "sigma_zeta_nota": "no publicada por el IGAC (revisado 2026-11-11)",
+    "exactitud_epsg_m": 0.04,
+    "exactitud_epsg_rotulo": "metadato EPSG de la operación 11896; no es la exactitud absoluta del modelo",
+    "transicion": COLGVD2023_TRANSITION,
+}
+COLGVD2023_REPORT_LINES = ("Marco vertical: alturas normales, cuasigeoide QGeoidCOL2023, Res. IGAC 0515/2026.",
+                           "Atribución: " + MODELO_ALTURAS["atribucion"])
+
+
+def modelo_alturas() -> dict[str, Any]:
+    """Copia del bloque MODELO_ALTURAS (H62), para que nadie modifique la constante."""
+    return copy.deepcopy(MODELO_ALTURAS)
+
+
+def in_colgvd2023(crs: Any) -> bool:
+    """True si el CRS (compuesto o vertical) tiene la vertical COLGVD2023 (EPSG 11513; el compuesto 11895 la contiene)."""
+    if crs is None:
+        return False
+    kind = vertical_kind(crs)
+    return kind.startswith("vertical:") and kind.split(":", 1)[1] in {str(c) for c in COLGVD2023_CODES}
+
+
+# H34: transición de alturas en Colombia. QGeoidCOL2023 es oficial desde la Res. IGAC 0515 de 2026 (expedida el 5 de
+# mayo de 2026); el plazo, contado desde su publicación, está en COLGVD2023_TRANSITION. La nivelación y los MDT
+# oficiales del IGAC están en datum Buenaventura (instructivo IGAC IN-CAR-PC03-03). En Chía y Sopó (indicativo, una
+# zona) h − ζ2023 queda +0,3 a +0,4 m por encima de la H nivelada en Buenaventura.
 H34_WARNING = ("H en el marco de QGeoidCOL2023 (Res. IGAC 0515/2026); puede diferir varios decímetros de las "
                "cotas niveladas IGAC (datum Buenaventura) y de los MDT oficiales; no los mezcle. Diferencia típica "
                "frente a cotas niveladas IGAC: ≈ 0 m en la costa, +0,2 a +0,45 m en zona andina (mediana nacional "
@@ -123,7 +171,8 @@ def describe_heights(crs: Any, bounds: dict | None = None, software: str | None 
         out["vertical_nombre"] = v.name
         if code in COLGVD2023_CODES:
             out.update(tipo="normal_COLGVD2023", oficial_colombia=True, aviso=H34_WARNING,
-                       marco="QGeoidCOL2023 (Res. IGAC 0515/2026; EPSG lo llama COLGVD2023)")
+                       marco="QGeoidCOL2023 (Res. IGAC 0515/2026; EPSG lo llama COLGVD2023)",
+                       modelo_alturas=modelo_alturas())
             # H34: valor esperado a la altura media de la nube (punto medio del rango Z de la cabecera); indicativo
             if bounds and "minz" in bounds and "maxz" in bounds:
                 exp = h34_expected((bounds["minz"] + bounds["maxz"]) / 2)
