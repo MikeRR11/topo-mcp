@@ -8,6 +8,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Exactitud: área de uso por punto y marco vertical siempre declarado (H62 paso 2).**
+  - **Corregido:** con un cambio de tipo de altura, los puntos de chequeo fuera del área de uso de la operación de PROJ salían sin convertir y aparecían como errores groseros falsos (caso de prueba: MDT que cruza el borde este del área de la 11896, 30 de 60 puntos fuera; RMSEV de 61 cm y veredicto PENDIENTE). Ahora `check_accuracy` comprueba cada punto antes de evaluar; si alguno queda fuera, se detiene con la operación, su área y los id (todos si son ≤ 20; si no, los 20 primeros y el total), para quitarlos del CSV. No se excluyen solos.
+  - **Marco vertical:** campo `marco_vertical` en el resultado (MDT, puntos, comparación y operación) y línea «Marco vertical: …» siempre en el informe; con COLGVD2023 en el MDT, la de H62 sin cambios; con puntos transformados, una línea con la operación.
+  - Los CSV por punto y todas las cifras (RMSEV, medias, veredictos, avisos) son idénticos a los de antes en los casos que no daban error; el resto de herramientas no cambia.
 - **Alturas según la Res. IGAC 0515 de 2026 (H62):** bloque `modelo_alturas` (una sola constante, `vertical.MODELO_ALTURAS`) en `inspect_cloud` (`heights`), `reproject` (`vertical`, en las dos direcciones y también sin cambio vertical) y `check_accuracy`, solo cuando hay COLGVD2023 en juego.
   - **Contenido:** QGeoidCOL2023, cuasigeoide (anomalía de altura ζ) con alturas normales; la norma; el nombre de EPSG; CC BY 4.0 con su atribución; consistencia con GNSS/nivelación de 21,27 cm (15,76 cm con la superficie de corrección de 7 parámetros; 3025 puntos), informativa; `sigma_zeta = null` (no publicada por el IGAC); el 0,04 m solo como metadato EPSG de la operación 11896; y el plazo de transición.
   - **Plazo, bien dicho:** el año se cuenta desde la publicación de la resolución en el Diario Oficial (antes: «un año de transición» desde el 5 de mayo, la fecha de expedición). Sin fecha de fin.

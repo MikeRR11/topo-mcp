@@ -741,8 +741,13 @@ Positional Accuracy Standards, 2.ª ed. (2023). Es exactitud, no concordancia.
   exclude_ids = {"id": "motivo"} (motivo obligatorio; queda en el informe). Con menos de 30 puntos en NVA
   o VVA se usa la frase especial de la §7.15.1 (§7.13).
 Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
-- Si el MDT o los puntos están en COLGVD2023, el resultado lleva modelo_alturas (metadatos de QGeoidCOL2023;
-  no entra en RMSEV) y el informe de texto, dos líneas: el marco vertical y la atribución CC BY 4.0.
+- Marco vertical, siempre declarado: el resultado lleva marco_vertical (MDT, puntos, marco de la comparación, que es
+  el del MDT, y la operación de PROJ o null) y el informe, la línea «Marco vertical: …»; con puntos transformados, una
+  línea con la operación. Si el MDT o los puntos están en COLGVD2023, además modelo_alturas (metadatos de
+  QGeoidCOL2023; no entra en RMSEV) y la línea de atribución CC BY 4.0.
+- Con un cambio de tipo de altura, cada punto debe caer dentro del área de uso de la operación de PROJ (fuera, PROJ
+  deja Z sin convertir y saldría como error grosero falso): si alguno queda fuera, se detiene y lista sus id para
+  quitarlos del CSV; no se excluyen solos.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
