@@ -40,10 +40,40 @@ def vertical_kind(crs: Any) -> str:
     return UNKNOWN
 
 
-def check_transform(src: Any, dst: Any) -> dict[str, Any]:
+def _geographic_box(src: Any, bounds: dict) -> tuple[float, float, float, float]:
+    """Caja (oeste, sur, este, norte) en EPSG:4326 de una caja dada en el CRS horizontal de src (densificada)."""
+    from pyproj import Transformer
+    c = CRS.from_user_input(src)
+    horiz = c.sub_crs_list[0] if c.is_compound else (c.to_2d() if len(c.axis_info) == 3 else c)
+    t = Transformer.from_crs(horiz, "EPSG:4326", always_xy=True)
+    return t.transform_bounds(bounds["minx"], bounds["miny"], bounds["maxx"], bounds["maxy"], densify_pts=21)
+
+
+def check_area_of_use(op: Any, src: Any, bounds: dict | None, sk: str, dk: str) -> None:
+    """H62 (criterio 11): fuera del área de uso de la operación vertical, PROJ deja Z sin cambiar y sin error
+    (también con only_best). Con un cambio de tipo de altura, la caja de la nube en geográficas debe estar
+    CONTENIDA en el área de uso de la operación que PROJ va a usar; si no, ToolError antes de escribir.
+    Sin caja o sin área de uso en la operación no se puede comprobar: sigue la comprobación posterior (H17)."""
+    area = getattr(op, "area_of_use", None)
+    if not bounds or area is None or not all(k in bounds for k in ("minx", "miny", "maxx", "maxy")):
+        return
+    w, s, e, n = _geographic_box(src, bounds)
+    if area.west <= w and e <= area.east and area.south <= s and n <= area.north:
+        return
+    raise ToolError(
+        f"La transformación vertical {sk} -> {dk} usa la operación «{op.description}», cuya área de uso es "
+        f"«{area.name.rstrip('.')}» (longitud {area.west:g} a {area.east:g}, latitud {area.south:g} a {area.north:g}). "
+        f"La caja de la nube en geográficas (longitud {w:.4f} a {e:.4f}, latitud {s:.4f} a {n:.4f}) se sale de esa "
+        "área: fuera de ella PROJ deja Z sin cambiar y sin avisar, y la nube quedaría convertida solo en parte. "
+        "Recorta la nube al área de uso (clip) o usa otra transformación. No se escribió ninguna salida.")
+
+
+def check_transform(src: Any, dst: Any, bounds: dict | None = None) -> dict[str, Any]:
     """Valida una transformación antes de ejecutarla. Devuelve {'vertical_change': bool, ...}.
-    ToolError si el origen no declara su tipo de altura y el destino sí, o si hay cambio vertical
-    y PROJ no tiene la mejor operación disponible (falta una rejilla)."""
+    ToolError si el origen no declara su tipo de altura y el destino sí, si hay cambio vertical
+    y PROJ no tiene la mejor operación disponible (falta una rejilla), o si, con cambio vertical y
+    la caja de la nube (bounds, en el CRS horizontal del origen), la nube se sale del área de uso de
+    la operación (H62)."""
     sk, dk = vertical_kind(src), vertical_kind(dst)
     info = {"source_heights": sk, "target_heights": dk, "vertical_change": False}
     if dk != UNKNOWN and sk == UNKNOWN:
@@ -64,6 +94,7 @@ def check_transform(src: Any, dst: Any) -> dict[str, Any]:
             "Sin ella PROJ dejaría Z sin cambiar. Instálala (projsync --file <rejilla>, o descárgala "
             "a la carpeta share/proj del entorno; ver docs/instalacion.md) y repite.")
     info["operation"] = group.transformers[0].description
+    check_area_of_use(group.transformers[0], src, bounds, sk, dk)
     return info
 
 

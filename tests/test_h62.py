@@ -167,3 +167,58 @@ def test_quasigeoid_language():
         for line in t.splitlines():
             if "QGeoidCOL2023" in line:
                 assert not re.search(r"ondulaci|ortom[eé]tric", line, re.I), (f.name, line[:200])
+
+
+def _cloud_xyz(path: Path, srs: str, pts, scale: float) -> str:
+    import numpy as np
+    import pdal
+    a = np.zeros(len(pts), dtype=[("X", "f8"), ("Y", "f8"), ("Z", "f8"), ("Classification", "u1")])
+    a["X"], a["Y"], a["Z"] = np.array(pts).T
+    a["Classification"] = 2
+    pdal.Pipeline(json.dumps([{"type": "writers.las", "filename": str(path), "a_srs": srs, "minor_version": 4,
+                               "dataformat_id": 6, "scale_x": scale, "scale_y": scale, "scale_z": 0.001,
+                               "offset_x": "auto", "offset_y": "auto", "offset_z": "auto"}]), arrays=[a]).execute()
+    return str(path)
+
+
+def _outputs(folder: Path) -> set[str]:
+    return {str(f) for f in folder.rglob("*.la[sz]")}
+
+
+@pytest.mark.skipif(TV._grid_path() is None, reason=f"needs_grid: falta {TV.GRID} (ver docs/instalacion.md)")
+def test_reproject_refuses_cloud_outside_area_of_use(tmp_path):
+    """Criterio 11: fuera del área de uso de la operación 11896 (lon −79,1 a −66,87; lat −4,23 a 12,52), pero dentro de
+    la rejilla, PROJ deja Z sin cambiar y sin error. Una nube con la mitad de los puntos fuera se rechaza ANTES de
+    escribir, en las dos direcciones; la comprobación posterior («todos iguales») no la detectaba."""
+    inside, outside = (-74.08, 4.60), (-79.20, 2.00)
+    pts = [(*inside, 2600.0 + i) for i in range(10)] + [(*outside, 2600.0 + i) for i in range(10)]
+    src = TV._cloud(tmp_path / "mixta.las", "EPSG:4979", pts)
+    before = _outputs(tmp_path)
+    with pytest.raises(s.ToolError) as e:
+        s.reproject(src, target_crs="EPSG:9377+11513")
+    msg = str(e.value)
+    for frag in ("área de uso", "MAGNA-SIRGAS 2018 to COLGVD2023 height (1)", "Colombia - mainland onshore",
+                 "longitud -79.1 a -66.87", "latitud -4.23 a 12.52", "longitud -79.2000 a -74.0800", "No se escribió"):
+        assert frag in msg, (frag, msg)
+    assert _outputs(tmp_path) == before
+    # Al revés: COLGVD2023 -> elipsoidal, con la nube en Origen Nacional
+    from pyproj import Transformer
+    t = Transformer.from_crs("EPSG:4979", "EPSG:9377+11513", always_xy=True)
+    xyz = [t.transform(*q) for q in pts]
+    back = _cloud_xyz(tmp_path / "mixta_on.las", "EPSG:9377+11513", xyz, 0.001)
+    before = _outputs(tmp_path)
+    with pytest.raises(s.ToolError, match="área de uso"):
+        s.reproject(back, target_crs="EPSG:4979")
+    assert _outputs(tmp_path) == before
+    # Del todo dentro: se convierte (las pruebas de identidad comparan con main)
+    ok = s.reproject(TV._cloud(tmp_path / "dentro.las", "EPSG:4979", pts[:10]), target_crs="EPSG:9377+11513")
+    assert ok["vertical"]["vertical_change"]
+
+
+def test_area_of_use_unavailable_is_not_checked():
+    """Decisión propia: si la operación no da área de uso (o no hay caja), no se puede comprobar y sigue H17."""
+    class Op:
+        area_of_use = None
+        description = "sin área"
+    vertical.check_area_of_use(Op(), "EPSG:4979", {"minx": -80, "miny": 0, "maxx": -70, "maxy": 5}, "a", "b")
+    vertical.check_area_of_use(Op(), "EPSG:4979", None, "a", "b")

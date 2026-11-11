@@ -217,7 +217,7 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
     colgvd = False
     if target_crs:
         src_crs = assign_crs or eng.srs_of_cloud(p)
-        vinfo = vertical.check_transform(src_crs, target_crs)
+        vinfo = vertical.check_transform(src_crs, target_crs, eng.quickinfo(p).get("bounds"))   # H62: área de uso
         colgvd = vertical.in_colgvd2023(src_crs) or vertical.in_colgvd2023(target_crs)   # H62: en las dos direcciones
     stages: list[dict] = [_reader(p, assign_crs)]
     if target_crs:
