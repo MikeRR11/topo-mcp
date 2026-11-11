@@ -203,7 +203,10 @@ def reproject(path: str, target_crs: str | None = None, assign_crs: str | None =
     compuesto solo si conoces el tipo de altura real de la nube. Si cambia el tipo de altura
     (elipsoidal <-> normal/ortométrica) y falta la rejilla, falla en vez de dejar Z igual; si la nube
     no declara su tipo de altura (CRS 2D), declara primero assign_crs con un CRS 3D (p. ej.
-    EPSG:4979/20045 para alturas elipsoidales) o compuesto. Tras transformar comprueba que Z cambió.
+    EPSG:4979/20045 para alturas elipsoidales) o compuesto. Con cambio de tipo de altura, antes de
+    escribir exige que la caja de la nube (en geográficas) quede dentro del área de uso de la operación
+    de PROJ: fuera de ella PROJ deja Z sin cambiar y sin error (con QGeoidCOL2023, «Colombia - mainland
+    onshore», lon −79,1 a −66,87 y lat −4,23 a 12,52: San Andrés queda fuera). Tras transformar comprueba que Z cambió.
     Si el origen o el destino está en COLGVD2023, vertical.modelo_alturas da los metadatos del modelo
     (norma, licencia CC BY 4.0 y atribución, consistencia con GNSS/nivelación, sigma_zeta = null: no publicada).
     Plazo de la Res. IGAC 0515/2026: un año contado desde su publicación; vencido, la información oficial de
