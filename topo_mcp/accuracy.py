@@ -115,7 +115,7 @@ def transform_points(pts: list[dict], src_crs: Any, dst_crs: Any) -> dict[str, A
     info = {"src": src.name, "dst": dst.name, "transformed": False}
     if src == dst:
         return info
-    chk = vertical.check_transform(src, dst)
+    chk = vertical.check_transform(src, dst, points=[(p["id"], p["x"], p["y"]) for p in pts])   # H62 paso 2
     t = Transformer.from_crs(src, dst, always_xy=True)
     xs, ys, zs = t.transform([p["x"] for p in pts], [p["y"] for p in pts], [p["z"] for p in pts])
     for p, x, y, z in zip(pts, xs, ys, zs):
@@ -332,9 +332,9 @@ def write_outputs(pts: list[dict], res: dict, base: Path) -> dict[str, str]:
             w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in p.items()})
     json_p.write_text(json.dumps(res, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     lines = ["INFORME DE EXACTITUD VERTICAL (ASPRS Positional Accuracy Standards, 2.ª ed., v1.0.0, 2023)", ""]
-    if res.get("modelo_alturas"):   # H62: MDT o puntos en COLGVD2023; el resto del informe no cambia
-        from .vertical import COLGVD2023_REPORT_LINES
-        lines[1:1] = list(COLGVD2023_REPORT_LINES)
+    if res.get("marco_vertical"):   # H62 paso 2: marco siempre declarado; H62: atribución con COLGVD2023
+        from .vertical import frame_report_lines
+        lines[1:1] = frame_report_lines(res["marco_vertical"], bool(res.get("modelo_alturas")))
     for cover in ("NVA", "VVA"):
         b = res.get(cover, {}); u = b.get("usados", {})
         if not u.get("n"):

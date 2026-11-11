@@ -1765,6 +1765,10 @@ def check_accuracy(dtm: str, checkpoints_csv: str, points_crs: str, accuracy_cla
     res.update({"mdt": str(d), "confianza": str(conf) if conf else None, "puntos": str(c), "transformacion": tinfo})
     if vertical.in_colgvd2023(points_crs) or vertical.in_colgvd2023(dst):
         res["modelo_alturas"] = vertical.modelo_alturas()   # H62: solo metadatos; la estadística ya está hecha
+    mdt_frame = vertical.vertical_frame(dst)   # H62 paso 2: el marco vertical, siempre declarado
+    res["marco_vertical"] = {"mdt": mdt_frame, "puntos": vertical.vertical_frame(points_crs), "comparacion": dict(mdt_frame),
+                             "puntos_crs": tinfo["src"],
+                             "operacion": vertical.operation_description(points_crs, dst) if tinfo.get("transformed") else None}
     base = new_output(d, "exactitud", ".json").with_suffix("")
     files = accuracy.write_outputs(pts, res, base)
     res["archivos"] = files

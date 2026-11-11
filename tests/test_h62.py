@@ -134,7 +134,8 @@ def test_check_accuracy_block_and_report(tmp_path):
     assert txt[2].startswith("Atribución: ") and "CC BY 4.0" in txt[2] and "IGAC" in txt[2]
     g, gtxt = _accuracy(tmp_path, "EPSG:9377+5773")                         # EGM96: sin bloque ni líneas
     assert "modelo_alturas" not in g and not any("QGeoidCOL2023" in q or "CC BY" in q for q in gtxt)
-    assert txt[:1] + txt[3:] == gtxt                                         # el resto del informe, igual
+    assert gtxt[1].startswith("Marco vertical: ") and "EGM96" in gtxt[1]     # H62 paso 2: marco siempre declarado
+    assert txt[:1] + txt[3:] == gtxt[:1] + gtxt[2:]                          # el resto del informe, igual
     assert r["NVA"] == g["NVA"] and r["VVA"] == g["VVA"]                     # la estadística no cambia
     # Solo el MDT en COLGVD2023 (los puntos, elipsoidales en EPSG:4979): también lleva el bloque
     if TV._grid_path() is not None:

@@ -40,22 +40,55 @@ def vertical_kind(crs: Any) -> str:
     return UNKNOWN
 
 
-def _geographic_box(src: Any, bounds: dict) -> tuple[float, float, float, float]:
-    """Caja (oeste, sur, este, norte) en EPSG:4326 de una caja dada en el CRS horizontal de src (densificada)."""
+def _to_geographic(src: Any):
+    """Transformer del CRS horizontal de src a EPSG:4326 (lon, lat)."""
     from pyproj import Transformer
     c = CRS.from_user_input(src)
     horiz = c.sub_crs_list[0] if c.is_compound else (c.to_2d() if len(c.axis_info) == 3 else c)
-    t = Transformer.from_crs(horiz, "EPSG:4326", always_xy=True)
-    return t.transform_bounds(bounds["minx"], bounds["miny"], bounds["maxx"], bounds["maxy"], densify_pts=21)
+    return Transformer.from_crs(horiz, "EPSG:4326", always_xy=True)
 
 
-def check_area_of_use(op: Any, src: Any, bounds: dict | None, sk: str, dk: str) -> None:
+def _geographic_box(src: Any, bounds: dict) -> tuple[float, float, float, float]:
+    """Caja (oeste, sur, este, norte) en EPSG:4326 de una caja dada en el CRS horizontal de src (densificada)."""
+    return _to_geographic(src).transform_bounds(bounds["minx"], bounds["miny"], bounds["maxx"], bounds["maxy"],
+                                                densify_pts=21)
+
+
+MAX_LISTED_IDS = 20
+
+
+def _points_outside(op: Any, src: Any, points: list[tuple[str, float, float]], sk: str, dk: str) -> None:
+    """H62 paso 2: cada punto (id, x, y), en geográficas, contra el área de uso. Si alguno queda fuera, ToolError con
+    sus id (todos si son ≤ 20; si no, los 20 primeros y el total). Nunca se excluyen solos."""
+    area = op.area_of_use
+    lon, lat = _to_geographic(src).transform([p[1] for p in points], [p[2] for p in points])
+    out = [p[0] for p, lo, la in zip(points, lon, lat)
+           if not (area.west <= lo <= area.east and area.south <= la <= area.north)]
+    if not out:
+        return
+    ids = ", ".join(out[:MAX_LISTED_IDS]) + (f" … (los {MAX_LISTED_IDS} primeros de {len(out)})" if len(out) > MAX_LISTED_IDS else "")
+    raise ToolError(
+        f"{len(out)} de {len(points)} puntos de chequeo quedan fuera del área de uso de la operación «{op.description}» "
+        f"para la transformación vertical {sk} -> {dk}: «{area.name.rstrip('.')}» (longitud {area.west:g} a {area.east:g}, "
+        f"latitud {area.south:g} a {area.north:g}). Fuera de ella PROJ deja Z sin convertir y sin error, y esos puntos "
+        f"saldrían como errores groseros falsos. Puntos fuera: {ids}. Quítalos del CSV y repite; no se excluyen solos.")
+
+
+def check_area_of_use(op: Any, src: Any, bounds: dict | None, sk: str, dk: str,
+                      points: list[tuple[str, float, float]] | None = None) -> None:
     """H62 (criterio 11): fuera del área de uso de la operación vertical, PROJ deja Z sin cambiar y sin error
     (también con only_best). Con un cambio de tipo de altura, la caja de la nube en geográficas debe estar
     CONTENIDA en el área de uso de la operación que PROJ va a usar; si no, ToolError antes de escribir.
-    Sin caja o sin área de uso en la operación no se puede comprobar: sigue la comprobación posterior (H17)."""
+    Con points (id, x, y) en el CRS horizontal de src (H62 paso 2, puntos de chequeo), se comprueba cada punto y
+    el error lista los id de fuera. Sin caja ni puntos, o sin área de uso en la operación, no se puede comprobar:
+    sigue la comprobación posterior (H17)."""
     area = getattr(op, "area_of_use", None)
-    if not bounds or area is None or not all(k in bounds for k in ("minx", "miny", "maxx", "maxy")):
+    if area is None:
+        return
+    if points:
+        _points_outside(op, src, points, sk, dk)
+        return
+    if not bounds or not all(k in bounds for k in ("minx", "miny", "maxx", "maxy")):
         return
     w, s, e, n = _geographic_box(src, bounds)
     if area.west <= w and e <= area.east and area.south <= s and n <= area.north:
@@ -68,12 +101,13 @@ def check_area_of_use(op: Any, src: Any, bounds: dict | None, sk: str, dk: str) 
         "Recorta la nube al área de uso (clip) o usa otra transformación. No se escribió ninguna salida.")
 
 
-def check_transform(src: Any, dst: Any, bounds: dict | None = None) -> dict[str, Any]:
+def check_transform(src: Any, dst: Any, bounds: dict | None = None,
+                    points: list[tuple[str, float, float]] | None = None) -> dict[str, Any]:
     """Valida una transformación antes de ejecutarla. Devuelve {'vertical_change': bool, ...}.
     ToolError si el origen no declara su tipo de altura y el destino sí, si hay cambio vertical
     y PROJ no tiene la mejor operación disponible (falta una rejilla), o si, con cambio vertical y
     la caja de la nube (bounds, en el CRS horizontal del origen), la nube se sale del área de uso de
-    la operación (H62)."""
+    la operación (H62). Con points (id, x, y), cada punto contra el área de uso (H62 paso 2)."""
     sk, dk = vertical_kind(src), vertical_kind(dst)
     info = {"source_heights": sk, "target_heights": dk, "vertical_change": False}
     if dk != UNKNOWN and sk == UNKNOWN:
@@ -94,7 +128,7 @@ def check_transform(src: Any, dst: Any, bounds: dict | None = None) -> dict[str,
             "Sin ella PROJ dejaría Z sin cambiar. Instálala (projsync --file <rejilla>, o descárgala "
             "a la carpeta share/proj del entorno; ver docs/instalacion.md) y repite.")
     info["operation"] = group.transformers[0].description
-    check_area_of_use(group.transformers[0], src, bounds, sk, dk)
+    check_area_of_use(group.transformers[0], src, bounds, sk, dk, points)
     return info
 
 
@@ -138,6 +172,45 @@ COLGVD2023_REPORT_LINES = ("Marco vertical: alturas normales, cuasigeoide QGeoid
 def modelo_alturas() -> dict[str, Any]:
     """Copia del bloque MODELO_ALTURAS (H62), para que nadie modifique la constante."""
     return copy.deepcopy(MODELO_ALTURAS)
+
+
+def operation_description(src: Any, dst: Any) -> str:
+    """Descripción de la operación que PROJ elige entre dos CRS (la primera del TransformerGroup, como check_transform).
+    El Transformer de from_crs no la da hasta transformar («unavailable until proj_trans is called»)."""
+    g = TransformerGroup(CRS.from_user_input(src), CRS.from_user_input(dst), always_xy=True)
+    return g.transformers[0].description if g.transformers else "no disponible"
+
+
+_FRAME_TEXT = {"elipsoidal": "alturas elipsoidales", "geoide_global": "alturas sobre un geoide global",
+               "otra_gravedad": "alturas de otro sistema vertical", "no_declarado": "tipo de altura no declarado"}
+
+
+def vertical_frame(crs: Any) -> dict[str, Any]:
+    """H62 paso 2: marco vertical de un CRS: nombre y EPSG del CRS vertical (o del CRS 3D, si es elipsoidal) y su tipo
+    con la clasificación de describe_heights."""
+    c = CRS.from_user_input(crs)
+    v = (next((s for s in c.sub_crs_list if s.is_vertical), None) if c.is_compound else (c if c.is_vertical else None))
+    ref = v if v is not None else c
+    return {"nombre": ref.name, "epsg": ref.to_epsg(), "tipo": describe_heights(c)["tipo"]}
+
+
+def frame_report_lines(marco: dict[str, Any], colgvd: bool) -> list[str]:
+    """Líneas del informe de exactitud (H62 paso 2): siempre «Marco vertical: …» (con COLGVD2023 en el MDT, la línea
+    de H62 tal cual); si los puntos se transformaron, la operación; la atribución, con COLGVD2023 en el MDT o los puntos."""
+    m = marco["mdt"]
+    if m["tipo"] == "normal_COLGVD2023":
+        lines = [COLGVD2023_REPORT_LINES[0]]
+    else:
+        code = f"EPSG:{m['epsg']}" if m["epsg"] else "sin EPSG"
+        txt = f"Marco vertical: {_FRAME_TEXT.get(m['tipo'], m['tipo'])}, {m['nombre']} ({code})"
+        if m["tipo"] == "geoide_global":
+            txt += "; no es el datum vertical oficial de Colombia"
+        lines = [txt + "."]
+    if marco.get("operacion"):
+        lines.append(f"Puntos de chequeo transformados desde {marco['puntos_crs']} (operación: {marco['operacion']}).")
+    if colgvd:
+        lines.append(COLGVD2023_REPORT_LINES[1])
+    return lines
 
 
 def in_colgvd2023(crs: Any) -> bool:
