@@ -9,9 +9,11 @@ Reglas:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -90,10 +92,119 @@ def _unique(d: Path, base: str, ext: str) -> Path:
     return candidate
 
 
+PARENT_ENV = "TOPO_MCP_PARENT_JOB"       # H53: job_id del process_batch que lanzó este proceso hijo
+_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+LOCK_OFFSET = 0x7FFFFFF0                 # H53: byte de bloqueo, fuera de cualquier línea (jobs.jsonl < 2 GB)
+LOCK_TIMEOUT_S = 120.0
+
+
+def file_sha256(p: Path) -> str | None:
+    """sha256 de un archivo, o None si no existe o no es un archivo. Caché por (ruta, tamaño, mtime_ns): un producto que
+    registran el hijo y la herramienta compuesta se lee una sola vez si no cambió entre medias."""
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    if not p.is_file():
+        return None
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    h = _HASH_CACHE.get(key)
+    if h is None:
+        hh = hashlib.sha256()
+        with open(p, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                hh.update(b)
+        h = _HASH_CACHE[key] = hh.hexdigest()
+    return h
+
+
+def _out_meta(p: Path) -> dict[str, Any]:
+    p = Path(p)
+    try:
+        size = p.stat().st_size if p.is_file() else None
+    except OSError:
+        size = None
+    return {"name": p.name, "size_bytes": size, "sha256": file_sha256(p) if size is not None else None}
+
+
+def _in_meta(p: Path) -> dict[str, Any]:
+    p = Path(p)
+    try:
+        st = p.stat()
+        return {"name": p.name, "size_bytes": st.st_size if p.is_file() else None, "mtime_ns": st.st_mtime_ns}
+    except OSError:
+        return {"name": p.name, "size_bytes": None, "mtime_ns": None}
+
+
+def _job_ids(tool: str) -> tuple[str, str | None]:
+    """(job_id, parent_id). El job_id es el del trabajo de progress, creado al EMPEZAR la herramienta; su padre, el de la
+    herramienta compuesta que la llamó (o el de PARENT_ENV en un proceso hijo de process_batch). Una segunda entrada dentro
+    del mismo trabajo, o con otra herramienta (un paso que registra la compuesta por su cuenta), es su hija."""
+    from . import progress
+    env_parent = os.environ.get(PARENT_ENV) or None
+    j = progress.current()
+    if j is progress.NULL_JOB:
+        return uuid.uuid4().hex, env_parent
+    if j.tool == tool and not getattr(j, "_logged", False):
+        j._logged = True
+        return j.id, (j.parent.id if j.parent else env_parent)
+    return uuid.uuid4().hex, j.id
+
+
+def _lock(fd: int) -> None:
+    deadline = time.monotonic() + LOCK_TIMEOUT_S
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, LOCK_OFFSET, os.SEEK_SET)
+        wait = 0.002
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(wait)
+                wait = min(wait * 2, 0.05)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _unlock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def append_line(path: Path, line: str) -> None:
+    """H53 (A2): añade una línea entera o nada, con un bloqueo exclusivo entre procesos (msvcrt en Windows, flock en
+    POSIX) sobre un byte fuera del contenido, y la línea en una sola escritura en modo O_APPEND. Sin el bloqueo, varias
+    escrituras en modo «a» (una línea de más de 8 KB son varias) se mezclan entre procesos."""
+    data = (line + os.linesep).encode("utf-8")     # os.linesep: el mismo fin de línea que escribía el modo texto
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
+    try:
+        _lock(fd)
+        try:
+            n = 0
+            while n < len(data):
+                n += os.write(fd, data[n:])
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
+
+
 def log_job(tool: str, params: dict[str, Any], inputs: list[Path], outputs: list[Path],
             pipeline: Any = None, result: dict[str, Any] | None = None, started: float | None = None) -> None:
+    from . import __version__
     ref = inputs[0] if inputs else (outputs[0] if outputs else None)
     d = output_dir(ref)
+    job_id, parent_id = _job_ids(tool)
     entry = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "tool": tool,
@@ -103,14 +214,61 @@ def log_job(tool: str, params: dict[str, Any], inputs: list[Path], outputs: list
         "pipeline": pipeline,
         "result": result,
         "seconds": round(time.time() - started, 2) if started else None,
+        # H53 (A1), aditivos
+        "job_id": job_id,
+        "parent_id": parent_id,
+        "version": __version__,
+        "inputs_meta": [_in_meta(p) for p in inputs],
+        "outputs_meta": [_out_meta(p) for p in outputs],
     }
-    with open(d / "jobs.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+    append_line(d / "jobs.jsonl", json.dumps(entry, ensure_ascii=False, default=str))
 
 
-def read_jobs(directory: Path, last: int = 20) -> list[dict[str, Any]]:
+def parse_jobs(log: Path) -> tuple[list[tuple[int, dict[str, Any]]], list[str]]:
+    """H53 (A3): todas las entradas válidas con su número de línea, y un aviso por cada línea que no es un objeto JSON
+    (p. ej. la última, truncada por un corte a mitad de escritura). Nunca falla por una línea dañada."""
+    if not log.exists():
+        return [], []
+    out, warns = [], []
+    for n, line in enumerate(log.read_bytes().decode("utf-8", errors="replace").splitlines(), start=1):
+        if not line.strip():
+            continue
+        e = _parse_line(line)
+        if e is None:
+            warns.append(_bad_line(log, n))
+        else:
+            out.append((n, e))
+    return out, warns
+
+
+def _parse_line(line: str) -> dict[str, Any] | None:
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return None
+    return e if isinstance(e, dict) else None
+
+
+def _bad_line(log: Path, n: int) -> str:
+    return f"{log.name}, línea {n}: no es una entrada JSON válida (¿escritura interrumpida?); se omite."
+
+
+def read_jobs(directory: Path, last: int = 20, warnings: list[str] | None = None) -> list[dict[str, Any]]:
+    """Las entradas de las últimas `last` líneas. Las líneas dañadas se omiten y, si se pasa `warnings`, se avisan ahí
+    con su número de línea (H53, A3)."""
     log = directory / "jobs.jsonl"
     if not log.exists():
         return []
-    lines = log.read_text(encoding="utf-8").splitlines()
-    return [json.loads(l) for l in lines[-last:] if l.strip()]
+    lines = log.read_bytes().decode("utf-8", errors="replace").splitlines()
+    first = len(lines) - len(lines[-last:])
+    out = []
+    for n, line in enumerate(lines[-last:], start=first + 1):
+        if not line.strip():
+            continue
+        e = _parse_line(line)
+        if e is None:
+            if warnings is not None:
+                warnings.append(_bad_line(log, n))
+        else:
+            out.append(e)
+    return out

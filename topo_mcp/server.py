@@ -1996,7 +1996,8 @@ def process_batch(paths: list[str] | str, workers: int | None = None,
         kwargs.update(breaklines=str(resolve_input(breaklines)), breakline_spacing_m=breakline_spacing_m,
                       breakline_clearance_m=breakline_clearance_m, allow_breakline_offset=allow_breakline_offset)
     res = batch.run(files, pts, kwargs, workers,
-                    on_done=lambda i, n, r: j.step(f"{i}/{n} terminados ({Path(r['path']).name})", 0.02 + 0.96 * i / n))
+                    on_done=lambda i, n, r: j.step(f"{i}/{n} terminados ({Path(r['path']).name})", 0.02 + 0.96 * i / n),
+                    parent_job=None if j is progress.NULL_JOB else j.id)    # H53: parent_id en los procesos hijos
     for r in res["results"]:
         for v in (r.get("products") or {}).values():
             j.output(v)
@@ -2675,10 +2676,14 @@ def run_pipeline(stages: list[dict[str, Any]]) -> dict[str, Any]:
 
 @tool(dashboard=False)
 def job_history(folder: str, last: int = 20) -> list[dict[str, Any]]:
-    """Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo)."""
+    """Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo). Una línea dañada (p. ej.
+    truncada por un corte a mitad de escritura) se omite y se avisa con su número de línea en un último elemento
+    {"warnings": [...]}; sin líneas dañadas, la lista es solo de entradas."""
     d = Path(folder)
     d = d if d.name == "topo_out" else d / "topo_out"
-    return read_jobs(d, last)
+    warns: list[str] = []
+    out = read_jobs(d, last, warns)
+    return out + [{"warnings": warns}] if warns else out
 
 
 @tool(dashboard=False)
