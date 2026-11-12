@@ -2686,6 +2686,55 @@ def job_history(folder: str, last: int = 20) -> list[dict[str, Any]]:
     return out + [{"warnings": warns}] if warns else out
 
 
+@tool()
+def make_report(folder: str, products: list[str] | None = None, title: str | None = None, project: str | None = None,
+                client: str | None = None, author: str | None = None, decimal_sep: Literal[",", "."] = ",",
+                include_paths: bool = False, exclude_job_ids: list[str] | None = None) -> dict[str, Any]:
+    """Informe técnico de entrega (H53) desde <folder>/topo_out/jobs.jsonl: un HTML autocontenido, imprimible en A4
+    (el PDF, con «Imprimir → Guardar como PDF» del navegador), y un manifiesto CSV con la huella de cada producto.
+    - products: los archivos que se entregan (rutas relativas a folder o absolutas). Por defecto, las salidas que ningún
+      trabajo posterior usa como entrada. Por cada uno, el linaje hacia atrás hasta los datos originales. El productor
+      de un archivo es el PRIMER trabajo que lo lista como salida; las compuestas que lo vuelven a listar salen como
+      «resumen de» su hija.
+    - Nada se recalcula: toda cifra sale del registro, con todos sus decimales (solo cambian decimal_sep y la agrupación
+      de miles). De los archivos solo se lee la cabecera (CRS) y el sha256, y la cabecera solo si la huella coincide.
+    - Secciones: 1 identificación; 2 datos originales; 3 sistema de referencia (horizontal y vertical de cada producto;
+      «marco vertical no declarado» si falta; atribución de QGeoidCOL2023 si se usó COLGVD2023); 4 cadena de
+      procesamiento (parámetros, resultados y TODOS los avisos; varias ejecuciones sobre las mismas entradas salen
+      todas, «ejecución i de N»); 5 productos con su estado de integridad («coincide», «modificado después de
+      registrarse», «no encontrado», o «sha256 no registrado» en registros antiguos); 6 exactitud (frase literal de
+      check_accuracy, o «sin control de exactitud absoluta»); 7 volúmenes con su base e incertidumbre; 8 limitaciones y
+      avisos.
+    - include_paths=False (por defecto): ninguna ruta absoluta; los archivos, relativos a la carpeta del proyecto.
+    - exclude_job_ids: evaluaciones (compute_volume, check_accuracy, compare_surfaces, cross_sections) que el usuario
+      deja fuera a propósito; se declaran en «Limitaciones».
+    Salidas en topo_out: <carpeta>_informe.html y <carpeta>_manifiesto.csv. El informe se registra en jobs.jsonl."""
+    params = dict(locals())
+    started = time.time()
+    import re
+    import uuid
+    from datetime import datetime
+    from . import report as rp
+    from .workspace import _unique, workdir_root
+    d = Path(folder).expanduser()
+    d = (d if d.is_absolute() else workdir_root() / d).resolve()
+    if not d.is_dir():
+        raise ToolError(f"make_report: no existe la carpeta {d}.")
+    j = progress.current()
+    own = uuid.uuid4().hex if j is progress.NULL_JOB else j.id
+    b = rp.build(d, products, title, project, client, author, decimal_sep, include_paths, exclude_job_ids, own,
+                 datetime.now())
+    base = re.sub(r"[^\w\-]+", "_", b["root"].name).strip("_") or "proyecto"
+    html_p = _unique(b["out_dir"], f"{base}_informe", ".html")
+    html_p.write_text(b["html"], encoding="utf-8", newline="\n")
+    man = _unique(b["out_dir"], f"{base}_manifiesto", ".csv")
+    rp.write_manifest(b["manifest"], man)
+    result = {"html": str(html_p), "manifest": str(man), "products": len(b["products"]), "states": b["states"],
+              "chain_jobs": b["chain"], "job_id": own, "warnings": b["warnings"]}
+    log_job("make_report", params, [b["log"]], [html_p, man], result=result, started=started)
+    return result
+
+
 @tool(dashboard=False)
 def open_dashboard() -> dict[str, Any]:
     """Abre el panel de seguimiento en el navegador (estados de procesamiento, historial,
