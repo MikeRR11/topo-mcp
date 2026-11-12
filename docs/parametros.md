@@ -566,6 +566,8 @@ La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, 
 - **no encontrado**: se borró o se movió;
 - **sha256 no registrado: integridad no verificable**: registro anterior a H53, sin huellas.
 
+**Carpeta copiada o movida.** Si la carpeta del proyecto se copió (p. ej., al disco del cliente) o se movió, el registro conserva las rutas de donde se escribió. El informe resuelve lo que el registro sitúa en su `topo_out` o en su carpeta de proyecto **en la carpeta que se informa**, y nunca lee un producto fuera de ella. «Limitaciones» lo declara: «el registro se escribió en otra ubicación; los productos se resolvieron en la carpeta actual». Los datos originales que estaban fuera del proyecto se citan como siempre, sin verificar su huella.
+
 Si un trabajo posterior actualizó el producto de forma registrada, la fila lo dice: «actualizado por process_terrain (job_id …) después de create_surface: cambio registrado, no externo». Es el caso del MDT de `process_terrain`, que guarda en sus etiquetas la red canónica después de crearse.
 
 **Privacidad.** Con `include_paths=False` (por defecto), el informe no lleva rutas absolutas: cada archivo se nombra relativo a la carpeta del proyecto, o solo por su nombre si está fuera. Así, el informe no muestra el usuario de Windows ni la unidad. El saneado se aplica a todo el texto, avisos incluidos, y no toca lo que no es una ruta (K0+500, 1:2, H:V, m/%). Con `include_paths=True` las rutas van completas, para uso interno.
@@ -573,7 +575,10 @@ Si un trabajo posterior actualizó el producto de forma registrada, la fila lo d
 **Secciones.**
 1. Identificación: título, proyecto, cliente, autor, fecha y versiones.
 2. Datos originales.
-3. Sistema de referencia de cada producto: horizontal y vertical, con «marco vertical no declarado» si falta. Si se usó COLGVD2023, la atribución de QGeoidCOL2023 copiada del registro.
+3. Sistema de referencia de cada producto: horizontal y vertical.
+   - Si la cabecera no trae vertical (un GeoTIFF guarda solo el horizontal), se usa la declaración del registro para ese producto o para su MDT de origen, rotulada: «declarado en check_accuracy (job_id …): COLGVD2023 height (EPSG:11513)». Las fuentes son el `dtm_crs` y el `marco_vertical` de `check_accuracy`, y el CRS destino de `reproject`.
+   - Si dos declaraciones se contradicen, salen las dos, con un aviso. «Marco vertical no declarado» queda solo si no hay ninguna.
+   - Si se usó COLGVD2023, la atribución de QGeoidCOL2023 copiada del registro.
 4. Cadena de procesamiento, en orden cronológico, con parámetros, resultados y **todos** los avisos.
 5. Productos entregables, con su huella y su estado.
 6. Exactitud: la frase de `check_accuracy` literal, o «Sin control de exactitud absoluta».

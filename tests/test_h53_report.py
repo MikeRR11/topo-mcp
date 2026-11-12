@@ -83,7 +83,8 @@ def report(folder: Path, **kw) -> tuple[dict, str]:
 
 
 def text(h: str) -> str:
-    return _html.unescape(re.sub(r"<[^>]+>", " ", h))
+    """Texto visible: las <span> en línea (números y elementos largos) sin espacio; el resto de etiquetas, un espacio."""
+    return _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"</?span[^>]*>", "", h)))
 
 
 def entries(folder: Path) -> list[dict]:
@@ -163,7 +164,10 @@ def test_sections_and_lineage(deliv, tmp_path):
     assert acc["result"]["NVA"]["veredicto"] in t
     assert acc["result"]["modelo_alturas"]["atribucion"] in t                     # copiada del registro (H62)
     assert "terreno.laz" in t and "chequeo.csv" in t                              # datos originales
-    assert "marco vertical no declarado" in t                                     # el GeoTIFF no lleva vertical
+    sec3 = t.split("3. Sistema de referencia")[1].split("4. Cadena de procesamiento")[0]
+    decl = (f"declarado en check_accuracy (job_id {acc['job_id']}): COLGVD2023 height (EPSG:11513); alturas normales, "
+            "cuasigeoide QGeoidCOL2023")
+    assert decl in sec3 and "marco vertical no declarado" not in sec3            # O2: el GeoTIFF no lleva vertical
     # el MDT como producto: productor create_surface (el primero), actualizado por process_terrain (enmienda 1, 2)
     dtm = pt["result"]["products"]["dtm"]
     _, h2 = report(f, products=[str(Path(dtm).relative_to(f))])
@@ -399,3 +403,72 @@ def test_batch_report(tmp_path):
         assert f"create_surface ({cs[d]['job_id']})" in prod
     assert "process_batch" in t and "resumen de" in t
     assert "t1.laz" in t and "t2.laz" in t
+
+
+
+# ------------------------------------------------------------------------------------------------ O1, O2, O3
+
+def test_copied_folder_resolves_in_current(deliv, tmp_path):
+    """O1: el informe sobre una copia lee los archivos de la copia, nunca los de la original."""
+    f = tmp_path / "copia"
+    shutil.copytree(deliv, f)                                                      # sin reescribir el registro
+    J = entries(f)
+    gp = Path(next(j for j in J if j["tool"] == "make_contours" and j["params"]["interval"] == 0.5)["outputs"][0])
+    mine = f / "topo_out" / gp.name
+    mine.write_bytes(mine.read_bytes() + b"\0")                                    # alterado EN LA COPIA
+    r, h = report(f)
+    with open(r["manifest"], encoding="utf-8") as fh:
+        st = {m["producto"]: m["estado"] for m in csv.DictReader(fh)}
+    assert st[f"topo_out/{gp.name}"] == "modificado después de registrarse"
+    assert all(v == "coincide" for k, v in st.items() if k != f"topo_out/{gp.name}")
+    assert gp.exists() and sha(gp) != sha(mine)                                    # la original sigue intacta
+    t = text(h)
+    assert "El registro se escribió en otra ubicación; los productos se resolvieron en la carpeta actual." in t
+    assert not re.search(r"[A-Za-z]:\\", h) and str(deliv) not in h and "topo_out/terreno.laz" not in t
+
+
+def test_moved_folder_original_absent(deliv, tmp_path):
+    src = clone(deliv, tmp_path / "original")                                      # registro con la raíz «original»
+    f = tmp_path / "movida"
+    shutil.copytree(src, f)
+    shutil.rmtree(src)
+    r, h = report(f)
+    assert set(r["states"]) == {"coincide"}
+    assert 'src="data:image/png;base64,' in h                                      # la figura, leída de la carpeta actual
+    _, h2 = report(f, products=["topo_out/terreno_suelo_smrf_dtm_1m.tif"])         # products relativos a la carpeta actual
+    assert "coincide" in text(h2).split("5. Productos entregables")[1]
+
+
+def test_vertical_declarations(deliv, tmp_path):
+    """O2: «no declarado» solo sin ninguna declaración; dos declaraciones distintas, las dos con un aviso."""
+    f = clone(deliv, tmp_path / "p")
+    acc = next(j for j in entries(f) if j["tool"] == "check_accuracy")
+    other = json.loads(json.dumps(acc))
+    other["job_id"] = "f" * 32
+    other["result"]["marco_vertical"]["mdt"] = {"nombre": "EGM2008 height", "epsg": 3855, "tipo": "geoide_global"}
+    with open(f / "topo_out" / "jobs.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(other, ensure_ascii=False) + "\n")
+    _, h = report(f)
+    t = text(h)
+    sec3 = t.split("3. Sistema de referencia")[1].split("4. Cadena de procesamiento")[0]
+    assert "COLGVD2023 height (EPSG:11513)" in sec3 and "EGM2008 height (EPSG:3855)" in sec3
+    assert "declaraciones de marco vertical contradictorias en el registro" in t.split("8. Limitaciones")[1]
+    g = clone(deliv, tmp_path / "q")
+    edit_log(g, lambda j: j.update(tool="otra_cosa") if j["tool"] == "check_accuracy" else None)
+    _, h = report(g)
+    sec3 = text(h).split("3. Sistema de referencia")[1].split("4. Cadena de procesamiento")[0]
+    assert "marco vertical no declarado" in sec3 and "declarado en" not in sec3
+
+
+def test_print_breaks_only_long_tokens(deliv, tmp_path):
+    """O3: solo se parten los elementos largos sin espacios; las palabras normales, no."""
+    f = clone(deliv, tmp_path / "p")
+    _, h = report(f)
+    css = h.split("<style>")[1].split("</style>")[0]
+    rules = [r for r in css.split("}") if "break-all" in r or "anywhere" in r]
+    assert rules and all(r.strip().split("{")[0].strip().endswith(".brk") for r in rules)
+    assert "break-word" not in css
+    sha_reg = next(j for j in entries(f) if j["tool"] == "view")["outputs_meta"][0]["sha256"]
+    assert f'<span class="brk">{sha_reg}</span>' in h
+    assert not re.search(r'<span class="brk">[^<]*\b(coincide|GeoPackage|vertical|declarado)\b', h)
+

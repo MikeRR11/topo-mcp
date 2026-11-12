@@ -41,6 +41,8 @@ KINDS = {".tif": "ráster GeoTIFF", ".tiff": "ráster GeoTIFF", ".vrt": "ráster
 NO_CRS_FORMATS = (".csv", ".png", ".json", ".txt", ".dxf", ".html", ".xml")
 NO_VERIFICABLE = "no verificable (la huella no coincide o no está registrada)"
 FROM_FILE = "leído del archivo al generar el informe"
+OUTSIDE = "fuera de la carpeta informada: no se lee"
+LONG_TOKEN = re.compile(r"\S{25,}")        # O3: solo se parten los elementos largos sin espacios (sha256, rutas, ids)
 
 # Resultados principales por herramienta (rutas con puntos dentro de `result`); las que no estén, se omiten. Si no
 # queda ninguna, la tabla genérica con todos los escalares.
@@ -205,9 +207,11 @@ class Sanitizer:
     2) prefijos de carpeta conocidos (la del proyecto, las de las rutas del registro y sus ascendientes);
     3) un último barrido de rutas con letra de unidad o UNC que no tengan espacios: solo el nombre."""
 
-    def __init__(self, root: Path, known: list[str], enabled: bool = True):
+    def __init__(self, root: Path, known: list[str], enabled: bool = True, alt_roots: tuple | list = ()):
         self.enabled = enabled
         self.root = Path(norm_path(root))
+        # O1: la raíz donde se escribió el registro (si la carpeta se copió o movió) también es «el proyecto»
+        self.roots = [self.root] + [Path(norm_path(r)) for r in alt_roots if r is not None]
         files: dict[str, str] = {}
         dirs: dict[str, str] = {}
         for s in known:
@@ -225,9 +229,10 @@ class Sanitizer:
                 if p.parent == p:
                     break
                 p = p.parent
-        for v in self._variants(str(self.root)) | self._variants(_short(str(self.root)) or str(self.root)):
-            for sep in ("\\", "/", "\\\\"):
-                dirs[(v.rstrip("\\/") + sep).lower()] = ""
+        for r in self.roots:
+            for v in self._variants(str(r)) | self._variants(_short(str(r)) or str(r)):
+                for sep in ("\\", "/", "\\\\"):
+                    dirs[(v.rstrip("\\/") + sep).lower()] = ""
         self.files = files
         self.dirs = dirs
         alts = sorted(set(files) | set(dirs), key=len, reverse=True)
@@ -239,22 +244,25 @@ class Sanitizer:
             out |= {base, base.replace("\\", "/"), base.replace("/", "\\"), base.replace("/", "\\").replace("\\", "\\\\")}
         return out
 
+    def _rel(self, p: Path) -> Path | None:
+        for r in self.roots:
+            try:
+                return p.relative_to(r)
+            except ValueError:
+                continue
+        return None
+
     def _dir_display(self, p: Path) -> str:
-        try:
-            rel = p.relative_to(self.root)
-            return (rel.as_posix() + "/") if str(rel) != "." else ""
-        except ValueError:
-            return ""
+        rel = self._rel(p)
+        return (rel.as_posix() + "/") if rel is not None and str(rel) != "." else ""
 
     def display(self, s: str) -> str:
         """Nombre que se muestra de una ruta del registro."""
         if not self.enabled:
             return s
         p = Path(norm_path(s))
-        try:
-            return p.relative_to(self.root).as_posix()
-        except ValueError:
-            return p.name
+        rel = self._rel(p)
+        return rel.as_posix() if rel is not None else p.name
 
     def __call__(self, text: str) -> str:
         if not self.enabled or not isinstance(text, str):
@@ -310,6 +318,36 @@ class Registry:
     def by_id(self) -> dict[str, dict]:
         return {j["job_id"]: j for j in self.all if j.get("job_id")}
 
+    def recorded_out(self) -> Path | None:
+        """O1: la carpeta topo_out donde se escribió el registro: la más frecuente entre las carpetas de las salidas que
+        se llaman topo_out (None si no hay ninguna)."""
+        count: dict[str, int] = {}
+        first: dict[str, str] = {}
+        for j in self.all:
+            for o in j.get("outputs") or []:
+                par = Path(norm_path(o)).parent
+                if par.name.lower() == "topo_out":
+                    k = os.path.normcase(str(par))
+                    count[k] = count.get(k, 0) + 1
+                    first.setdefault(k, str(par))
+        if not count:
+            return None
+        return Path(first[max(count, key=lambda k: (count[k], k))])
+
+    def related(self, k: str) -> list[str]:
+        """O2: el archivo, los que su productor escribió a la vez y, hacia atrás, sus entradas (con lo mismo)."""
+        seen: list[str] = []
+        stack = [k]
+        while stack:
+            x = stack.pop()
+            if x in seen:
+                continue
+            seen.append(x)
+            p = self.producer.get(x)
+            if p is not None:
+                stack += [_key(o) for o in p.get("outputs") or []] + [_key(i) for i in p.get("inputs") or []]
+        return seen
+
 
 def _lineage(reg: Registry, products: list[str]) -> tuple[list[dict], set[str], dict[str, dict]]:
     """Productores del linaje (por _line), archivos del linaje y datos originales (archivo -> primer trabajo que lo
@@ -348,10 +386,11 @@ h1 { font-size: 18pt; margin: 0 0 4px; } h2 { font-size: 13.5pt; border-bottom: 
 margin-top: 28px; } h3 { font-size: 11pt; margin: 18px 0 6px; }
 table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 9.5pt; }
 th, td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
-th { background: var(--head); } td.v { word-break: break-word; } .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+th { background: var(--head); } td.v { overflow-wrap: normal; word-break: normal; }
+.brk { overflow-wrap: anywhere; word-break: break-all; } .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); } .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
 .warn { color: var(--warn); } ul.avisos li { margin-bottom: 3px; } code, .hash { font-family: Consolas, monospace;
-font-size: 8.5pt; word-break: break-all; } figure { margin: 10px 0; } figure img { max-width: 100%; border: 1px solid var(--line); }
+font-size: 8.5pt; } figure { margin: 10px 0; } figure img { max-width: 100%; border: 1px solid var(--line); }
 .lit { font-style: italic; }
 @media print {
   @page { size: A4; margin: 18mm 15mm 18mm 15mm; }
@@ -368,8 +407,10 @@ class Doc:
         self.sep = sep
 
     def t(self, text: Any) -> str:
-        """Texto saneado y escapado."""
-        return html.escape(self.s(str(text)), quote=False)
+        """Texto saneado y escapado; los elementos largos sin espacios (sha256, rutas, job_id) pueden partirse al imprimir,
+        las palabras normales no (O3)."""
+        esc = html.escape(self.s(str(text)), quote=False)
+        return LONG_TOKEN.sub(lambda m: f'<span class="brk">{m.group(0)}</span>', esc)
 
     def n(self, x: Any) -> str:
         return f'<span class="num">{html.escape(fmt_number(x, self.sep))}</span>'
@@ -449,6 +490,49 @@ def _crs_text(wkt: str) -> tuple[str, str]:
     return hz, f"{fr['nombre']} ({code}); {kind}"
 
 
+def _declarations(reg: "Registry") -> dict[str, list[dict]]:
+    """O2: declaraciones del marco vertical en el registro, por archivo: el MDT de check_accuracy (marco_vertical.mdt o,
+    en registros sin él, dtm_crs) y las salidas de reproject (target_crs o assign_crs). Solo las que declaran un
+    vertical; nada se lee de los archivos."""
+    from . import vertical as vt
+
+    def frame(crs: Any) -> dict | None:
+        try:
+            fr = vt.vertical_frame(crs)
+        except Exception:  # noqa: BLE001
+            return None
+        return fr if fr.get("tipo") not in (None, "no_declarado", "desconocido") else None
+
+    out: dict[str, list[dict]] = {}
+
+    def add(path: Any, j: dict, fr: dict) -> None:
+        code = f"EPSG:{fr['epsg']}" if fr.get("epsg") else "sin EPSG"
+        kind = ("alturas normales, cuasigeoide QGeoidCOL2023" if fr["tipo"] == "normal_COLGVD2023"
+                else vt._FRAME_TEXT.get(fr["tipo"], fr["tipo"]))
+        out.setdefault(_key(path), []).append({
+            "tool": j.get("tool"), "job_id": j.get("job_id") or f"no registrado; línea {j['_line']}",
+            "nombre": fr.get("nombre"), "epsg": fr.get("epsg"), "tipo": fr["tipo"],
+            "texto": f"{fr.get('nombre')} ({code}); {kind}"})
+
+    for j in reg.jobs:
+        prm = j.get("params") if isinstance(j.get("params"), dict) else {}
+        res = j.get("result") if isinstance(j.get("result"), dict) else {}
+        if j.get("tool") == "check_accuracy" and j.get("inputs"):
+            mv = ((res.get("marco_vertical") or {}).get("mdt")) if isinstance(res.get("marco_vertical"), dict) else None
+            fr = mv if isinstance(mv, dict) and mv.get("tipo") not in (None, "no_declarado", "desconocido") else None
+            if fr is None and prm.get("dtm_crs"):
+                fr = frame(prm["dtm_crs"])
+            if fr is not None:
+                add(j["inputs"][0], j, fr)
+        elif j.get("tool") == "reproject":
+            crs = prm.get("target_crs") or prm.get("assign_crs")
+            fr = frame(crs) if crs else None
+            if fr is not None:
+                for o in j.get("outputs") or []:
+                    add(o, j, fr)
+    return out
+
+
 def _attribution(jobs: list[dict]) -> str | None:
     def find(o):
         if isinstance(o, dict):
@@ -482,7 +566,8 @@ def _sanitizer(reg: Registry, root: Path, out_dir: Path, include_paths: bool) ->
         for _, v in _scalars({"p": j.get("params"), "r": j.get("result")}):
             if isinstance(v, str) and _ABS.match(v) and len(v) < 1000:
                 known.append(v)
-    return Sanitizer(root, known, enabled=not include_paths)
+    rec = reg.recorded_out()
+    return Sanitizer(root, known, enabled=not include_paths, alt_roots=[rec.parent] if rec is not None else [])
 
 
 def sanitizer_for(folder: Path, include_paths: bool = False) -> Sanitizer:
@@ -506,13 +591,50 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
     san = _sanitizer(reg, root, out_dir, include_paths)
     D = Doc(san, decimal_sep)
 
+    # O1: carpeta copiada o movida. Lo que el registro sitúa en su topo_out (o en su carpeta de proyecto) se resuelve en
+    # la carpeta informada; nunca se lee un producto fuera de ella.
+    cur_root, cur_out = Path(norm_path(root)), Path(norm_path(out_dir))
+    rec_out = reg.recorded_out()
+    rec_root = rec_out.parent if rec_out is not None else None
+    moved = rec_out is not None and os.path.normcase(str(rec_out)) != os.path.normcase(str(cur_out))
+    if moved:
+        rep_warn.append("El registro se escribió en otra ubicación; los productos se resolvieron en la carpeta actual.")
+
+    def actual(k: str) -> Path:
+        p = Path(norm_path(reg.path.get(k, k)))
+        if moved:
+            for base, cur in ((rec_out, cur_out), (rec_root, cur_root)):
+                try:
+                    return cur / p.relative_to(base)
+                except ValueError:
+                    continue
+        return p
+
+    def inside(p: Path) -> bool:
+        try:
+            p.relative_to(cur_root)
+            return True
+        except ValueError:
+            return False
+
+    def to_registered(c: Path) -> Path:
+        c = Path(norm_path(c))
+        if moved:
+            for base, cur in ((rec_out, cur_out), (rec_root, cur_root)):
+                try:
+                    return base / c.relative_to(cur)
+                except ValueError:
+                    continue
+        return c
+
     # productos
     if products:
         pk = []
         for p in products:
             q = Path(p)
             cands = [q] if q.is_absolute() else [root / q, out_dir / q]
-            pick = next((c for c in cands if _key(str(c)) in reg.producer), cands[0])
+            regs = [to_registered(c) for c in cands]
+            pick = next((c for c in regs if _key(str(c)) in reg.producer), regs[0])
             pk.append(_key(str(pick)))
             reg.path.setdefault(pk[-1], str(pick))
     else:
@@ -590,14 +712,16 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
 
     def sha_now(k: str) -> str | None:
         if k not in sha_cache:
-            sha_cache[k] = _sha_now(Path(reg.path.get(k, k)))
+            sha_cache[k] = _sha_now(actual(k))
         return sha_cache[k]
 
     def status(k: str) -> tuple[str, str | None, str | None, str]:
         """(estado, sha registrado vigente, sha actual, nota)."""
         job, meta = reg.current_registration(k)
         rsha = (meta or {}).get("sha256") if meta else None
-        p = Path(reg.path.get(k, k))
+        p = actual(k)
+        if not inside(p):                                   # O1: nunca se lee fuera de la carpeta informada
+            return OUTSIDE, rsha, None, ""
         if not p.exists():
             return "no encontrado", rsha, None, ""
         now_sha = sha_now(k)
@@ -614,7 +738,7 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
     st = {k: status(k) for k in pk}
     for k in pk:
         s0 = st[k][0]
-        if s0 in ("no encontrado", "modificado después de registrarse"):
+        if s0 in ("no encontrado", "modificado después de registrarse", OUTSIDE):
             rep_warn.append(f"{san.display(reg.path[k])}: {s0}.")
         elif s0.startswith("sha256 no registrado"):
             rep_warn.append(f"{san.display(reg.path[k])}: sha256 no registrado: integridad no verificable.")
@@ -655,8 +779,9 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
     # 3. sistema de referencia
     rows = []
     colgvd = False
+    decl = _declarations(reg)
     for k in pk:
-        p = Path(reg.path[k])
+        p = actual(k)
         if p.suffix.lower() in NO_CRS_FORMATS:
             rows.append([D.t(san.display(reg.path[k])), D.t("no aplica (el formato no guarda CRS)"), D.t("—"), D.t("—")])
             continue
@@ -670,12 +795,26 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
         if wkt is None:
             if why:
                 rep_warn.append(f"{san.display(reg.path[k])}: {why}.")
-            rows.append([D.t(san.display(reg.path[k])), D.t(why or "sin CRS"), D.t("marco vertical no declarado"),
-                         D.t(FROM_FILE)])
-            continue
-        hz, vz = _crs_text(wkt)
+            hz, vz = why or "sin CRS", "marco vertical no declarado"
+        else:
+            hz, vz = _crs_text(wkt)
+        src = FROM_FILE
+        if vz == "marco vertical no declarado":
+            # O2: la cabecera no trae vertical; las declaraciones del registro para el producto o su MDT de origen
+            ds: list[dict] = []
+            for f in reg.related(k):
+                for d in decl.get(f, []):
+                    if (d["job_id"], d["epsg"], d["nombre"]) not in {(x["job_id"], x["epsg"], x["nombre"]) for x in ds}:
+                        ds.append(d)
+            if ds:
+                vz = " | ".join(f"declarado en {d['tool']} (job_id {d['job_id']}): {d['texto']}" for d in ds)
+                src = "horizontal: " + FROM_FILE + "; vertical: declarado en el registro"
+                colgvd |= any(d["tipo"] == "normal_COLGVD2023" for d in ds)
+                if len({(d["epsg"], d["nombre"]) for d in ds}) > 1:
+                    rep_warn.append(f"{san.display(reg.path[k])}: declaraciones de marco vertical contradictorias en el "
+                                    "registro: " + "; ".join(f"{d['tool']} ({d['job_id']}): {d['texto']}" for d in ds) + ".")
         colgvd |= "QGeoidCOL2023" in vz
-        rows.append([D.t(san.display(reg.path[k])), D.t(hz), D.t(vz), D.t(FROM_FILE)])
+        rows.append([D.t(san.display(reg.path[k])), D.t(hz), D.t(vz), D.t(src)])
     attr = _attribution(cj)
     attr_html = ""
     if attr:
@@ -735,7 +874,7 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
     for k in [x for x in sorted(lfiles, key=lambda q: reg.producer.get(q, {"_line": 0})["_line"])
               if reg.path.get(x, "").lower().endswith(".png")]:
         if status(k)[0] == "coincide":
-            b64 = base64.b64encode(Path(reg.path[k]).read_bytes()).decode("ascii")
+            b64 = base64.b64encode(actual(k).read_bytes()).decode("ascii")
             figs.append(f'<figure><img alt="{html.escape(san.display(reg.path[k]))}" src="data:image/png;base64,{b64}">'
                         f"<figcaption>{D.t(san.display(reg.path[k]))}</figcaption></figure>")
     parts.append('<section id="productos"><h2>5. Productos entregables</h2>'
