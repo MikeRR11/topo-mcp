@@ -1673,19 +1673,38 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
 
 
 def _design_result(c: dict, dz: dict, r: Path, src, L, unc_warns: list[str], files: dict, outputs: list) -> dict:
-    """H52 paso 2: CSV de áreas y de volúmenes, totales, secciones excluidas e incertidumbre."""
+    """H52 paso 2: CSV de áreas y de volúmenes, totales, secciones excluidas e incertidumbre. H52 paso 3: tangentes,
+    CSV de la rasante y avisos."""
     from . import design as dsg
+    from . import sections as sec
     g = dz["grade"]
     res: dict[str, Any] = {"grade_line": {"piv": g.summary(),
                                           "convencion": "rasante = cota del eje de la corona; curvas verticales "
                                                         "parabólicas simétricas"}}
+    # H52 paso 3: tangentes, CSV de la rasante y avisos (se informan K, pendientes y longitudes; no se comparan con norma).
+    def lab(st: float) -> str:
+        return sec.station_text(st, c["interval"], c["n_dec"], c["sep"])
+    st_a, st_b = c["axis"].st0, c["axis"].st0 + c["axis"].length
+    res["grade_line"]["tangentes"] = g.tangents()
+    res["grade_line"]["convencion_k"] = (
+        "pendientes g en %, positivas en subida en el sentido del abscisado; A = g2 − g1 (A < 0 convexa o cresta, A > 0 "
+        "cóncava o columpio); K = Lv/|A| en m por %; externa E = |A|·Lv/800 (m); punto alto o bajo en "
+        "t = −g1·Lv/(g2 − g1) desde el PCV, solo con Lv > 0, A ≠ 0 y 0 ≤ t ≤ Lv; tangentes de PTV a PCV")
+    res["grade_line"]["norma"] = ("la herramienta informa K, pendientes y longitudes; no las compara con el Manual del "
+                                  "INVÍAS (pendiente, H64)")
+    gc = new_output(r, "rasante", ".csv")
+    dsg.write_grade_csv(g, gc, lab, st_a, st_b)
+    outputs.append(gc)
+    res["grade_csv"] = str(gc)
+    warns: list[str] = dsg.grade_warnings(g, lab, c["sep"])
     if dz["template"] is None:
         res["grade_line"]["nota"] = "sin template: solo la rasante, sin áreas ni volúmenes"
+        if warns:
+            res["_warnings"] = warns
         return res
     secs = dz["sections"]
     unc_block: Any = "sin incertidumbre: no se dio sigma_z ni accuracy_json"
     seg_u = None
-    warns: list[str] = []
     if src is not None:
         wr = dsg.weight_rasters(c, dz, r)
         unc_block, seg_u = dsg.uncertainty(c, dz, wr, [src], L, unc_warns)

@@ -335,15 +335,45 @@ def _section_stats(c: dict) -> list[dict]:
 def write_profile(c: dict, out_csv: Path, design: dict | None = None) -> None:
     p = c["profile"]
     zr = design["zr_profile"] if design is not None else None
+    gr = 100 * design["grade"].slope(p["station"]) if design is not None else None   # H52 paso 3: derivada analítica
     with open(out_csv, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["abscisa_m", "abscisa", "x", "y", "z", "dist_dato_m"]
-                   + (["cota_rasante_m", "terreno_menos_rasante_m"] if zr is not None else []))
+                   + (["cota_rasante_m", "terreno_menos_rasante_m", "pendiente_rasante_pct"] if zr is not None else []))
         for k in range(len(p["s"])):
             d = p["dist"][k] if p["dist"] is not None else np.nan
             w.writerow([f"{p['station'][k]:.4f}", station_text(p["station"][k], c["interval"], c["n_dec"], c["sep"]), f"{p['xy'][k, 0]:.4f}",
                         f"{p['xy'][k, 1]:.4f}", _fmt(p["z"][k]), _fmt(d, 3)]
-                       + ([_fmt(zr[k]), _fmt(p["z"][k] - zr[k])] if zr is not None else []))
+                       + ([_fmt(zr[k]), _fmt(p["z"][k] - zr[k]), _fmt(round(gr[k], 6) + 0.0, 6)]   # sin «-0.000000»
+                          if zr is not None else []))
+
+
+def _grade_labels(axp, g, lo: float, hi: float, sep: str) -> None:
+    """H52 paso 3, criterio 8: sobre cada curva (en el PIV, donde iba «Lv = … m»), A, K y Lv; sobre cada tangente, su
+    pendiente (en el centro de su parte dentro del eje, debajo de la línea); el punto alto o bajo, marcado."""
+    from .design import fmt_pct
+    tol = 1e-6
+    for i in range(1, len(g.s) - 1):
+        sp, zp, lv = float(g.s[i]), float(g.z[i]), float(g.lv[i])
+        if lv <= 0 or not (lo - tol <= sp <= hi + tol):
+            continue
+        cv = g.curve(i)
+        k = "–" if cv["k_m_por_pct"] is None else f"{cv['k_m_por_pct']:.1f}".replace(".", sep)
+        axp.annotate(f"A = {fmt_pct(cv['a_pct'], sep)} %  K = {k}  Lv = {f'{lv:g}'.replace('.', sep)} m", (sp, zp),
+                     textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7, color="#1565c0")
+    for t in g.tangents():
+        a, b = max(t["abscisa_inicio_m"], lo), min(t["abscisa_fin_m"], hi)
+        if b - a <= tol:
+            continue
+        m = (a + b) / 2
+        axp.annotate(f"{fmt_pct(t['pendiente_pct'], sep)} %", (m, float(g(m)[0])), textcoords="offset points",
+                     xytext=(0, -12), ha="center", va="top", fontsize=7, color="#0d47a1")
+    hi_lo = [(g.curve(i)["punto_alto_bajo"], g.curve(i)["a_pct"] < 0) for i in range(1, len(g.s) - 1)]
+    for alto in (True, False):
+        pts = [v for v, a in hi_lo if v is not None and a == alto and lo - tol <= v["abscisa_m"] <= hi + tol]
+        if pts:
+            axp.plot([v["abscisa_m"] for v in pts], [v["cota"] for v in pts], "^" if alto else "v", color="#c62828",
+                     ms=5, label="punto alto" if alto else "punto bajo")
 
 
 def render_profile(c: dict, out_png: Path, title: str, sep: str, design: dict | None = None) -> Path:
@@ -361,10 +391,7 @@ def render_profile(c: dict, out_png: Path, title: str, sep: str, design: dict | 
         axp.plot(p["station"], design["zr_profile"], color="#1565c0", lw=1.4, label="rasante")
         inr = (g.s >= p["station"][0] - 1e-6) & (g.s <= p["station"][-1] + 1e-6)
         axp.plot(g.s[inr], g.z[inr], "o", color="#1565c0", ms=4, mfc="white", label="PIV")
-        for sp, zp, lv in zip(g.s[inr], g.z[inr], g.lv[inr]):
-            if lv > 0:
-                axp.annotate(f"Lv = {lv:g} m", (sp, zp), textcoords="offset points", xytext=(0, 8), ha="center",
-                             fontsize=7, color="#1565c0")
+        _grade_labels(axp, g, float(p["station"][0]), float(p["station"][-1]), sep)
         axp.legend(loc="best", fontsize=8)
     red = [k for k, kk in enumerate(c["kind"]) if "redonda" in kk]
     ticks = c["station"][red] if red else c["station"]

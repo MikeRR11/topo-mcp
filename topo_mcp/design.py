@@ -13,6 +13,11 @@ Convenciones (de la herramienta, no de una norma; la sección típica la da ente
 - Incertidumbre (H51): las áreas son lineales en las cotas de las muestras (chaflanes y cruces fijos: ahí el integrando
   vale 0). Peso de la muestra k en la sección i: ∫ φ_k sobre el corte (o el relleno), por Δs̄_i (la mitad de los tramos
   con volumen que tocan la sección); repartido en las celdas de su bilineal, da el ráster W de pesos.
+- H52 paso 3 (se informan, no se comparan con ninguna norma; eso es H64): pendientes g en %, positivas en subida en el
+  sentido del abscisado; A = g₂ − g₁ (A < 0 convexa o cresta, A > 0 cóncava o columpio); K = Lv/|A| en m por %;
+  externa E = |A|·Lv/800 (m); punto alto o bajo en t = −g₁·Lv/(g₂ − g₁) desde el PCV, solo si hay parábola (Lv > 0 y
+  A ≠ 0) y 0 ≤ t ≤ Lv. Tangentes de PTV a PCV. Pendiente del perfil = derivada analítica; en un PIV sin curva, la del
+  tramo que empieza ahí.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ from .workspace import ToolError
 
 TEMPLATE_KEYS = ("half_width_m", "crossfall_pct", "cut_slope_h", "fill_slope_h")
 COVER_TOL_M = 1e-6
+A_ZERO_PCT = 1e-9                     # |g₂ − g₁| por debajo (en %): sin cambio de pendiente (ruido de coma flotante)
 
 
 # ------------------------------------------------------------------------------------------------- rasante
@@ -55,16 +61,66 @@ class GradeLine:
                 y[m] = z0 + g1 * t + (g2 - g1) / (2 * L) * t * t
         return y
 
-    def summary(self) -> list[dict[str, float]]:
+    def slope(self, st) -> np.ndarray:
+        """Pendiente de la rasante (fracción), derivada analítica: g en las tangentes y g₁ + (g₂ − g₁)·t/Lv en la curva.
+        En un PIV sin curva, la del tramo que empieza ahí (side="right", como __call__)."""
+        st = np.atleast_1d(np.asarray(st, dtype=np.float64))
+        k = np.clip(np.searchsorted(self.s, st, side="right") - 1, 0, len(self.g) - 1)
+        d = self.g[k].copy()
+        for i in range(1, len(self.s) - 1):
+            L = self.lv[i]
+            if L <= 0:
+                continue
+            g1, g2 = self.g[i - 1], self.g[i]
+            s0 = self.s[i] - L / 2
+            m = (st >= s0) & (st <= self.s[i] + L / 2)
+            if m.any():
+                d[m] = g1 + (g2 - g1) * (st[m] - s0) / L
+        return d
+
+    def summary(self) -> list[dict[str, Any]]:
         out = []
         for i in range(len(self.s)):
-            d = {"abscisa_m": float(self.s[i]), "cota": float(self.z[i]), "lv_m": float(self.lv[i])}
+            d: dict[str, Any] = {"abscisa_m": float(self.s[i]), "cota": float(self.z[i]), "lv_m": float(self.lv[i])}
             if 0 < i < len(self.s) - 1:
                 d.update(g1_pct=float(100 * self.g[i - 1]), g2_pct=float(100 * self.g[i]))
                 if self.lv[i] > 0:
                     d.update(pcv_m=float(self.s[i] - self.lv[i] / 2), ptv_m=float(self.s[i] + self.lv[i] / 2),
                              cota_en_piv=float(self(self.s[i])[0]))
+                d.update(self.curve(i))                                # H52 paso 3
             out.append(d)
+        return out
+
+    def curve(self, i: int) -> dict[str, Any]:
+        """H52 paso 3: A, tipo, K, externa, PCV/PTV y punto alto o bajo del PIV interior i (convenciones del módulo)."""
+        g1, g2, L = float(self.g[i - 1]), float(self.g[i]), float(self.lv[i])
+        a = 100 * (g2 - g1)
+        zero = abs(a) < A_ZERO_PCT
+        if zero:
+            a, tipo, k = 0.0, "sin cambio de pendiente", None
+        elif L <= 0:
+            tipo, k = "quiebre sin curva vertical", 0.0
+        else:
+            tipo, k = ("convexa (cresta)" if a < 0 else "cóncava (columpio)"), L / abs(a)
+        z_pcv = float(self.z[i]) - g1 * L / 2
+        vertex = None
+        if L > 0 and not zero:
+            t = -g1 * L / (g2 - g1)
+            if 0 <= t <= L:
+                vertex = {"abscisa_m": float(self.s[i]) - L / 2 + t,
+                          "cota": z_pcv + g1 * t + (g2 - g1) / (2 * L) * t * t}
+        return {"a_pct": a, "tipo": tipo, "k_m_por_pct": k, "externa_m": abs(a) * L / 800,
+                "cota_pcv": z_pcv, "cota_ptv": float(self.z[i]) + g2 * L / 2, "punto_alto_bajo": vertex}
+
+    def tangents(self) -> list[dict[str, float]]:
+        """H52 paso 3: tramos de pendiente constante, de PTV (o PIV sin curva, o inicio) a PCV (o PIV sin curva, o fin)."""
+        out = []
+        for k in range(len(self.g)):
+            a, b = self.s[k] + self.lv[k] / 2, self.s[k + 1] - self.lv[k + 1] / 2
+            out.append({"abscisa_inicio_m": float(a), "abscisa_fin_m": float(b), "longitud_m": float(b - a),
+                        "pendiente_pct": float(100 * self.g[k]),
+                        "cota_inicio": float(self.z[k] + self.g[k] * self.lv[k] / 2),
+                        "cota_fin": float(self.z[k + 1] - self.g[k] * self.lv[k + 1] / 2)})
         return out
 
 
@@ -116,6 +172,83 @@ def load_grade(grade_line: Any, st_a: float, st_b: float) -> GradeLine:
     if piv[0, 0] > st_a + COVER_TOL_M or piv[-1, 0] < st_b - COVER_TOL_M:
         raise ToolError(f"grade_line va de {piv[0, 0]:g} a {piv[-1, 0]:g} y no cubre el eje (abscisas {st_a:g} a {st_b:g}).")
     return GradeLine(piv)
+
+
+def fmt_pct(v: float, sep: str, signed: bool = True) -> str:
+    """Porcentaje a 2 decimales con el separador elegido y signo menos tipográfico (−5,00; +3,00; 0,00)."""
+    if round(v, 2) == 0:
+        return "0" + sep + "00"
+    txt = f"{v:+.2f}" if signed else f"{abs(v):.2f}"
+    return txt.replace("-", "−").replace(".", sep)
+
+
+def grade_warnings(grade: GradeLine, label, sep: str) -> list[str]:
+    """H52 paso 3, criterio 7: avisos (no errores) de un quiebre sin curva y de una curva sin cambio de pendiente.
+    Ninguno compara K, pendientes o longitudes con valores normativos (H64). label(abscisa) da el texto K0+000."""
+    out = []
+    for i in range(1, len(grade.s) - 1):
+        cv = grade.curve(i)
+        lab = label(float(grade.s[i]))
+        if cv["tipo"] == "quiebre sin curva vertical":
+            out.append(f"PIV en {lab}: cambio de pendiente de {fmt_pct(cv['a_pct'], sep)} % sin curva vertical (Lv = 0).")
+        elif cv["tipo"] == "sin cambio de pendiente" and grade.lv[i] > 0:
+            out.append(f"PIV en {lab}: Lv = {f'{grade.lv[i]:g}'.replace('.', sep)} m sin cambio de pendiente (A = 0); "
+                       "la curva no hace nada.")
+    return out
+
+
+GRADE_CSV_COLS = ["elemento", "abscisa_inicio_m", "abscisa_inicio", "abscisa_fin_m", "abscisa_fin", "longitud_m",
+                  "pendiente_entrada_pct", "pendiente_salida_pct", "cota_inicio", "cota_fin", "abscisa_piv_m",
+                  "abscisa_piv", "cota_piv", "a_pct", "tipo", "k_m_por_pct", "externa_m",
+                  "abscisa_punto_alto_bajo_m", "abscisa_punto_alto_bajo", "cota_punto_alto_bajo", "en_eje"]
+
+
+def _in_axis(a: float, b: float, st_a: float, st_b: float) -> str:
+    """«sí», «parcial» o «no»: si el elemento [a, b] cae dentro del eje [st_a, st_b] (un elemento de longitud 0, por
+    su abscisa)."""
+    tol = COVER_TOL_M
+    if b - a <= tol:
+        return "sí" if st_a - tol <= a <= st_b + tol else "no"
+    if min(b, st_b) - max(a, st_a) <= tol:
+        return "no"
+    return "sí" if a >= st_a - tol and b <= st_b + tol else "parcial"
+
+
+def grade_elements(grade: GradeLine) -> list[dict[str, Any]]:
+    """Tangentes y PIV interiores en orden de abscisa (una fila del CSV de rasante cada uno)."""
+    tans = grade.tangents()
+    rows: list[dict[str, Any]] = []
+    for k, t in enumerate(tans):
+        g = t["pendiente_pct"]
+        rows.append({"elemento": "tangente", "a": t["abscisa_inicio_m"], "b": t["abscisa_fin_m"], "L": t["longitud_m"],
+                     "g_in": g, "g_out": g, "z_a": t["cota_inicio"], "z_b": t["cota_fin"]})
+        if k + 1 < len(tans):
+            i = k + 1
+            cv, L = grade.curve(i), float(grade.lv[i])
+            rows.append({"elemento": "curva" if L > 0 else "piv sin curva", "a": float(grade.s[i]) - L / 2,
+                         "b": float(grade.s[i]) + L / 2, "L": L, "g_in": 100 * float(grade.g[i - 1]),
+                         "g_out": 100 * float(grade.g[i]), "z_a": cv["cota_pcv"], "z_b": cv["cota_ptv"],
+                         "piv": (float(grade.s[i]), float(grade.z[i])), "cv": cv})
+    return rows
+
+
+def write_grade_csv(grade: GradeLine, out: Path, label, st_a: float, st_b: float) -> None:
+    """H52 paso 3, criterio 4: la rasante como elemento de diseño, toda la dada (aunque exceda el eje)."""
+    def f(x, nd=4):
+        return "" if x is None else f"{x:.{nd}f}"
+    with open(out, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(GRADE_CSV_COLS)
+        for e in grade_elements(grade):
+            cv = e.get("cv")
+            vx = cv["punto_alto_bajo"] if cv else None
+            w.writerow([e["elemento"], f(e["a"]), label(e["a"]), f(e["b"]), label(e["b"]), f(e["L"]),
+                        f(e["g_in"], 6), f(e["g_out"], 6), f(e["z_a"]), f(e["z_b"]),
+                        f(e["piv"][0]) if cv else "", label(e["piv"][0]) if cv else "", f(e["piv"][1]) if cv else "",
+                        f(cv["a_pct"], 6) if cv else "", cv["tipo"] if cv else "",
+                        f(cv["k_m_por_pct"], 6) if cv else "", f(cv["externa_m"], 6) if cv else "",
+                        f(vx["abscisa_m"]) if vx else "", label(vx["abscisa_m"]) if vx else "",
+                        f(vx["cota"]) if vx else "", _in_axis(e["a"], e["b"], st_a, st_b)])
 
 
 def check_template(t: Any) -> dict[str, float]:
