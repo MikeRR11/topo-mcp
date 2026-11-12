@@ -1564,7 +1564,17 @@ def cross_sections(raster: str, axis: list[list[float]] | str, interval_m: float
     - Incertidumbre (con template; reglas de H51): sigma_z_m (cota conservadora) o accuracy_json del MDT
       (accuracy_cover, correlation_length_m). Áreas linealizadas; la rasante y la sección típica son exactas.
     Salidas nuevas: *_areas.csv, *_volumenes.csv, rasante en el perfil, capa chaflanes del GPKG y SECCION_DISENO con el
-    rótulo de áreas en el DXF."""
+    rótulo de áreas en el DXF.
+    K y pendientes de la rasante (H52 paso 3; se informan, no se comparan con el Manual del INVÍAS, pendiente para H64):
+    - Pendientes g en %, positivas en subida en el sentido del abscisado. Por PIV interior, en grade_line.piv: A = g₂ − g₁
+      (a_pct; A < 0 convexa o cresta, A > 0 cóncava o columpio), tipo (también «quiebre sin curva vertical» con Lv = 0 y
+      «sin cambio de pendiente» con A = 0), K = Lv/|A| en m por % (0 en un quiebre, null con A = 0), externa
+      E = |A|·Lv/800, cotas del PCV y del PTV, y punto alto o bajo (solo si está dentro de la curva; si no, null).
+    - grade_line.tangentes: tramos de pendiente constante, de PTV a PCV, con longitud, pendiente y cotas.
+    - *_rasante.csv (siempre con grade_line): tangentes y PIV en orden de abscisa, toda la rasante dada, con en_eje.
+    - Perfil: columna pendiente_rasante_pct (derivada analítica; en un PIV sin curva, la del tramo que empieza ahí). PNG:
+      A, K y Lv sobre cada curva, la pendiente de cada tangente y el punto alto o bajo.
+    - Avisos, no errores: un quiebre sin curva vertical y una curva con A = 0."""
     params = dict(locals())
     started = time.time()
     from . import sections as sec

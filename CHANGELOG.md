@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Secciones: K y pendientes de la rasante (H52 paso 3).** Con `grade_line`, `cross_sections` informa la rasante como elemento de diseño. Se informan K, pendientes y longitudes; no se comparan con el Manual del INVÍAS (pendiente, H64).
+  - Por PIV interior: A = g₂ − g₁, tipo de curva (convexa, cóncava, quiebre sin curva vertical, sin cambio de pendiente), K = Lv/|A| en m por %, externa E = |A|·Lv/800, cotas del PCV y del PTV, y el punto alto o bajo, solo si cae dentro de la curva.
+  - `grade_line.tangentes`, de PTV a PCV, y el archivo nuevo `*_rasante.csv`, con toda la rasante dada y si cada elemento cae dentro del eje.
+  - Columna `pendiente_rasante_pct` en el perfil, por derivada analítica. En el PNG, A, K y Lv sobre cada curva, la pendiente de cada tangente y el punto alto o bajo.
+  - Avisos, no errores, de un quiebre sin curva vertical y de una curva sin cambio de pendiente.
+  - Sin `grade_line` no cambia nada. Con `grade_line`, las claves y los archivos de H52 paso 2 son idénticos; solo se añade.
 - **Exactitud: área de uso por punto y marco vertical siempre declarado (H62 paso 2).**
   - **Corregido:** con un cambio de tipo de altura, los puntos de chequeo fuera del área de uso de la operación de PROJ salían sin convertir y aparecían como errores groseros falsos (caso de prueba: MDT que cruza el borde este del área de la 11896, 30 de 60 puntos fuera; RMSEV de 61 cm y veredicto PENDIENTE). Ahora `check_accuracy` comprueba cada punto antes de evaluar; si alguno queda fuera, se detiene con la operación, su área y los id (todos si son ≤ 20; si no, los 20 primeros y el total), para quitarlos del CSV. No se excluyen solos.
   - **Marco vertical:** campo `marco_vertical` en el resultado (MDT, puntos, comparación y operación) y línea «Marco vertical: …» siempre en el informe; con COLGVD2023 en el MDT, la de H62 sin cambios; con puntos transformados, una línea con la operación.

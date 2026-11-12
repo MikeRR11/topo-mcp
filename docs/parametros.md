@@ -467,7 +467,39 @@ Con `grade_line` y `template`, `cross_sections` cuelga en cada sección una **se
 
 **Salidas nuevas:** `*_areas.csv`, `*_volumenes.csv`; la rasante con sus PIV y la columna terreno − rasante en el perfil (CSV y PNG); la capa `chaflanes` del GPKG (las líneas de chaflán izquierda y derecha, el límite del movimiento de tierras); y en el DXF, la sección de diseño en `SECCION_DISENO` (con la exageración) y el rótulo «C = 24,91 m2  R = 0,00 m2» en `SECCION_TEXTO`.
 
-**Fuera de este paso:** peralte y sobreancho; cunetas, bermas y taludes en terrazas; secciones asimétricas o variables por abscisa; descapote; esponjamiento, compactación y distancias de acarreo; correcciones prismoidal y de curvatura; alineamientos y corredores en LandXML; la superficie de diseño del corredor.
+### K y pendientes de la rasante (H52 paso 3)
+
+Con `grade_line`, `cross_sections` informa la rasante como elemento de diseño: la pendiente de cada tangente y, en cada PIV, el cambio de pendiente, el tipo de curva, K, la externa y el punto alto o bajo. **La herramienta informa K, pendientes y longitudes; no las compara con el Manual del INVÍAS (pendiente, H64).** No hay K mínimo, pendiente máxima ni longitud mínima, y ningún aviso depende de esos valores.
+
+**Convenciones.**
+- **Pendientes** g en %, positivas en subida en el sentido del abscisado.
+- **A = g₂ − g₁**, en %. Con A < 0 la curva es **convexa (cresta)**; con A > 0, **cóncava (columpio)**.
+- **K = Lv / |A|**, en **m por %**: los metros de curva por cada 1 % de cambio de pendiente. Una curva de 120 m con A = −5 % tiene K = 24.
+- **Externa E = |A|·Lv / 800**, en m: la distancia vertical entre el PIV y la curva en la abscisa del PIV.
+- **Punto alto o bajo:** el vértice de la parábola, en t = −g₁·Lv/(g₂ − g₁) desde el PCV. Se informa solo si hay parábola (Lv > 0 y A ≠ 0) y el vértice cae dentro de la curva (0 ≤ t ≤ Lv). Si no, es `null`: con pendientes del mismo signo, la curva no tiene extremo.
+- **Tangente:** el tramo de pendiente constante entre el PTV de una curva (o un PIV sin curva, o el inicio) y el PCV de la siguiente (o un PIV sin curva, o el final). Su longitud es la horizontal, en abscisa.
+
+**Qué se informa.**
+- En `grade_line.piv`, por PIV interior, además de lo anterior: `a_pct`, `tipo`, `k_m_por_pct`, `externa_m`, `cota_pcv`, `cota_ptv` y `punto_alto_bajo` ({`abscisa_m`, `cota`} o `null`).
+  - En un PIV sin curva (Lv = 0) con cambio de pendiente, el tipo es «quiebre sin curva vertical» y K = 0.
+  - Sin cambio de pendiente (A = 0), el tipo es «sin cambio de pendiente» y K es `null`.
+- En `grade_line.tangentes`: abscisa de inicio y de fin, longitud, pendiente y cotas de inicio y de fin.
+- `*_rasante.csv`, siempre que hay `grade_line`, con o sin `template` y con cualquier `output_formats`.
+  - Tiene una fila por elemento en orden de abscisa: tangentes, curvas y PIV sin curva.
+  - Cada fila da las abscisas (en número y en texto K0+000) y la longitud, las pendientes de entrada y de salida y las cotas.
+  - En los PIV, además, la abscisa y la cota del PIV, A, tipo, K, E y el punto alto o bajo.
+  - Cubre toda la rasante dada, aunque exceda el eje. La columna `en_eje` dice si el elemento cae dentro del eje: `sí`, `parcial` o `no`.
+- En el perfil:
+  - columna `pendiente_rasante_pct`, la derivada analítica de la rasante: g en las tangentes, g₁ + A·t/Lv dentro de la curva. En un PIV sin curva es la del tramo que empieza ahí, la misma convención que la cota;
+  - en el PNG, sobre cada curva, el rótulo «A = −5,00 %  K = 24,0  Lv = 120 m»; sobre cada tangente, su pendiente; y el punto alto o bajo, marcado.
+
+**Avisos, no errores.** Son entradas legítimas y la geometría es correcta, pero el topógrafo debe verlas:
+- un **quiebre sin curva vertical** (Lv = 0 con cambio de pendiente): «PIV en K0+500: cambio de pendiente de −4,00 % sin curva vertical (Lv = 0)»;
+- una **curva sin cambio de pendiente** (Lv > 0 con A = 0): «PIV en K0+500: Lv = 100 m sin cambio de pendiente (A = 0); la curva no hace nada».
+
+**Fuera de este paso:** comprobar K, pendientes y longitudes contra el Manual del INVÍAS (H64); distancias de visibilidad de parada y de adelantamiento; curvas verticales asimétricas; coordinación planta–perfil; rasante en LandXML.
+
+**Fuera de H52 paso 2:** peralte y sobreancho; cunetas, bermas y taludes en terrazas; secciones asimétricas o variables por abscisa; descapote; esponjamiento, compactación y distancias de acarreo; correcciones prismoidal y de curvatura; alineamientos y corredores en LandXML; la superficie de diseño del corredor.
 
 ## 11. Incertidumbre de los volúmenes y nivel de detección (`compute_volume`, `compare_surfaces`)
 
