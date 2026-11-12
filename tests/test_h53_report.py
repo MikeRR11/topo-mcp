@@ -117,6 +117,21 @@ def numbers_in_registry(J: list[dict]) -> set[float]:
     return out
 
 
+def own_warnings(o) -> list[str]:
+    """Las cadenas de toda lista `warnings` o `avisos`, a cualquier profundidad (recorrido independiente del informe)."""
+    out = []
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in ("warnings", "avisos") and isinstance(v, list):
+                out += [w for w in v if isinstance(w, str)]
+            else:
+                out += own_warnings(v)
+    elif isinstance(o, list):
+        for v in o:
+            out += own_warnings(v)
+    return out
+
+
 def html_numbers(h: str, sep: str = ",") -> list[float]:
     vals = []
     for m in re.findall(r'<span class="num">([^<]*)</span>', h):
@@ -183,7 +198,9 @@ def test_nothing_recalculated(deliv, tmp_path):
     f = clone(deliv, tmp_path / "p")
     edit_log(f, lambda j: j["result"].update(cut_m3=12345.678) if j["tool"] == "compute_volume" else None)
     _, h = report(f)
-    assert f"12{rp.THIN}345,678" in h                                              # el valor manipulado del registro
+    sec7 = h.split('id="volumenes"')[1].split("</section>")[0]
+    assert f"12{rp.THIN}345,678" in sec7                                           # el valor manipulado, en la sección 7
+    assert sec7.count(f"12{rp.THIN}345,678") == 2                                  # en los dos compute_volume
 
 
 def test_numbers_faithful(deliv, tmp_path):
@@ -223,10 +240,13 @@ def test_all_warnings_literal_and_gross_errors(deliv, tmp_path):
     t = text(h)
     J = entries(f)
     san = rp.sanitizer_for(f)                                                   # el mismo saneado
+    n = 0
     for j in J:
         if j["tool"] != "make_report":
-            for w in rp.collect_warnings(j["result"]):
+            for w in own_warnings(j["result"]):                                 # recorrido propio, no el del informe
                 assert san(w) in t, w
+                n += 1
+    assert n >= 3
     assert ("revisar K0+500, talud 1:2 y 3/4 de la sección (H:V), 5 m/% y 1,5 m; archivo topo_out/algo con espacio.tif"
             in t)
     acc = next(j for j in J if j["tool"] == "check_accuracy")
