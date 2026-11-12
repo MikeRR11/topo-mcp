@@ -152,9 +152,17 @@ Así el trabajo manual se limita a donde aporta criterio humano, y el resto es r
 
 ## Trazabilidad
 
-Cada operación añade una línea a `topo_out/jobs.jsonl` con la fecha, la herramienta, los parámetros, los insumos, los productos, el pipeline PDAL y el tiempo. Para consultarla:
+Cada operación añade una línea a `topo_out/jobs.jsonl` con la fecha, la herramienta, los parámetros, los insumos, los productos, el pipeline PDAL y el tiempo. Desde H53 lleva además su `job_id`, el de la herramienta que la llamó (`parent_id`), la versión de topo-mcp y la huella sha256 de cada producto. Para consultarla:
 
 > "Muéstrame el historial de trabajos de sample_data."
+
+## Último paso: el informe de entrega
+
+Cuando los productos están listos, `make_report` escribe el informe técnico de entrega a partir de ese registro. Es un HTML de un solo archivo que se imprime en A4 (y en PDF con «Imprimir → Guardar como PDF» del navegador). Va acompañado de un manifiesto CSV con la huella de cada producto.
+
+> "Haz el informe de entrega de D:\obra, proyecto Vía norte, cliente Municipio, autor yo."
+
+El informe no recalcula nada: cada cifra sale del registro. Dice de dónde viene cada producto (los datos originales y la cadena de procesamiento), su sistema de referencia, la exactitud (si se ejecutó `check_accuracy`) y los volúmenes con su base. También dice si algún producto cambió o falta desde que se registró. Ver la sección 12 de `parametros.md`.
 
 ## Conversación de ejemplo
 

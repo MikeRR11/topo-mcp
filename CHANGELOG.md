@@ -8,6 +8,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Informe técnico de entrega desde `jobs.jsonl` (H53).**
+  - **Registro apto para informe.** Cada entrada añade `job_id` (creado al empezar el trabajo), `parent_id` (la herramienta compuesta que la llamó, también en los procesos hijos de `process_batch`), `version`, `inputs_meta` (tamaño y `mtime_ns`) y `outputs_meta` (tamaño y sha256). Las claves anteriores no cambian.
+  - **Corregido:** escrituras simultáneas de varios procesos mezclaban líneas de `jobs.jsonl` (prueba con 6 procesos y entradas de 20 KB: 178 de 900 líneas corruptas). Ahora cada línea se escribe entera, con un bloqueo entre procesos: 0 corruptas.
+  - **Corregido:** una línea truncada (p. ej., por un corte a mitad de escritura) hacía fallar `job_history`. Ahora se omite y se avisa con su número de línea.
+  - **`make_report`, herramienta nueva.** Escribe un informe HTML de un solo archivo, imprimible en A4 y en PDF desde el navegador, y un manifiesto CSV.
+    - El informe incluye:
+      - el linaje de cada producto hasta los datos originales;
+      - el sistema de referencia, con la atribución de QGeoidCOL2023 si se usó COLGVD2023;
+      - la cadena de procesamiento con todos sus avisos;
+      - el estado de integridad de cada producto por sha256;
+      - la exactitud literal de `check_accuracy`;
+      - los volúmenes con su base y su incertidumbre.
+    - Nada se recalcula: las cifras salen del registro con todos sus decimales.
+    - Por defecto no lleva rutas personales.
+  - El coste de las huellas no se nota: `process_terrain` sobre PNOA 4512, 3 + 3 corridas intercaladas, con medianas de 41,51 s en main y 38,86 s con H53. Los productos son idénticos.
 - **Secciones: K y pendientes de la rasante (H52 paso 3).** Con `grade_line`, `cross_sections` informa la rasante como elemento de diseño. Se informan K, pendientes y longitudes; no se comparan con el Manual del INVÍAS (pendiente, H64).
   - Por PIV interior: A = g₂ − g₁, tipo de curva (convexa, cóncava, quiebre sin curva vertical, sin cambio de pendiente), K = Lv/|A| en m por %, externa E = |A|·Lv/800, cotas del PCV y del PTV, y el punto alto o bajo, solo si cae dentro de la curva.
   - `grade_line.tangentes`, de PTV a PCV, y el archivo nuevo `*_rasante.csv`, con toda la rasante dada y si cada elemento cae dentro del eje.

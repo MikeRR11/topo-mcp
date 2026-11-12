@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **29 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **30 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
 
 ## Inspección
 
@@ -720,7 +720,9 @@ Lista las etapas PDAL disponibles (filtra por texto, p. ej. 'filters.' o 'hag').
 
 ### `job_history`
 
-Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo).
+Últimas operaciones registradas en <folder>/topo_out/jobs.jsonl (trazabilidad del trabajo). Una línea dañada (p. ej.
+truncada por un corte a mitad de escritura) se omite y se avisa con su número de línea en un último elemento
+{"warnings": [...]}; sin líneas dañadas, la lista es solo de entradas.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -769,6 +771,40 @@ Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
 | `confidence` | texto (opcional) | `auto` |
 | `dtm_crs` | texto (opcional) | — |
 | `exclude_ids` | objeto (opcional) | — |
+
+### `make_report`
+
+Informe técnico de entrega (H53) desde <folder>/topo_out/jobs.jsonl: un HTML autocontenido, imprimible en A4
+(el PDF, con «Imprimir → Guardar como PDF» del navegador), y un manifiesto CSV con la huella de cada producto.
+- products: los archivos que se entregan (rutas relativas a folder o absolutas). Por defecto, las salidas que ningún
+  trabajo posterior usa como entrada. Por cada uno, el linaje hacia atrás hasta los datos originales. El productor
+  de un archivo es el PRIMER trabajo que lo lista como salida; las compuestas que lo vuelven a listar salen como
+  «resumen de» su hija.
+- Nada se recalcula: toda cifra sale del registro, con todos sus decimales (solo cambian decimal_sep y la agrupación
+  de miles). De los archivos solo se lee la cabecera (CRS) y el sha256, y la cabecera solo si la huella coincide.
+- Secciones: 1 identificación; 2 datos originales; 3 sistema de referencia (horizontal y vertical de cada producto;
+  «marco vertical no declarado» si falta; atribución de QGeoidCOL2023 si se usó COLGVD2023); 4 cadena de
+  procesamiento (parámetros, resultados y TODOS los avisos; varias ejecuciones sobre las mismas entradas salen
+  todas, «ejecución i de N»); 5 productos con su estado de integridad («coincide», «modificado después de
+  registrarse», «no encontrado», o «sha256 no registrado» en registros antiguos); 6 exactitud (frase literal de
+  check_accuracy, o «sin control de exactitud absoluta»); 7 volúmenes con su base e incertidumbre; 8 limitaciones y
+  avisos.
+- include_paths=False (por defecto): ninguna ruta absoluta; los archivos, relativos a la carpeta del proyecto.
+- exclude_job_ids: evaluaciones (compute_volume, check_accuracy, compare_surfaces, cross_sections) que el usuario
+  deja fuera a propósito; se declaran en «Limitaciones».
+Salidas en topo_out: <carpeta>_informe.html y <carpeta>_manifiesto.csv. El informe se registra en jobs.jsonl.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `folder` | texto | **obligatorio** |
+| `products` | lista de texto (opcional) | — |
+| `title` | texto (opcional) | — |
+| `project` | texto (opcional) | — |
+| `client` | texto (opcional) | — |
+| `author` | texto (opcional) | — |
+| `decimal_sep` | `,` \| `.` | `,` |
+| `include_paths` | sí/no | `False` |
+| `exclude_job_ids` | lista de texto (opcional) | — |
 
 ### `open_dashboard`
 

@@ -277,7 +277,8 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
   - ≥ 30 puntos en cada una, con el error del propio levantamiento de chequeo incluido en el RMSEV (§7.4, §7.11.4 y §7.13).
   - El protocolo de campo para Colombia (MAGNA-SIRGAS 2018, COLGVD2023) es un documento de la dirección técnica que está fuera de este repositorio: `protocolo_campo_F4_colombia.md`.
 - [x] Teselado automático para nubes grandes (`process_terrain`, F3d)
-- [ ] Informe HTML/PDF del trabajo a partir de `jobs.jsonl`
+- [x] Informe técnico de entrega a partir de `jobs.jsonl` (`make_report`, H53): HTML de un solo archivo, imprimible en A4 y en PDF desde el navegador, con linaje, sistema de referencia, cadena con todos los avisos, exactitud, volúmenes con su base y estado de integridad de cada producto (sha256), más un manifiesto CSV; sin rutas personales. El registro lleva desde H53 `job_id`, `parent_id`, versión y huellas, y se escribe de forma segura entre procesos
+- [ ] PDF nativo del informe (necesita una biblioteca nueva en el entorno)
 - [x] Simplificación de vértices de las curvas (`simplify_tolerance_m` en `make_contours` y `process_terrain`, Douglas-Peucker sin contactos entre curvas) para reducir el tamaño del DXF y el GPKG
 - [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT
 - [x] Etiquetas de cota y capas listas para Civil 3D en el DXF (`dxf_style='civil3d'` en `make_contours` y `process_terrain`, H49-2; verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas); sin probar todavía en Civil 3D)

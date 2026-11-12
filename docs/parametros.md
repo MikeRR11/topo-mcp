@@ -542,6 +542,48 @@ La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, 
 
 **Fuera de este paso:** estimar L (el variograma) desde los datos o los puntos de chequeo; una σ distinta por celda (p. ej. mayor en las interpoladas, desde `*_confianza.tif`); un Monte Carlo no lineal del corte y el relleno; corregir el volumen por el sesgo; la incertidumbre de las secciones transversales.
 
+## 12. Informe técnico de entrega (`make_report`)
+
+`make_report(folder)` escribe, en `topo_out`, `<carpeta>_informe.html` y `<carpeta>_manifiesto.csv` a partir de `topo_out/jobs.jsonl`. El HTML es un solo archivo, sin recursos externos, con estilos de impresión A4. Para el PDF, ábrelo en el navegador y usa «Imprimir → Guardar como PDF». El informe se registra a su vez en `jobs.jsonl`.
+
+**Qué sale del registro y qué del archivo.**
+- **Del registro (`jobs.jsonl`), todas las cifras:** parámetros, resultados, avisos, versiones y huellas. El informe no recalcula nada. Si el registro dice que el corte es 166 432,299 m³, eso es lo que aparece, con todos los decimales registrados. Solo cambian el separador decimal (`decimal_sep`) y la agrupación de miles con un espacio fino, a partir de cinco cifras.
+- **Del archivo, solo dos cosas:**
+  - la cabecera (el CRS de un ráster, una nube o un vector), rotulada «leído del archivo al generar el informe»;
+  - su huella sha256.
+
+  La cabecera solo se usa si la huella del archivo coincide con la registrada; si no, sale «no verificable». Nunca se leen píxeles ni puntos.
+
+**Productos y linaje.**
+- `products`: los archivos que se entregan. Por defecto, las salidas que ningún trabajo posterior usa como entrada (los productos finales). Para entregar el MDT aunque otros trabajos lo usen, nómbralo en `products`.
+- Por cada producto, el informe reconstruye su linaje hacia atrás hasta los datos originales: los archivos que ningún trabajo produjo.
+- El **productor** de un archivo es el primer trabajo que lo lista como salida. Las herramientas compuestas (`process_terrain`, `process_batch`) que vuelven a listar los productos de sus pasos aparecen como «resumen de» esos pasos.
+- La cadena incluye también las evaluaciones sobre el linaje: `compute_volume`, `check_accuracy`, `compare_surfaces` y `cross_sections`. Si una herramienta se ejecutó varias veces sobre las mismas entradas (p. ej., tres volúmenes con bases distintas), salen todas, rotuladas «ejecución i de N». El informe no elige cuál es la buena. Para dejar alguna fuera a propósito, `exclude_job_ids`; lo excluido se declara en «Limitaciones».
+
+**Estados de integridad** de cada producto, comparando su sha256 actual con la huella vigente (la del último trabajo que lo registró como salida):
+- **coincide**: el archivo es el que se registró;
+- **modificado después de registrarse**: alguien lo cambió fuera de topo-mcp;
+- **no encontrado**: se borró o se movió;
+- **sha256 no registrado: integridad no verificable**: registro anterior a H53, sin huellas.
+
+Si un trabajo posterior actualizó el producto de forma registrada, la fila lo dice: «actualizado por process_terrain (job_id …) después de create_surface: cambio registrado, no externo». Es el caso del MDT de `process_terrain`, que guarda en sus etiquetas la red canónica después de crearse.
+
+**Privacidad.** Con `include_paths=False` (por defecto), el informe no lleva rutas absolutas: cada archivo se nombra relativo a la carpeta del proyecto, o solo por su nombre si está fuera. Así, el informe no muestra el usuario de Windows ni la unidad. El saneado se aplica a todo el texto, avisos incluidos, y no toca lo que no es una ruta (K0+500, 1:2, H:V, m/%). Con `include_paths=True` las rutas van completas, para uso interno.
+
+**Secciones.**
+1. Identificación: título, proyecto, cliente, autor, fecha y versiones.
+2. Datos originales.
+3. Sistema de referencia de cada producto: horizontal y vertical, con «marco vertical no declarado» si falta. Si se usó COLGVD2023, la atribución de QGeoidCOL2023 copiada del registro.
+4. Cadena de procesamiento, en orden cronológico, con parámetros, resultados y **todos** los avisos.
+5. Productos entregables, con su huella y su estado.
+6. Exactitud: la frase de `check_accuracy` literal, o «Sin control de exactitud absoluta».
+7. Volúmenes, siempre con su base (cota o superficie de referencia) y su incertidumbre, o «sin incertidumbre».
+8. Limitaciones y avisos.
+
+**Registros anteriores.** Con un `jobs.jsonl` anterior a H53, el informe se genera igual. El linaje se reconstruye por las rutas, y donde falte la versión, la huella o el padre sale «no registrado». Una línea dañada del registro (p. ej., cortada por un corte de luz) se omite y se avisa con su número de línea.
+
+**Fuera de este paso:** el PDF nativo (necesita una biblioteca que hoy no está en el entorno); plantillas con logotipos; firma digital; comprobación normativa de los resultados.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -558,5 +600,6 @@ La parte sistemática no se promedia: un sesgo de 5 cm en 2000 m² son 100 m³, 
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
+| Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

@@ -53,6 +53,14 @@ sequenceDiagram
 5. **Ejecución.** `_execute` llama a `eng.run`, que **siempre** pasa por `validate_pipeline` con `allowed_out` igual a la carpeta `topo_out` del insumo. Los errores de PDAL se devuelven como `ToolError("PDAL falló: …")`.
 6. **Postproceso.** Algunas herramientas siguen con GDAL, rasterio o NumPy sobre el producto recién creado. Por ejemplo, `create_surface` rellena huecos y aplica el control de huecos sobre su propio GeoTIFF.
 7. **Registro.** `log_job` añade una línea a `topo_out/jobs.jsonl` con la fecha, la herramienta, **todos** los parámetros de la llamada (se capturan con `dict(locals())` al entrar), los insumos, los productos, el pipeline, el resultado y la duración. Las herramientas con postproceso (`create_surface`) llaman a `_execute(..., log=False)` y registran una sola entrada al final, con los productos derivados y el resultado definitivo.
+   - **Desde H53, cada entrada añade, sin tocar las anteriores:**
+     - `job_id`: el del trabajo de `progress`, creado al empezar la herramienta;
+     - `parent_id`: la herramienta compuesta que la llamó; en los procesos hijos de `process_batch` llega por `TOPO_MCP_PARENT_JOB`;
+     - `version`;
+     - `inputs_meta`: nombre, tamaño y `mtime_ns` de cada entrada;
+     - `outputs_meta`: nombre, tamaño y sha256 de cada salida.
+   - **La línea se escribe entera o no se escribe.** Hay un bloqueo exclusivo entre procesos (`msvcrt.locking` sobre un byte fuera del contenido en Windows, `flock` en POSIX), y la línea va en una sola escritura `O_APPEND`. Sin el bloqueo, varios procesos de `process_batch` mezclaban líneas largas.
+   - **Los lectores omiten las líneas dañadas y las avisan con su número.** Lo hacen `read_jobs`, `job_history` y `make_report`.
 8. **Respuesta.** Un `dict` (salida estructurada) o una lista `[Image(path=png), json]` para las herramientas que devuelven imagen.
 
 Hay dos variantes de este flujo:
