@@ -349,7 +349,8 @@ def write_profile(c: dict, out_csv: Path, design: dict | None = None) -> None:
 
 
 def _grade_labels(axp, g, lo: float, hi: float, sep: str) -> None:
-    """H52 paso 3, criterio 8: sobre cada curva (en el PIV, donde iba «Lv = … m»), A, K y Lv; sobre cada tangente, su
+    """H52 paso 3, criterio 8: sobre cada curva (en el PIV, donde iba «Lv = … m»; en un columpio, debajo del PIV para no
+    cruzar la rasante ni tapar el punto bajo), A, K y Lv; sobre cada tangente, su
     pendiente (en el centro de su parte dentro del eje, debajo de la línea); el punto alto o bajo, marcado."""
     from .design import fmt_pct
     tol = 1e-6
@@ -359,8 +360,10 @@ def _grade_labels(axp, g, lo: float, hi: float, sep: str) -> None:
             continue
         cv = g.curve(i)
         k = "–" if cv["k_m_por_pct"] is None else f"{cv['k_m_por_pct']:.1f}".replace(".", sep)
+        sag = cv["a_pct"] > 0                      # columpio: el PIV queda debajo de la rasante; el rótulo, debajo del PIV
         axp.annotate(f"A = {fmt_pct(cv['a_pct'], sep)} %  K = {k}  Lv = {f'{lv:g}'.replace('.', sep)} m", (sp, zp),
-                     textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7, color="#1565c0")
+                     textcoords="offset points", xytext=(0, -8 if sag else 8), ha="center", va="top" if sag else "baseline",
+                     fontsize=7, color="#1565c0")
     for t in g.tangents():
         a, b = max(t["abscisa_inicio_m"], lo), min(t["abscisa_fin_m"], hi)
         if b - a <= tol:
@@ -374,6 +377,26 @@ def _grade_labels(axp, g, lo: float, hi: float, sep: str) -> None:
         if pts:
             axp.plot([v["abscisa_m"] for v in pts], [v["cota"] for v in pts], "^" if alto else "v", color="#c62828",
                      ms=5, label="punto alto" if alto else "punto bajo")
+
+
+def _fit_annotations(fig, ax, pad_px: float = 4.0) -> None:
+    """Amplía los límites de los ejes hasta que todos los rótulos (annotate) queden dentro del marco, con pad_px de
+    margen. Los rótulos van desplazados en puntos, así que se itera: al ampliar, la escala de los datos cambia."""
+    for _ in range(6):
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        a = ax.get_window_extent(r)
+        boxes = [t.get_window_extent(r) for t in ax.texts]
+        if not boxes:
+            return
+        d = [max(0.0, a.x0 + pad_px - min(b.x0 for b in boxes)), max(0.0, max(b.x1 for b in boxes) + pad_px - a.x1),
+             max(0.0, a.y0 + pad_px - min(b.y0 for b in boxes)), max(0.0, max(b.y1 for b in boxes) + pad_px - a.y1)]
+        if max(d) <= 0.5:
+            return
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        sx, sy = (x1 - x0) / a.width, (y1 - y0) / a.height
+        ax.set_xlim(x0 - 1.1 * d[0] * sx, x1 + 1.1 * d[1] * sx)
+        ax.set_ylim(y0 - 1.1 * d[2] * sy, y1 + 1.1 * d[3] * sy)
 
 
 def render_profile(c: dict, out_png: Path, title: str, sep: str, design: dict | None = None) -> Path:
@@ -404,6 +427,10 @@ def render_profile(c: dict, out_png: Path, title: str, sep: str, design: dict | 
     axp.grid(alpha=0.3)
     axp.set_title(title)
     fig.tight_layout()
+    if design is not None:                                         # H52 paso 3: los rótulos, dentro del marco
+        _fit_annotations(fig, axp)
+        fig.tight_layout()
+        _fit_annotations(fig, axp)
     fig.savefig(out_png, dpi=130)
     plt.close(fig)
     return out_png

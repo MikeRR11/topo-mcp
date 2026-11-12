@@ -213,6 +213,15 @@ def _render(dtm, monkeypatch, grade, sep):
     return fig
 
 
+def _all_inside_frame(fig):
+    """Todos los rótulos dentro del marco de los ejes (sin montarse sobre él)."""
+    ax = fig.axes[0]
+    r = fig.canvas.get_renderer()
+    a = ax.get_window_extent(r)
+    return [t.get_text() for t in ax.texts if not (a.x0 < t.get_window_extent(r).x0 and t.get_window_extent(r).x1 < a.x1
+                                                   and a.y0 < t.get_window_extent(r).y0 and t.get_window_extent(r).y1 < a.y1)]
+
+
 @pytest.mark.parametrize("sep", [",", "."])
 def test_png_labels(dtm, monkeypatch, sep):
     import matplotlib.pyplot as plt
@@ -241,6 +250,46 @@ def test_png_labels(dtm, monkeypatch, sep):
         assert not any(b.overlaps(o) for o in old), ax.texts[i].get_text()
         assert not any(b.overlaps(o) for j, o in enumerate(new) if j != i), ax.texts[i].get_text()
         assert not any(b.x0 - 3 <= px <= b.x1 + 3 and b.y0 - 3 <= py <= b.y1 + 3 for px, py in pts), ax.texts[i].get_text()
+    assert _all_inside_frame(fig) == []
+    plt.close(fig)
+
+
+def test_png_sag_label_below_piv(dtm, monkeypatch):
+    """O1 de la DT: en un columpio cuyo punto bajo no coincide con el PIV (aquí, 555 frente a 600), el rótulo va
+    debajo del PIV y no se monta sobre la marca ▼ ni sobre la rasante; en las crestas, encima, como antes."""
+    import matplotlib.pyplot as plt
+    axv = [[X0 + 50.0, YA - 40.0], [X0 + 500.0, YA + 60.0], [X0 + 950.0, YA]]
+    grade = [[0, 95], [200, 100, 80], [600, 98, 150], [900, 104, 100], [1400, 101]]
+    figs = []
+    real = plt.close
+    monkeypatch.setattr(plt, "close", lambda f=None: figs.append(f))
+    s.cross_sections(str(dtm), axv, interval_m=100, left_m=10, right_m=10, start_station_m=150, grade_line=grade,
+                     label_decimal_sep=".", output_formats=["csv"])
+    monkeypatch.setattr(plt, "close", real)
+    fig = figs[-1]
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    rr = fig.canvas.get_renderer()
+    lab = {t.get_text(): t for t in ax.texts}
+    sag = lab["A = +2.50 %  K = 60.0  Lv = 150 m"]
+    b = sag.get_window_extent(rr)
+    g = dsg.load_grade(grade, 150, 1100)
+    piv_px = ax.transData.transform((600.0, 98.0))
+    assert b.y1 < piv_px[1]                                               # debajo del PIV
+    low = next(ln for ln in ax.lines if ln.get_label() == "punto bajo")
+    assert list(low.get_xdata()) == pytest.approx([555.0])
+    vx, vy = ax.transData.transform((555.0, float(g(555.0)[0])))
+    assert not (b.x0 - 4 <= vx <= b.x1 + 4 and b.y0 - 4 <= vy <= b.y1 + 4)  # no tapa la marca ▼
+    x0d = ax.transData.inverted().transform((b.x0, 0))[0]
+    x1d = ax.transData.inverted().transform((b.x1, 0))[0]
+    xs = np.linspace(x0d, x1d, 200)
+    py = ax.transData.transform(np.c_[xs, g(xs)])[:, 1]
+    assert not ((py >= b.y0 - 1) & (py <= b.y1 + 1)).any()               # ni corta la rasante a lo ancho del rótulo
+    crest = lab["A = −3.00 %  K = 26.7  Lv = 80 m"].get_window_extent(rr)
+    assert crest.y0 > ax.transData.transform((200.0, 100.0))[1]           # la cresta, encima del PIV
+    assert _all_inside_frame(fig) == []                                   # ninguno montado sobre el marco
+    others = [t.get_window_extent(rr) for t in ax.texts if t is not sag]
+    assert not any(b.overlaps(o) for o in others)
     plt.close(fig)
 
 

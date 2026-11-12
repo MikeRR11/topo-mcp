@@ -11,7 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Secciones: K y pendientes de la rasante (H52 paso 3).** Con `grade_line`, `cross_sections` informa la rasante como elemento de diseño. Se informan K, pendientes y longitudes; no se comparan con el Manual del INVÍAS (pendiente, H64).
   - Por PIV interior: A = g₂ − g₁, tipo de curva (convexa, cóncava, quiebre sin curva vertical, sin cambio de pendiente), K = Lv/|A| en m por %, externa E = |A|·Lv/800, cotas del PCV y del PTV, y el punto alto o bajo, solo si cae dentro de la curva.
   - `grade_line.tangentes`, de PTV a PCV, y el archivo nuevo `*_rasante.csv`, con toda la rasante dada y si cada elemento cae dentro del eje.
-  - Columna `pendiente_rasante_pct` en el perfil, por derivada analítica. En el PNG, A, K y Lv sobre cada curva, la pendiente de cada tangente y el punto alto o bajo.
+  - Columna `pendiente_rasante_pct` en el perfil, por derivada analítica. En el PNG, A, K y Lv en cada curva (encima del PIV en una cresta y debajo en un columpio, para no cruzar la rasante ni tapar el punto bajo), la pendiente de cada tangente y el punto alto o bajo. Los límites del gráfico se amplían para que los rótulos queden dentro del marco.
   - Avisos, no errores, de un quiebre sin curva vertical y de una curva sin cambio de pendiente.
   - Sin `grade_line` no cambia nada. Con `grade_line`, las claves y los archivos de H52 paso 2 son idénticos; solo se añade.
 - **Exactitud: área de uso por punto y marco vertical siempre declarado (H62 paso 2).**
