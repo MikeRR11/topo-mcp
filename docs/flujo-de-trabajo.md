@@ -156,6 +156,12 @@ Cada operación añade una línea a `topo_out/jobs.jsonl` con la fecha, la herra
 
 > "Muéstrame el historial de trabajos de sample_data."
 
+## Antes de procesar una entrega de un proveedor: el control de calidad
+
+Si la nube la entrega un proveedor, `qc_delivery` comprueba primero si cumple el contrato: densidad (con la base que diga el contrato), huecos dentro del área contratada, desajuste entre franjas, regularidad, clases, CRS, versión y formato, y la validez de cada archivo. Sin la `spec` del contrato solo mide; los valores los pone el contrato, no la herramienta. Ver la sección 13 de `parametros.md`.
+
+> "Revisa la entrega de D:\obra\entrega con densidad mínima de 8 pts/m² en primeros retornos, el 95 % de las celdas, y el polígono del contrato."
+
 ## Último paso: el informe de entrega
 
 Cuando los productos están listos, `make_report` escribe el informe técnico de entrega a partir de ese registro. Es un HTML de un solo archivo que se imprime en A4 (y en PDF con «Imprimir → Guardar como PDF» del navegador). Va acompañado de un manifiesto CSV con la huella de cada producto.

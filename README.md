@@ -279,6 +279,8 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [x] Teselado automático para nubes grandes (`process_terrain`, F3d)
 - [x] Informe técnico de entrega a partir de `jobs.jsonl` (`make_report`, H53): HTML de un solo archivo, imprimible en A4 y en PDF desde el navegador, con linaje, sistema de referencia, cadena con todos los avisos, exactitud, volúmenes con su base y estado de integridad de cada producto (sha256), más un manifiesto CSV; sin rutas personales. El registro lleva desde H53 `job_id`, `parent_id`, versión y huellas, y se escribe de forma segura entre procesos
 - [ ] PDF nativo del informe (necesita una biblioteca nueva en el entorno)
+- [x] Control de calidad de una entrega LiDAR frente a la especificación del contrato (`qc_delivery`, H60 paso 1): inventario y validez por archivo, densidad en tres lecturas, huecos, desajuste entre franjas en celdas lisas, ANPS y regularidad, retornos por pulso como indicador; veredicto CUMPLE / NO CUMPLE / NO EVALUABLE por requisito, sin umbrales por defecto
+- [ ] Validación cruzada del MDT por bloques (H60 paso 2)
 - [x] Simplificación de vértices de las curvas (`simplify_tolerance_m` en `make_contours` y `process_terrain`, Douglas-Peucker sin contactos entre curvas) para reducir el tamaño del DXF y el GPKG
 - [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT
 - [x] Etiquetas de cota y capas listas para Civil 3D en el DXF (`dxf_style='civil3d'` en `make_contours` y `process_terrain`, H49-2; verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas); sin probar todavía en Civil 3D)

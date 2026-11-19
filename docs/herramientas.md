@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **30 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **31 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`suggest_profile`](#suggest_profile)
 
 ## Inspección
 
@@ -836,6 +836,55 @@ del mismo proyecto no caigan en redes distintas. Se informa en 'canonical'.
 | `allow_breakline_offset` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `canonical_tile_m` | número o `auto` | `auto` |
+
+### `qc_delivery`
+
+Control de calidad de una entrega LiDAR tal como se entrega (H60): ¿la nube cumple lo que dice el contrato?
+- paths: un archivo, una lista o una carpeta de LAS/LAZ; se tratan como una sola entrega. Los archivos no se modifican
+  y se leen por bloques (una entrega mayor que la RAM no se carga entera).
+- Inventario por archivo: versión, formato, CRS, puntos, extensión, escalas, tiempo GPS, clases, retornos, franjas
+  (PointSourceId), withheld, synthetic, overlap y validez (retornos incoherentes o en 0, clase 0, PointSourceId 0, puntos
+  fuera de la extensión, puntos por retorno de la cabecera, duplicados de posición y de posición y tiempo). Los defectos
+  se informan sin detener la entrega. CRS distintos o geográficos son un error; si ningún archivo declara CRS también,
+  salvo allow_unknown_crs; un archivo sin CRS lejos de los demás, también.
+- Densidad: primeros retornos por m² y celda (density_cell_m), sin withheld, sin solape (bit overlap u overlap_classes,
+  por defecto [12]) y sin ruido (noise_classes, por defecto [7, 18]). Se informan siempre tres lecturas: primeros
+  retornos, suelo (clase 2) y todos los puntos.
+- aoi: polígono del contrato (WKT o archivo). Sin él, el área es la huella con datos y los huecos exteriores no se
+  pueden evaluar.
+- Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos válidos. void_cell_m por defecto:
+  max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m. void_exclusions: polígonos (WKT o archivos:
+  agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
+- Desajuste entre franjas: en celdas (swath_cell_m) con exactamente dos franjas, un plano por franja con retornos únicos
+  y ≥ 4 puntos, solo en celdas lisas (swath_max_slope_pct, swath_max_roughness_m). d = franja de PointSourceId
+  menor − mayor. Con una sola franja, «no evaluable».
+- ANPS y regularidad por franja: primeros retornos en el 95 % central de la franja; ANPS = 1/√ANPD (celdas de 1 m);
+  regularidad = % de celdas de 2 × ANPS con al menos un punto.
+- Retornos por pulso: indicador sin veredicto, porque el filtrado del proveedor y los sensores multihaz lo alteran.
+- spec: requisitos del contrato, todos opcionales: min_density_pts_m2 con density_basis OBLIGATORIA ('primeros_retornos',
+  'suelo' o 'todos'), min_density_pass_pct (porcentaje de celdas que deben cumplir; sin él se evalúa la media),
+  max_void_area_m2, max_swath_rmsd_m, max_swath_abs_mean_m, min_regularity_pct, required_classes, allowed_classes,
+  required_crs, min_las_version, required_point_formats. Una clave desconocida es un error.
+  NO HAY UMBRALES NORMATIVOS POR DEFECTO: sin spec, solo se mide («sin especificación: solo mediciones»).
+- Veredicto: cada requisito da CUMPLE, NO CUMPLE o NO EVALUABLE, con el valor medido, el exigido y el motivo; el valor igual
+  al exigido cumple. Global: NO CUMPLE si alguno falla; NO EVALUABLE si ninguno falla y alguno no se pudo evaluar; CUMPLE
+  solo si todos cumplen.
+Salidas en topo_out: *_qc.json, *_qc.txt, *_qc_archivos.csv, *_qc_densidad.tif, *_qc_huecos.gpkg y *_qc_franjas.tif.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `paths` | lista de texto o texto | **obligatorio** |
+| `spec` | objeto (opcional) | — |
+| `aoi` | texto (opcional) | — |
+| `void_exclusions` | lista de texto o texto (opcional) | — |
+| `density_cell_m` | número | `10.0` |
+| `void_cell_m` | número (opcional) | — |
+| `swath_cell_m` | número | `2.0` |
+| `overlap_classes` | lista de entero (opcional) | — |
+| `noise_classes` | lista de entero (opcional) | — |
+| `swath_max_slope_pct` | número | `10.0` |
+| `swath_max_roughness_m` | número | `0.05` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ### `suggest_profile`
 

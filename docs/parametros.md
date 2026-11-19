@@ -589,6 +589,67 @@ Si un trabajo posterior actualizó el producto de forma registrada, la fila lo d
 
 **Fuera de este paso:** el PDF nativo (necesita una biblioteca que hoy no está en el entorno); plantillas con logotipos; firma digital; comprobación normativa de los resultados.
 
+## 13. Control de calidad de una entrega LiDAR (`qc_delivery`)
+
+`qc_delivery` revisa una entrega tal como llega del proveedor (uno o varios LAS/LAZ, o una carpeta) y responde a una pregunta: **¿cumple lo que dice el contrato?** Los archivos entregados no se modifican. La nube se lee por bloques, así que una entrega mayor que la RAM no se carga entera.
+
+**Sin umbrales normativos.** La herramienta no trae valores por defecto de ninguna norma: los requisitos los pone el contrato, en `spec`. Sin `spec`, solo mide («sin especificación: solo mediciones»).
+
+### Qué se mide
+
+- **Inventario por archivo** (`*_qc_archivos.csv`):
+  - versión LAS, formato de punto, CRS, puntos de cabecera y leídos, extensión de cabecera y real, escalas, tipo de tiempo GPS y bits de GPS ajustado y WKT;
+  - clases, retornos máximos y franjas distintas (`PointSourceId`);
+  - puntos `withheld`, `synthetic` y `overlap`.
+- **Validez por archivo:**
+  - puntos con `return_number` mayor que `number_of_returns`, o con alguno de los dos en 0;
+  - clase 0 y `PointSourceId` 0;
+  - puntos fuera de la extensión de la cabecera, y si los puntos por retorno de la cabecera coinciden con los contados;
+  - duplicados de posición (mismo X, Y, Z) y de posición y tiempo.
+- **Defectos que se informan sin detener la entrega:** cabecera que no coincide con los puntos, archivo sin CRS, ilegible o truncado. De un archivo truncado se usan los puntos legibles.
+- **Densidad**, por celda de `density_cell_m` (10 m por defecto), en tres lecturas que se informan siempre:
+  - **primeros retornos:** `return_number == 1`, sin `withheld`, sin solape (bit `overlap` o `overlap_classes`, por defecto [12]) y sin ruido (`noise_classes`, por defecto [7, 18]);
+  - **suelo:** puntos de clase 2, sin `withheld` ni solape;
+  - **todos:** todos los puntos.
+
+  Se informan también la media de primeros retornos sin excluir nada y los percentiles P05, P50 y P95. El solape infla la densidad si no se excluye: en una tesela de 1 km² con dos franjas, la media de primeros retornos pasa de 5,58 a 8,27 pts/m².
+- **Huecos:** componentes conexas (8 vecinos) de celdas del área sin ningún primer retorno válido.
+  - La celda es `void_cell_m`; por defecto, max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m.
+  - **El área** es el `aoi` del contrato (celdas con el centro dentro). Sin `aoi`, es la huella con datos con sus agujeros interiores rellenos: solo cuentan los huecos rodeados de datos, y lo que conecta con el borde de la huella no se puede evaluar. El resultado lo dice, y la cobertura se rotula como relativa a esa huella.
+  - **`void_exclusions`:** polígonos (agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
+- **Desajuste entre franjas**, en celdas de `swath_cell_m` (2 m) con exactamente dos franjas:
+  - un plano por mínimos cuadrados por franja, con retornos únicos (`number_of_returns == 1`), sin ruido ni `withheld`, `overlap_classes` incluidas y al menos 4 puntos por franja, evaluado en el centro de la celda;
+  - **d = franja de `PointSourceId` menor − mayor**;
+  - **solo en celdas lisas:** la mayor pendiente de los dos planos menor que `swath_max_slope_pct` (10 %) y la mayor desviación típica de sus residuos menor que `swath_max_roughness_m` (0,05 m). Sin ese filtro, la vegetación produce desajustes falsos de metros;
+  - por par de franjas: media, RMSD, P95 de |d| y la tendencia (un plano de d, en m por cada 100 m, con su componente transversal al vuelo);
+  - con una sola franja, o sin celdas lisas, **«no evaluable»**, nunca «cumple».
+- **ANPS y regularidad por franja:** primeros retornos sin ruido ni `withheld`, en el 95 % central de la coordenada transversal. El eje de vuelo sale del ajuste lineal de x e y contra el tiempo GPS. ANPD = puntos / área ocupada en celdas de 1 m; ANPS = 1/√ANPD. La regularidad es el % de celdas de 2 × ANPS con al menos un punto; una banda vacía a lo largo de la franja cuenta.
+- **Retornos por pulso:** grupos (franja, tiempo GPS): pulsos, completos, con retornos que faltan, repetidos o con `number_of_returns` distinto. **Es un indicador, nunca un veredicto:** el filtrado del proveedor y los sensores multihaz lo alteran, y una entrega válida puede tener muchos incompletos.
+
+### Cómo se escribe la `spec`
+
+Todas las claves son opcionales; una clave desconocida es un error que nombra las válidas.
+
+| Clave | Requisito |
+|---|---|
+| `min_density_pts_m2` + `density_basis` | Densidad mínima. **La base es obligatoria:** `primeros_retornos`, `suelo` o `todos`. La misma nube puede cumplir en una lectura y no en otra |
+| `min_density_pass_pct` | % de celdas que deben cumplir la densidad mínima; sin él, se evalúa la media |
+| `max_void_area_m2` | Área máxima del mayor hueco. Sin `aoi`, nunca da CUMPLE: el exterior no se pudo medir |
+| `max_swath_rmsd_m`, `max_swath_abs_mean_m` | RMSD y \|media\| máximos del desajuste entre franjas |
+| `min_regularity_pct` | Regularidad mínima de cada franja |
+| `required_classes`, `allowed_classes` | Clases que deben estar; clases permitidas |
+| `required_crs`, `min_las_version`, `required_point_formats` | CRS, versión LAS mínima y formatos de punto |
+
+Ejemplo: `{"min_density_pts_m2": 5, "density_basis": "primeros_retornos", "min_density_pass_pct": 90, "max_swath_rmsd_m": 0.05, "required_crs": "EPSG:9377"}`.
+
+**Veredicto.** Cada requisito da **CUMPLE**, **NO CUMPLE** o **NO EVALUABLE**, con el valor medido, el exigido y el motivo. El valor igual al exigido cumple. El global es NO CUMPLE si alguno no cumple; NO EVALUABLE si ninguno falla y alguno no se pudo evaluar; CUMPLE solo si todos cumplen. **Lo no evaluable nunca cuenta como cumplido.** Con un archivo truncado o ilegible, lo medido sobre puntos que cumpliría pasa a NO EVALUABLE (el motivo nombra el archivo), lo que falla sigue fallando, y lo que sale de la cabecera se evalúa normalmente.
+
+**CRS.** CRS distintos entre archivos, o geográficos, son un error. Si ningún archivo declara CRS, también, salvo `allow_unknown_crs`. Un archivo sin CRS junto a otros que lo declaran es un defecto, y la entrega sigue solo si queda cerca de ellos; lejos, es un error, porque puede estar en otro sistema.
+
+**Salidas** en `topo_out`: `*_qc.json` (todo, con el inventario completo), `*_qc.txt` (resumen legible), `*_qc_archivos.csv`, `*_qc_densidad.tif`, `*_qc_huecos.gpkg` y `*_qc_franjas.tif` (d en las celdas lisas), con el CRS de la entrega. `make_report` incluye el control con sus veredictos y avisos.
+
+**Lo que no hace:** validación cruzada del MDT (paso 2); exactitud absoluta (`check_accuracy`); exactitud de la clasificación; ajuste o corrección de franjas; desajuste horizontal entre franjas; precisión en superficies lisas elegidas; umbrales normativos.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -606,5 +667,6 @@ Si un trabajo posterior actualizó el producto de forma registrada, la fila lo d
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
+| Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |
