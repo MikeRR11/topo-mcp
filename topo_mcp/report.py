@@ -69,6 +69,12 @@ SUMMARY: dict[str, tuple[str, ...]] = {
     "extract_profile": ("length_m", "samples", "z_min", "z_max", "step", "no_data"),
     "export_surface": ("faces", "points", "tin_tolerance_m", "max_error_m", "file_bytes"),
     "reproject": ("out_srs", "points_processed", "vertical.tipo_origen", "vertical.tipo_destino"),
+    "qc_delivery": ("veredicto.global", "veredicto.requisitos", "entrega.archivos", "entrega.archivos_con_defectos", "entrega.puntos",
+                    "densidad.media_pts_m2", "densidad.p05_pts_m2", "densidad.p50_pts_m2", "densidad.p95_pts_m2",
+                    "densidad.lecturas", "densidad.bruta_media_pts_m2", "huecos.n", "huecos.mayor_m2", "huecos.cobertura_pct",
+                    "huecos.cobertura_relativa_a", "huecos.excluidos", "franjas.estado",
+                    "franjas.n_celdas_lisas", "franjas.media_m", "franjas.rmsd_m", "franjas.p95_abs_m", "franjas.motivo",
+                    "regularidad", "retornos_por_pulso"),
 }
 
 

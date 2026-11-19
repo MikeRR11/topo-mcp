@@ -2687,6 +2687,77 @@ def job_history(folder: str, last: int = 20) -> list[dict[str, Any]]:
 
 
 @tool()
+def qc_delivery(paths: list[str] | str, spec: dict[str, Any] | None = None, aoi: str | None = None,
+                void_exclusions: list[str] | str | None = None, density_cell_m: float = 10.0,
+                void_cell_m: float | None = None, swath_cell_m: float = 2.0, overlap_classes: list[int] | None = None,
+                noise_classes: list[int] | None = None, swath_max_slope_pct: float = 10.0, swath_max_roughness_m: float = 0.05,
+                allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Control de calidad de una entrega LiDAR tal como se entrega (H60): ¿la nube cumple lo que dice el contrato?
+    - paths: un archivo, una lista o una carpeta de LAS/LAZ; se tratan como una sola entrega. Los archivos no se modifican
+      y se leen por bloques (una entrega mayor que la RAM no se carga entera).
+    - Inventario por archivo: versión, formato, CRS, puntos, extensión, escalas, tiempo GPS, clases, retornos, franjas
+      (PointSourceId), withheld, synthetic, overlap y validez (retornos incoherentes o en 0, clase 0, PointSourceId 0, puntos
+      fuera de la extensión, puntos por retorno de la cabecera, duplicados de posición y de posición y tiempo). Los defectos
+      se informan sin detener la entrega. CRS distintos o geográficos son un error; si ningún archivo declara CRS también,
+      salvo allow_unknown_crs; un archivo sin CRS lejos de los demás, también.
+    - Densidad: primeros retornos por m² y celda (density_cell_m), sin withheld, sin solape (bit overlap u overlap_classes,
+      por defecto [12]) y sin ruido (noise_classes, por defecto [7, 18]). Se informan siempre tres lecturas: primeros
+      retornos, suelo (clase 2) y todos los puntos.
+    - aoi: polígono del contrato (WKT o archivo). Sin él, el área es la huella con datos y los huecos exteriores no se
+      pueden evaluar.
+    - Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos válidos. void_cell_m por defecto:
+      max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m. void_exclusions: polígonos (WKT o archivos:
+      agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
+    - Desajuste entre franjas: en celdas (swath_cell_m) con exactamente dos franjas, un plano por franja con retornos únicos
+      y ≥ 4 puntos, solo en celdas lisas (swath_max_slope_pct, swath_max_roughness_m). d = franja de PointSourceId
+      menor − mayor. Con una sola franja, «no evaluable».
+    - ANPS y regularidad por franja: primeros retornos en el 95 % central de la franja; ANPS = 1/√ANPD (celdas de 1 m);
+      regularidad = % de celdas de 2 × ANPS con al menos un punto.
+    - Retornos por pulso: indicador sin veredicto, porque el filtrado del proveedor y los sensores multihaz lo alteran.
+    - spec: requisitos del contrato, todos opcionales: min_density_pts_m2 con density_basis OBLIGATORIA ('primeros_retornos',
+      'suelo' o 'todos'), min_density_pass_pct (porcentaje de celdas que deben cumplir; sin él se evalúa la media),
+      max_void_area_m2, max_swath_rmsd_m, max_swath_abs_mean_m, min_regularity_pct, required_classes, allowed_classes,
+      required_crs, min_las_version, required_point_formats. Una clave desconocida es un error.
+      NO HAY UMBRALES NORMATIVOS POR DEFECTO: sin spec, solo se mide («sin especificación: solo mediciones»).
+    - Veredicto: cada requisito da CUMPLE, NO CUMPLE o NO EVALUABLE, con el valor medido, el exigido y el motivo; el valor igual
+      al exigido cumple. Global: NO CUMPLE si alguno falla; NO EVALUABLE si ninguno falla y alguno no se pudo evaluar; CUMPLE
+      solo si todos cumplen.
+    Salidas en topo_out: *_qc.json, *_qc.txt, *_qc_archivos.csv, *_qc_densidad.tif, *_qc_huecos.gpkg y *_qc_franjas.tif."""
+    params = dict(locals())
+    started = time.time()
+    from . import qc
+    chk = qc.check_spec(spec)
+    for name, v in (("density_cell_m", density_cell_m), ("swath_cell_m", swath_cell_m), ("swath_max_slope_pct", swath_max_slope_pct),
+                    ("swath_max_roughness_m", swath_max_roughness_m)):
+        if not (v > 0 and math.isfinite(v)):
+            raise ToolError(f"{name} debe ser > 0.")
+    if void_cell_m is not None and not (void_cell_m > 0 and math.isfinite(void_cell_m)):
+        raise ToolError("void_cell_m debe ser > 0.")
+    if isinstance(paths, str) and Path(paths).is_dir():
+        d = resolve_input_dir(paths)
+        files = sorted(f for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".las", ".laz"))
+        base = d.name
+    else:
+        files = [resolve_input(x) for x in ([paths] if isinstance(paths, str) else paths)]
+        base = None
+    if not files:
+        raise ToolError("No hay archivos .las/.laz en la entrega.")
+    if base is None and len(files) > 1:
+        base = files[0].parent.name
+    out_json = new_output(files[0], "qc", ".json", name=f"{base}_qc" if base else None)
+    j = progress.current()
+    excl = [void_exclusions] if isinstance(void_exclusions, str) else list(void_exclusions or [])
+    res, outs = qc.run(files, out_json, chk, aoi, excl, density_cell_m, void_cell_m, swath_cell_m,
+                       [12] if overlap_classes is None else list(overlap_classes),
+                       [7, 18] if noise_classes is None else list(noise_classes), swath_max_slope_pct, swath_max_roughness_m,
+                       allow_unknown_crs, step=lambda label, pct: j.step(label, pct))
+    for o in outs:
+        j.output(o)
+    log_job("qc_delivery", params, files, outs, result=res, started=started)
+    return res
+
+
+@tool()
 def make_report(folder: str, products: list[str] | None = None, title: str | None = None, project: str | None = None,
                 client: str | None = None, author: str | None = None, decimal_sep: Literal[",", "."] = ",",
                 include_paths: bool = False, exclude_job_ids: list[str] | None = None) -> dict[str, Any]:
