@@ -852,14 +852,16 @@ Control de calidad de una entrega LiDAR tal como se entrega (H60): ¿la nube cum
   retornos, suelo (clase 2) y todos los puntos.
 - aoi: polígono del contrato (WKT o archivo). Sin él, el área es la huella con datos y los huecos exteriores no se
   pueden evaluar.
-- Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos válidos. void_cell_m por defecto:
+- Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos (sin withheld ni ruido; el solape sí
+  cuenta, porque son medidas de la otra franja). void_cell_m por defecto:
   max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m. void_exclusions: polígonos (WKT o archivos:
   agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
 - Desajuste entre franjas: en celdas (swath_cell_m) con exactamente dos franjas, un plano por franja con retornos únicos
   y ≥ 4 puntos, solo en celdas lisas (swath_max_slope_pct, swath_max_roughness_m). d = franja de PointSourceId
   menor − mayor. Con una sola franja, «no evaluable».
 - ANPS y regularidad por franja: primeros retornos en el 95 % central de la franja; ANPS = 1/√ANPD (celdas de 1 m);
-  regularidad = % de celdas de 2 × ANPS con al menos un punto.
+  regularidad = % de celdas de 2 × ANPS con al menos un punto. El eje de vuelo se estima del tiempo GPS (puede
+  sesgarse en teselas recortadas); flight_azimuth_deg = {PointSourceId: grados desde el norte} lo fija y se declara.
 - Retornos por pulso: indicador sin veredicto, porque el filtrado del proveedor y los sensores multihaz lo alteran.
 - spec: requisitos del contrato, todos opcionales: min_density_pts_m2 con density_basis OBLIGATORIA ('primeros_retornos',
   'suelo' o 'todos'), min_density_pass_pct (porcentaje de celdas que deben cumplir; sin él se evalúa la media),
@@ -885,6 +887,7 @@ Salidas en topo_out: *_qc.json, *_qc.txt, *_qc_archivos.csv, *_qc_densidad.tif, 
 | `swath_max_slope_pct` | número | `10.0` |
 | `swath_max_roughness_m` | número | `0.05` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `flight_azimuth_deg` | objeto (opcional) | — |
 
 ### `suggest_profile`
 

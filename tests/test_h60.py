@@ -4,6 +4,7 @@ retornos por pulso; inventario con archivos alterados; veredicto rama por rama f
 from __future__ import annotations
 
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -466,3 +467,71 @@ def test_outputs_and_report(tmp_path):
     assert "qc_delivery" in h and "max_swath_rmsd_m" in h and "NO CUMPLE" in h
     log = [json.loads(q) for q in (tmp_path / "topo_out" / "jobs.jsonl").read_text(encoding="utf-8").splitlines()]
     assert log[0]["tool"] == "qc_delivery" and len(log[0]["outputs_meta"]) == 6
+
+
+# ------------------------------------------------------------------------------------------------ O1, O2 y O3 de la DT
+
+def test_las_cut_mid_record_reads_the_complete_records(tmp_path):
+    x, y = grid(40, 40, 0.5)
+    f = write_las(tmp_path / "m" / "a.las", x, y)
+    with laspy.open(f) as r_:
+        off, size = r_.header.offset_to_point_data, r_.header.point_format.size
+    keep = 3000
+    f.write_bytes(f.read_bytes()[:off + keep * size + size // 2])                       # corte a mitad de un registro
+    r = s.qc_delivery(str(f))                                                            # un solo archivo: sin ToolError
+    assert r["entrega"]["puntos"] == keep and not r["entrega"]["lectura_completa"]
+    assert any("truncado" in w and f"{keep} registros" in w for w in r["warnings"])
+
+
+def test_truncated_laz_reads_the_complete_chunks(tmp_path):
+    g = np.random.default_rng(2)
+    n = 120_000
+    x, y = X0 + g.random(n) * 100, Y0 + g.random(n) * 100
+    f = write_las(tmp_path / "z" / "a.laz", x, y)
+    f.write_bytes(f.read_bytes()[: f.stat().st_size // 2])
+    r = s.qc_delivery(str(f))
+    got = r["entrega"]["puntos"]
+    assert 0 < got < n and got % 10_000 == 0 and not r["entrega"]["lectura_completa"]  # los bloques completos
+    assert any("truncado o dañado" in w and f"leer {got} puntos" in w for w in r["warnings"])
+
+
+@pytest.mark.parametrize("how", ["clase12", "bit"])
+def test_overlap_points_cover_a_void(tmp_path, how):
+    """O2: un hueco de la franja A cubierto solo por el solape de la franja B no es hueco; la densidad sí lo excluye."""
+    x, y = grid(keep=hole(40, 40))
+    hx, hy = grid(keep=lambda u, v: ~hole(40, 40)(u, v))
+    n = len(hx)
+    cls = np.full(n, 12 if how == "clase12" else 1)
+    ov = np.zeros(n) if how == "clase12" else np.ones(n)
+    f = write_las(tmp_path / "o.las", np.r_[x, hx], np.r_[y, hy], cls=np.r_[np.full(len(x), 1), cls],
+                  psid=np.r_[np.ones(len(x)), np.full(n, 2)], overlap=np.r_[np.zeros(len(x)), ov])
+    r = s.qc_delivery(str(f), aoi=SQUARE, void_cell_m=1.0)
+    assert r["huecos"]["n"] == 0 and r["huecos"]["cobertura_pct"] == 100.0
+    assert r["densidad"]["min_pts_m2"] == 0.0                                            # la densidad no cuenta el solape
+
+
+def oblique(az_deg: float, n=120_000, length=300.0, width=60.0, seed=3):
+    g = np.random.default_rng(seed)
+    a = math.radians(az_deg)
+    ux, uy = math.sin(a), math.cos(a)
+    u, v = g.random(n) * length, (g.random(n) - 0.5) * width
+    x, y = X0 + 200 + u * ux - v * uy, Y0 + 200 + u * uy + v * ux
+    return x, y, u / 50.0
+
+
+def test_flight_azimuth_is_reported_and_can_be_fixed(tmp_path):
+    x, y, t = oblique(30.0)
+    f = write_las(tmp_path / "ob.las", x, y, t=t)
+    r = s.qc_delivery(str(f))
+    q = r["regularidad"][0]
+    assert q["azimut_vuelo_deg"] == pytest.approx(30.0, abs=0.5) and q["eje_origen"].startswith("eje estimado del tiempo GPS")
+    assert any("eje estimado del tiempo GPS; puede sesgarse en teselas recortadas" in w for w in r["warnings"])
+    assert q["ancho_centro_util_m"] == pytest.approx(57.0, abs=1.0)                     # 95 % central de 60 m
+    r2 = s.qc_delivery(str(f), flight_azimuth_deg={"1": 0.0})                           # otro marco: el norte
+    q2 = r2["regularidad"][0]
+    assert q2["azimut_vuelo_deg"] == pytest.approx(0.0, abs=1e-9) and q2["eje_origen"] == "indicado por el usuario (flight_azimuth_deg)"
+    assert q2["ancho_centro_util_m"] > q["ancho_centro_util_m"] + 50                    # la franja oblicua, vista desde el norte, es ancha
+    assert not any("eje estimado" in w for w in r2["warnings"])
+    with pytest.raises(ToolError, match="flight_azimuth_deg"):
+        s.qc_delivery(str(f), flight_azimuth_deg={"uno": 0.0})
+

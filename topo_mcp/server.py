@@ -2691,7 +2691,7 @@ def qc_delivery(paths: list[str] | str, spec: dict[str, Any] | None = None, aoi:
                 void_exclusions: list[str] | str | None = None, density_cell_m: float = 10.0,
                 void_cell_m: float | None = None, swath_cell_m: float = 2.0, overlap_classes: list[int] | None = None,
                 noise_classes: list[int] | None = None, swath_max_slope_pct: float = 10.0, swath_max_roughness_m: float = 0.05,
-                allow_unknown_crs: bool = False) -> dict[str, Any]:
+                allow_unknown_crs: bool = False, flight_azimuth_deg: dict[str, float] | None = None) -> dict[str, Any]:
     """Control de calidad de una entrega LiDAR tal como se entrega (H60): ¿la nube cumple lo que dice el contrato?
     - paths: un archivo, una lista o una carpeta de LAS/LAZ; se tratan como una sola entrega. Los archivos no se modifican
       y se leen por bloques (una entrega mayor que la RAM no se carga entera).
@@ -2705,14 +2705,16 @@ def qc_delivery(paths: list[str] | str, spec: dict[str, Any] | None = None, aoi:
       retornos, suelo (clase 2) y todos los puntos.
     - aoi: polígono del contrato (WKT o archivo). Sin él, el área es la huella con datos y los huecos exteriores no se
       pueden evaluar.
-    - Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos válidos. void_cell_m por defecto:
+    - Huecos: componentes conexas (8 vecinos) de celdas del área sin primeros retornos (sin withheld ni ruido; el solape sí
+      cuenta, porque son medidas de la otra franja). void_cell_m por defecto:
       max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m. void_exclusions: polígonos (WKT o archivos:
       agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
     - Desajuste entre franjas: en celdas (swath_cell_m) con exactamente dos franjas, un plano por franja con retornos únicos
       y ≥ 4 puntos, solo en celdas lisas (swath_max_slope_pct, swath_max_roughness_m). d = franja de PointSourceId
       menor − mayor. Con una sola franja, «no evaluable».
     - ANPS y regularidad por franja: primeros retornos en el 95 % central de la franja; ANPS = 1/√ANPD (celdas de 1 m);
-      regularidad = % de celdas de 2 × ANPS con al menos un punto.
+      regularidad = % de celdas de 2 × ANPS con al menos un punto. El eje de vuelo se estima del tiempo GPS (puede
+      sesgarse en teselas recortadas); flight_azimuth_deg = {PointSourceId: grados desde el norte} lo fija y se declara.
     - Retornos por pulso: indicador sin veredicto, porque el filtrado del proveedor y los sensores multihaz lo alteran.
     - spec: requisitos del contrato, todos opcionales: min_density_pts_m2 con density_basis OBLIGATORIA ('primeros_retornos',
       'suelo' o 'todos'), min_density_pass_pct (porcentaje de celdas que deben cumplir; sin él se evalúa la media),
@@ -2747,10 +2749,18 @@ def qc_delivery(paths: list[str] | str, spec: dict[str, Any] | None = None, aoi:
     out_json = new_output(files[0], "qc", ".json", name=f"{base}_qc" if base else None)
     j = progress.current()
     excl = [void_exclusions] if isinstance(void_exclusions, str) else list(void_exclusions or [])
+    az: dict[int, float] = {}
+    for k, v in (flight_azimuth_deg or {}).items():
+        try:
+            az[int(k)] = float(v)
+        except (TypeError, ValueError):
+            raise ToolError("flight_azimuth_deg debe ser {PointSourceId: grados desde el norte}.") from None
+        if not math.isfinite(az[int(k)]):
+            raise ToolError("flight_azimuth_deg: los grados deben ser números finitos.")
     res, outs = qc.run(files, out_json, chk, aoi, excl, density_cell_m, void_cell_m, swath_cell_m,
                        [12] if overlap_classes is None else list(overlap_classes),
                        [7, 18] if noise_classes is None else list(noise_classes), swath_max_slope_pct, swath_max_roughness_m,
-                       allow_unknown_crs, step=lambda label, pct: j.step(label, pct))
+                       allow_unknown_crs, step=lambda label, pct: j.step(label, pct), flight_azimuth_deg=az)
     for o in outs:
         j.output(o)
     log_job("qc_delivery", params, files, outs, result=res, started=started)

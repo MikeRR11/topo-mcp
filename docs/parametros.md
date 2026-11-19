@@ -606,14 +606,15 @@ Si un trabajo posterior actualizó el producto de forma registrada, la fila lo d
   - clase 0 y `PointSourceId` 0;
   - puntos fuera de la extensión de la cabecera, y si los puntos por retorno de la cabecera coinciden con los contados;
   - duplicados de posición (mismo X, Y, Z) y de posición y tiempo.
-- **Defectos que se informan sin detener la entrega:** cabecera que no coincide con los puntos, archivo sin CRS, ilegible o truncado. De un archivo truncado se usan los puntos legibles.
+- **Defectos que se informan sin detener la entrega:** cabecera que no coincide con los puntos, archivo sin CRS, ilegible o truncado. De un archivo truncado se usan los puntos legibles y se dice cuántos: en un LAS, los registros completos; en un LAZ, los bloques que se pueden descomprimir en secuencia hasta el primer fallo.
 - **Densidad**, por celda de `density_cell_m` (10 m por defecto), en tres lecturas que se informan siempre:
   - **primeros retornos:** `return_number == 1`, sin `withheld`, sin solape (bit `overlap` o `overlap_classes`, por defecto [12]) y sin ruido (`noise_classes`, por defecto [7, 18]);
   - **suelo:** puntos de clase 2, sin `withheld` ni solape;
   - **todos:** todos los puntos.
 
   Se informan también la media de primeros retornos sin excluir nada y los percentiles P05, P50 y P95. El solape infla la densidad si no se excluye: en una tesela de 1 km² con dos franjas, la media de primeros retornos pasa de 5,58 a 8,27 pts/m².
-- **Huecos:** componentes conexas (8 vecinos) de celdas del área sin ningún primer retorno válido.
+- **Huecos:** componentes conexas (8 vecinos) de celdas del área sin ningún primer retorno que no sea `withheld` ni ruido.
+  - **El solape sí cuenta** (bit `overlap` o `overlap_classes`): son medidas reales de la otra franja, y una zona que una franja no cubre y la otra sí no es un hueco. Solo la densidad excluye el solape, para no inflarla.
   - La celda es `void_cell_m`; por defecto, max(1 m, 2/√densidad media), redondeado hacia arriba a múltiplos de 0,5 m.
   - **El área** es el `aoi` del contrato (celdas con el centro dentro). Sin `aoi`, es la huella con datos con sus agujeros interiores rellenos: solo cuentan los huecos rodeados de datos, y lo que conecta con el borde de la huella no se puede evaluar. El resultado lo dice, y la cobertura se rotula como relativa a esa huella.
   - **`void_exclusions`:** polígonos (agua, zonas pactadas) que no cuentan como hueco; se declaran su número y su área.
@@ -623,7 +624,10 @@ Si un trabajo posterior actualizó el producto de forma registrada, la fila lo d
   - **solo en celdas lisas:** la mayor pendiente de los dos planos menor que `swath_max_slope_pct` (10 %) y la mayor desviación típica de sus residuos menor que `swath_max_roughness_m` (0,05 m). Sin ese filtro, la vegetación produce desajustes falsos de metros;
   - por par de franjas: media, RMSD, P95 de |d| y la tendencia (un plano de d, en m por cada 100 m, con su componente transversal al vuelo);
   - con una sola franja, o sin celdas lisas, **«no evaluable»**, nunca «cumple».
-- **ANPS y regularidad por franja:** primeros retornos sin ruido ni `withheld`, en el 95 % central de la coordenada transversal. El eje de vuelo sale del ajuste lineal de x e y contra el tiempo GPS. ANPD = puntos / área ocupada en celdas de 1 m; ANPS = 1/√ANPD. La regularidad es el % de celdas de 2 × ANPS con al menos un punto; una banda vacía a lo largo de la franja cuenta.
+- **ANPS y regularidad por franja:** primeros retornos sin ruido ni `withheld`, en el 95 % central de la coordenada transversal. ANPD = puntos / área ocupada en celdas de 1 m; ANPS = 1/√ANPD. La regularidad es el % de celdas de 2 × ANPS con al menos un punto; una banda vacía a lo largo de la franja cuenta.
+  - **Eje de vuelo:** se estima del ajuste lineal de x e y contra el tiempo GPS, y el resultado da su azimut (`azimut_vuelo_deg`, grados desde el norte en el sentido del vuelo).
+  - **La estimación puede sesgarse en teselas recortadas:** si la tesela corta la franja en diagonal, el tiempo no recorre la franja de forma uniforme. En una tesela de prueba, una franja cuyo borde corre a unos 5° del norte salió a 16°. El resultado lo avisa.
+  - Con `flight_azimuth_deg` = {PointSourceId: grados} se fija el eje de las franjas que se conocen (del plan de vuelo); el resultado dice de dónde sale cada eje. Se usa también en la componente transversal de la tendencia entre franjas.
 - **Retornos por pulso:** grupos (franja, tiempo GPS): pulsos, completos, con retornos que faltan, repetidos o con `number_of_returns` distinto. **Es un indicador, nunca un veredicto:** el filtrado del proveedor y los sensores multihaz lo alteran, y una entrega válida puede tener muchos incompletos.
 
 ### Cómo se escribe la `spec`

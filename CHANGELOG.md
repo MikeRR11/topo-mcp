@@ -13,7 +13,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Densidad en tres lecturas (primeros retornos sin solape ni ruido, suelo y todos) y huecos de 8 vecinos dentro del área del contrato, con exclusiones.
   - Desajuste entre franjas por planos en celdas lisas, ANPS y regularidad por franja, y retornos por pulso como indicador sin veredicto.
   - Veredicto por requisito: CUMPLE, NO CUMPLE o NO EVALUABLE. Sin umbrales por defecto: sin la `spec` del contrato, solo mide. Lo no evaluable nunca cuenta como cumplido, y la densidad exige declarar su base.
-  - En una tesela PNOA de 12,7 millones de puntos: 21,5 s y 1,0 GB. Una entrega de cuatro archivos da el mismo resultado que el archivo único.
+  - Los huecos cuentan el solape: una zona cubierta solo por la otra franja no es un hueco. De un archivo truncado se leen los puntos legibles (registros completos en LAS, bloques completos en LAZ). El eje de vuelo de cada franja da su azimut, avisa de que se estima del tiempo GPS y se puede fijar con `flight_azimuth_deg`.
+  - En una tesela PNOA de 12,7 millones de puntos: unos 20 s y 1,0 GB. Una entrega de cuatro archivos da el mismo resultado que el archivo único.
 - **Informe técnico de entrega desde `jobs.jsonl` (H53).**
   - **Registro apto para informe.** Cada entrada añade `job_id` (creado al empezar el trabajo), `parent_id` (la herramienta compuesta que la llamó, también en los procesos hijos de `process_batch`), `version`, `inputs_meta` (tamaño y `mtime_ns`) y `outputs_meta` (tamaño y sha256). Las claves anteriores no cambian.
   - **Corregido:** escrituras simultáneas de varios procesos mezclaban líneas de `jobs.jsonl` (prueba con 6 procesos y entradas de 20 KB: 178 de 900 líneas corruptas). Ahora cada línea se escribe entera, con un bloqueo entre procesos: 0 corruptas.

@@ -9,8 +9,9 @@ Definiciones:
   withheld ni solape) y todos los puntos. La spec debe decir cuál exige (density_basis).
 - Área: el aoi (celdas con el centro dentro) o, sin aoi, la huella con datos con sus agujeros interiores rellenos; lo que
   conecta con el exterior de la huella no se evalúa.
-- Hueco: componente conexa (8 vecinos) de celdas del área sin ningún primer retorno válido. Las void_exclusions (agua,
-  zonas pactadas) salen del área y se declaran.
+- Hueco: componente conexa (8 vecinos) de celdas del área sin ningún primer retorno que no sea withheld ni ruido; el
+  solape (bit overlap u overlap_classes) cuenta, porque son medidas reales de la otra franja (solo la densidad lo excluye).
+  Las void_exclusions (agua, zonas pactadas) salen del área y se declaran.
 - Desajuste entre franjas: en cada celda con exactamente dos franjas (PointSourceId), un plano por mínimos cuadrados por
   franja con retornos únicos, sin ruido ni withheld, overlap_classes incluidas y ≥ 4 puntos por franja, evaluado en el
   centro de la celda. d = franja de PointSourceId menor − mayor. Celda lisa: la mayor pendiente de los dos planos <
@@ -28,9 +29,11 @@ grupo se resuelve por separado.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import shutil
+import struct
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -52,6 +55,8 @@ SPEC_KEYS = ("min_density_pts_m2", "density_basis", "min_density_pass_pct", "max
 EXTERIOR_NOTE = ("sin aoi, el área es la huella con datos: los huecos exteriores (lo que conecta con el borde de la huella) "
                  "no se pueden evaluar")
 PULSE_NOTE = "indicador sin veredicto: el filtrado del proveedor y los sensores multihaz alteran los retornos por pulso"
+AXIS_EST = "eje estimado del tiempo GPS; puede sesgarse en teselas recortadas"
+AXIS_USER = "indicado por el usuario (flight_azimuth_deg)"
 _MOMENTS = ("n", "sx", "sy", "sz", "sxx", "sxy", "syy", "sxz", "syz", "szz")
 _REC = np.dtype([("k", "i8")] + [(m, "f8") for m in _MOMENTS])
 _PULSE = np.dtype([("t", "f8"), ("s", "u2"), ("r", "u1"), ("n", "u1")])
@@ -118,19 +123,129 @@ def _version(v: Any) -> tuple[int, int]:
 
 # ------------------------------------------------------------------------------------------------- lectura
 
-def _chunks(path: Path, limit: int | None = None) -> Iterator[Any]:
-    """Bloques de puntos del archivo; con limit, solo los primeros limit puntos."""
-    done = 0
+class _PatchedLaz(io.RawIOBase):
+    """El LAZ truncado tal cual, pero con el puntero a la tabla de bloques apuntando a una tabla vacía añadida al final (sin
+    copiar el archivo ni modificarlo): con bloques de tamaño fijo, lazrs puede descomprimir en secuencia sin la tabla."""
+
+    def __init__(self, path: Path, off: int):
+        self.f = open(path, "rb")
+        self.size = path.stat().st_size
+        self.off = off
+        self.patch = struct.pack("<q", self.size)
+        self.tail = struct.pack("<II", 0, 0)
+        self.pos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, pos: int, whence: int = 0) -> int:
+        base = {0: 0, 1: self.pos, 2: self.size + len(self.tail)}[whence]
+        self.pos = base + pos
+        return self.pos
+
+    def readinto(self, b: Any) -> int:
+        total = self.size + len(self.tail)
+        if self.pos >= total:
+            return 0
+        n = min(len(b), total - self.pos)
+        out = bytearray(n)
+        if self.pos < self.size:
+            self.f.seek(self.pos)
+            data = self.f.read(min(n, self.size - self.pos))
+            out[:len(data)] = data
+        if self.pos + n > self.size:
+            s, t0 = max(0, self.size - self.pos), max(0, self.pos - self.size)
+            out[s:n] = self.tail[t0:t0 + n - s]
+        for i in range(8):
+            q = self.off + i - self.pos
+            if 0 <= q < n:
+                out[q] = self.patch[i]
+        b[:n] = out
+        self.pos += n
+        return n
+
+    def close(self) -> None:
+        self.f.close()
+        super().close()
+
+
+def _salvage(path: Path, skip: int) -> Iterator[Any]:
+    """O1: los puntos legibles de un archivo que no se pudo leer entero. LAS: los registros completos; LAZ: descompresión
+    secuencial en bloques pequeños hasta el primer fallo. Empieza tras los skip puntos ya leídos."""
     with laspy.open(path) as f:
-        for ch in f.chunk_iterator(CHUNK):
-            if limit is not None and done + len(ch) > limit:
-                ch = ch[:limit - done]
-            if len(ch) == 0:
+        h = f.header
+    pf, n_hdr, off, size = h.point_format, int(h.point_count), int(h.offset_to_point_data), h.point_format.size
+    compressed = bool(getattr(h, "are_points_compressed", path.suffix.lower() == ".laz"))
+    if not compressed:
+        n = min(n_hdr, (path.stat().st_size - off) // size)
+        with open(path, "rb") as fh:
+            for a in range(skip, n, CHUNK):
+                k = min(CHUNK, n - a)
+                fh.seek(off + a * size)
+                arr = np.frombuffer(bytearray(fh.read(k * size)), dtype=pf.dtype())
+                yield laspy.ScaleAwarePointRecord(arr, pf, h.scales, h.offsets)
+        return
+    import lazrs
+    vlr = next((v for v in h.vlrs if getattr(v, "record_id", None) == 22204), None)
+    if vlr is None:
+        return
+    src = _PatchedLaz(path, off)
+    try:
+        src.seek(off)
+        dec = lazrs.LasZipDecompressor(src, vlr.record_data)
+        got, block = 0, 10_000
+        while got < n_hdr:
+            k = min(block, n_hdr - got)
+            out = bytearray(size * k)
+            try:
+                dec.decompress_many(out)
+            except Exception:  # noqa: BLE001 - el primer bloque dañado: ahí termina lo legible
                 return
-            done += len(ch)
-            yield ch
-            if limit is not None and done >= limit:
-                return
+            arr = np.frombuffer(out, dtype=pf.dtype())
+            if got + k > skip:
+                yield laspy.ScaleAwarePointRecord(arr[max(0, skip - got):], pf, h.scales, h.offsets)
+            got += k
+    finally:
+        src.close()
+
+
+def _chunks(path: Path, limit: int | None = None) -> Iterator[Any]:
+    """Bloques de puntos del archivo; con limit, solo los primeros limit puntos. Si el archivo no se puede leer entero, da
+    los puntos legibles (O1) y después relanza el error, para que quien lo llama declare el defecto."""
+    done = 0
+
+    def clip(ch: Any) -> Any:
+        return ch[:limit - done] if limit is not None and done + len(ch) > limit else ch
+
+    err: Exception | None = None
+    try:
+        with laspy.open(path) as f:
+            for ch in f.chunk_iterator(CHUNK):
+                ch = clip(ch)
+                if len(ch) == 0:
+                    return
+                done += len(ch)
+                yield ch
+                if limit is not None and done >= limit:
+                    return
+        return
+    except Exception as e:  # noqa: BLE001 - se recupera lo legible y se relanza
+        err = e
+    for ch in _salvage(path, done):
+        ch = clip(ch)
+        if len(ch) == 0:
+            break
+        done += len(ch)
+        yield ch
+        if limit is not None and done >= limit:
+            return
+    raise err
 
 
 def _fields(ch: Any) -> dict[str, Any]:
@@ -411,7 +526,12 @@ def _swath_points(fp: Path, block: int = 4_000_000) -> Iterator[np.ndarray]:
             yield a
 
 
-def _regularity(fp: Path, axis: tuple[float, float] | None, psid: int) -> dict[str, Any]:
+def azimuth(ax: tuple[float, float]) -> float:
+    """Azimut (grados desde el norte, en sentido horario, 0 a 360) de un vector (este, norte)."""
+    return math.degrees(math.atan2(ax[0], ax[1])) % 360.0
+
+
+def _regularity(fp: Path, axis: tuple[float, float] | None, psid: int, source: str = AXIS_EST) -> dict[str, Any]:
     """ANPD, ANPS y regularidad de una franja, en su marco de vuelo (u a lo largo, v transversal), desde sus primeros
     retornos."""
     out: dict[str, Any] = {"franja": psid, "evaluable": False}
@@ -469,7 +589,8 @@ def _regularity(fp: Path, axis: tuple[float, float] | None, psid: int) -> dict[s
     last = np.rint(np.interp(cols, has, nu2 - 1 - reg[::-1, :][:, has].argmax(axis=0)))
     domain = int((last - first + 1).sum())
     return {"franja": psid, "evaluable": True, "n_puntos_centro": nq, "anpd_pts_m2": anpd, "anps_m": anps, "celda_regularidad_m": c2,
-            "regularidad_pct": 100 * int(reg.sum()) / domain, "eje_vuelo": [ux, uy], "ancho_centro_util_m": vb - va, "motivo": ""}
+            "regularidad_pct": 100 * int(reg.sum()) / domain, "eje_vuelo": [ux, uy], "azimut_vuelo_deg": azimuth((ux, uy)),
+            "eje_origen": source, "ancho_centro_util_m": vb - va, "motivo": ""}
 
 
 # ------------------------------------------------------------------------------------------------- franjas
@@ -807,9 +928,18 @@ def _check_unknown_crs_near(inv: list[dict[str, Any]]) -> None:
 def run(files: list[Path], out_json: Path, spec: dict[str, Any] | None, aoi: str | None, void_exclusions: list[str] | None,
         density_cell_m: float, void_cell_m: float | None, swath_cell_m: float, overlap_classes: list[int], noise_classes: list[int],
         swath_max_slope_pct: float, swath_max_roughness_m: float, allow_unknown_crs: bool,
-        step: Callable[[str, float], None] = lambda *_: None) -> tuple[dict[str, Any], list[Path]]:
+        step: Callable[[str, float], None] = lambda *_: None,
+        flight_azimuth_deg: dict[int, float] | None = None) -> tuple[dict[str, Any], list[Path]]:
     from . import pdal_engine as eng
     warns: list[str] = []
+    user_az = {int(k): float(v) for k, v in (flight_azimuth_deg or {}).items()}
+
+    def flight(k: int) -> tuple[tuple[float, float] | None, str]:
+        """O3: el eje de vuelo de una franja: el indicado por el usuario o el estimado del tiempo GPS."""
+        if k in user_az:
+            a = math.radians(user_az[k])
+            return (math.sin(a), math.cos(a)), AXIS_USER
+        return axis.direction(k), AXIS_EST
     ov_cls, noise = np.asarray(overlap_classes, np.uint8), np.asarray(noise_classes, np.uint8)
 
     # --- primera pasada: inventario, cuentas de densidad y eje de vuelo
@@ -911,7 +1041,8 @@ def run(files: list[Path], out_json: Path, spec: dict[str, Any] | None, aoi: str
                 ix = np.clip(np.floor(a["x"] / vc).astype(np.int64) - vi0, 0, vnx - 1)
                 iy = np.clip(np.floor(a["y"] / vc).astype(np.int64) - vj0, 0, vny - 1)
                 v_any[iy[ok], ix[ok]] = True
-                m = (a["rn"] == 1) & ok & ~a["ov"] & ~np.isin(a["cls"], ov_cls) & ~is_noise
+                # O2: el solape cuenta para los huecos (son medidas reales de la otra franja); solo la densidad lo excluye
+                m = (a["rn"] == 1) & ok & ~is_noise
                 v_valid[iy[m], ix[m]] = True
                 # duplicados, dentro de cada archivo
                 t = a["t"] if a["t"] is not None else np.zeros(len(a["x"]))
@@ -1036,7 +1167,8 @@ def run(files: list[Path], out_json: Path, spec: dict[str, Any] | None, aoi: str
         regularidad = []
         for fb in sorted(tmp.glob("f*.bin"), key=lambda q: int(q.stem[1:])):
             k = int(fb.stem[1:])
-            regularidad.append(_regularity(fb, axis.direction(k), k))
+            ax, src = flight(k)
+            regularidad.append(_regularity(fb, ax, k, src))
             fb.unlink()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1051,7 +1183,7 @@ def run(files: list[Path], out_json: Path, spec: dict[str, Any] | None, aoi: str
         por_par = []
         for (pa, pb), v in sorted(pairs.items()):
             xy, dd = np.concatenate([a for a, _ in v]), np.concatenate([b for _, b in v])
-            ua, ub = axis.direction(pa), axis.direction(pb)
+            ua, ub = flight(pa)[0], flight(pb)[0]
             ax = None
             if ua is not None and ub is not None:
                 sg = 1.0 if ua[0] * ub[0] + ua[1] * ub[1] >= 0 else -1.0
@@ -1067,6 +1199,14 @@ def run(files: list[Path], out_json: Path, spec: dict[str, Any] | None, aoi: str
                "ninguna celda con dos franjas es lisa con los filtros indicados")
         franjas.update(evaluable=False, estado="no evaluable", motivo=why)
         warns.append(f"Desajuste entre franjas no evaluable: {why}.")
+
+    # --- eje de vuelo: estimado o indicado
+    est = [r["franja"] for r in regularidad if r.get("eje_origen") == AXIS_EST]
+    if est:
+        warns.append(f"Franjas {est}: {AXIS_EST}. Se puede fijar con flight_azimuth_deg.")
+    unknown_az = sorted(set(user_az) - set(psids))
+    if unknown_az:
+        warns.append(f"flight_azimuth_deg nombra franjas que no están en la entrega: {unknown_az}.")
 
     # --- resultado
     step("Veredicto", 0.95)
