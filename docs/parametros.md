@@ -652,7 +652,87 @@ Ejemplo: `{"min_density_pts_m2": 5, "density_basis": "primeros_retornos", "min_d
 
 **Salidas** en `topo_out`: `*_qc.json` (todo, con el inventario completo), `*_qc.txt` (resumen legible), `*_qc_archivos.csv`, `*_qc_densidad.tif`, `*_qc_huecos.gpkg` y `*_qc_franjas.tif` (d en las celdas lisas), con el CRS de la entrega. `make_report` incluye el control con sus veredictos y avisos.
 
-**Lo que no hace:** validación cruzada del MDT (paso 2); exactitud absoluta (`check_accuracy`); exactitud de la clasificación; ajuste o corrección de franjas; desajuste horizontal entre franjas; precisión en superficies lisas elegidas; umbrales normativos.
+**Lo que no hace:** validación cruzada del MDT (eso es `cross_validate_dtm`, sección 14); exactitud absoluta (`check_accuracy`); exactitud de la clasificación; ajuste o corrección de franjas; desajuste horizontal entre franjas; precisión en superficies lisas elegidas; umbrales normativos.
+
+## 14. Validación cruzada del MDT por bloques (`cross_validate_dtm`)
+
+`*_confianza.tif` dice a qué distancia del suelo medido está cada celda del MDT, pero no cuánto error cabe esperar ahí. `cross_validate_dtm` lo mide con los datos de la propia entrega:
+- retiene una parte de los puntos de suelo;
+- rehace el MDT con los que quedan;
+- compara ese MDT con cada punto retenido.
+
+Así el informe puede decir, por ejemplo: «el 2 % del área está a más de 5 m del suelo, y ahí el error de predicción medido es de 45 a 48 cm».
+
+**Qué es y qué no es.** Es el **error de predicción del MDT frente a puntos de suelo retenidos: incluye el ruido de los propios puntos; no es exactitud absoluta**. La exactitud absoluta se mide con `check_accuracy` y puntos de control. Un sesgo común a todos los puntos, como un error de datum o un desplazamiento del vuelo, no se ve aquí. **No hay veredicto ni umbral.**
+
+### Qué se calcula
+
+- **Entrada**, como en `qc_delivery`: un archivo, varios adyacentes o una carpeta (`paths`), y un `aoi` opcional (WKT o archivo). Se usan los puntos de clase 2 que no son `withheld` (dentro del `aoi`), leídos por bloques.
+  - Si hay suelo `withheld`, se excluye y se avisa. `create_surface` sí lo triangula, así que en ese caso este MDT no es el suyo al bit.
+- **La misma cadena que el producto:** `tin_points`, `filters.delaunay` y `filters.faceraster` en la rejilla anclada de `resolution` (0,5 m), con la huella de los datos. Es lo que entrega `create_surface(kind="dtm", method="tin", fill_gaps=False, gap_control=False)`: sin retener nada, el MDT es idéntico al bit.
+  - **La huella se calcula siempre con la entrega completa.** Retener puntos simula un vacío de suelo dentro de la entrega, no un borde nuevo.
+  - La predicción en cada punto es la bilineal de `check_accuracy`. Si a uno de los cuatro centros de celda vecinos le falta dato (en el borde del MDT), se toma la celda más cercana, igual que allí.
+  - **No se aplican el control de huecos ni las líneas de quiebre.** `tin_max_edge_m` funciona como en `create_surface`. Solo `method="tin"`: otro método, o `breaklines`, es un error.
+- **Retención:**
+  - **al azar**, siempre, como referencia, rotulada **«optimista: casi no mide lejos de los datos»**. En una tesela PNOA, el 94 % de los puntos retenidos al azar queda a menos de 0,5 m del suelo conservado.
+  - **por bloques** cuadrados de lado B (`block_sizes_m`, por defecto [5, 10, 20, 40]). Cada B debe ser múltiplo de la resolución, y los bloques se anclan a múltiplos de B: el bloque (i, j) = (floor(X/B), floor(Y/B)), con X e Y leídas del archivo, cae en la rejilla anclada del MDT.
+  - Cada punto (al azar) o cada bloque se retiene con probabilidad `holdout_fraction` (0,10; 0 < f ≤ 0,5), con todos sus puntos de suelo.
+  - Se hacen `repeats` repeticiones (3). La elección es un hash de (bloque o punto, `seed`, repetición, B): con la misma `seed` el JSON es idéntico al byte, sea cual sea la extensión leída; con otra, cambia.
+- **e = MDT − punto:** positivo cuando el MDT queda por encima. **d** es la distancia horizontal de cada punto retenido al punto de suelo **conservado** más cercano, no a todos.
+- **Puntos sin predicción:** los que caen fuera de la triangulación, en un triángulo excluido por `tin_max_edge_m` o en una celda sin dato. Se cuentan aparte, nunca se descartan en silencio: retenidos = con predicción + sin predicción.
+  - La rejilla anclada cubre [mínimo, máximo) en X; los puntos justo en el máximo de X o en el mínimo de Y quedan fuera del ráster, como en `create_surface`, y salen sin predicción.
+
+### Resultado
+
+Por configuración (azar y cada B):
+- retenidos, con predicción, sin predicción y bloques retenidos;
+- RMSE, sesgo, mediana y P95 de |e|, todo con los puntos de las repeticiones juntos;
+- P50 y máximo de d;
+- el RMSE y el sesgo de cada repetición, con su mínimo, su máximo y el CV del RMSE (desviación típica muestral / media);
+- la lista de bloques retenidos (i, j) de cada repetición, solo en el JSON, para que cualquiera pueda rehacer la máscara con su propia cadena.
+
+**Tabla por distancia** (JSON y `*_xval_tabla.csv`): intervalos fijos [0, 0,5, 1, 2, 3, 5, 7,5, 10, 15, 20, 30, ∞) m. Para cada uno: n con predicción, sin predicción, y RMSE y sesgo **solo con n ≥ 30**. Con menos, «insuficiente», no una cifra.
+
+**Área del MDT por distancia:** con todos los puntos de suelo, la fracción del área (el `aoi`, o la huella sin él) con MDT en cada intervalo. Es la misma magnitud que la banda 1 de `*_confianza.tif`: la distancia de cada celda a la celda con suelo más cercana.
+
+**Cómo leerlo junto a `*_confianza.tif`.** La banda 1 de la confianza dice dónde está cada celda en la tabla de distancias. El área por distancia dice cuánto pesa cada intervalo, y la tabla dice cuánto se equivoca el MDT en ese intervalo. **No existe un modelo universal de error por distancia:** a la misma distancia, el error depende del tamaño del vacío. En PNOA, de 3 a 5 m el RMSE va de 26,8 cm con bloques de 10 m a 44,9 cm con bloques de 40 m. Por eso la tabla se lee por tamaño de bloque, y se cita el B que se parece a los vacíos reales: los de `*_huecos.gpkg` o los de `analyze_gaps`.
+
+### Estabilidad entre repeticiones
+
+Con bloques grandes en áreas pequeñas hay pocos bloques por repetición, y la cifra varía mucho de un sorteo a otro. En una ventana de 600 × 600 m de PNOA, con bloques de 40 m y 16 sorteos, el RMSE fue de 50 a 134 cm, con un CV del 32 % y un sesgo de −30 a +20 cm. Una sola repetición no basta para citarlo.
+
+La herramienta avisa **«estimación inestable»** si alguna repetición retiene menos de 30 bloques o si la razón máx./mín. del RMSE entre repeticiones supera 1,5. **Los dos umbrales son una elección de la dirección técnica, no una norma**, y el JSON los declara. Con el aviso, conviene:
+- subir `repeats`, o usar un área mayor, antes de citar la cifra;
+- preferir la mediana y el P95 de |e|, más estables que el RMSE.
+
+### Ejemplo medido (PNOA, tesela de 1 km², calibración)
+
+Valores por defecto. La ventana se pidió con `aoi`. Las cifras son informativas, no un criterio de aprobación.
+
+| Configuración | Ventana 600 × 600 m: RMSE (repeticiones) | Tesela completa: RMSE (repeticiones) |
+|---|---|---|
+| Azar (optimista) | 6,35 cm (6,18–6,64) | 7,32 cm (6,97–7,66) |
+| Bloques de 5 m | 14,81 cm (12,41–17,45) | 16,15 cm (15,54–17,08) |
+| Bloques de 10 m | 18,74 cm (18,45–19,09) | 23,13 cm (21,65–25,27) |
+| Bloques de 20 m | 38,99 cm (37,40–41,83) | 43,13 cm (42,86–43,44) |
+| Bloques de 40 m | 89,26 cm (63,19–123,65), **estimación inestable** | 87,56 cm (74,99–102,09) |
+
+La tesela completa (2,6 millones de puntos de suelo) tardó 82 s, con 1,3 GB de memoria pico.
+
+**Salidas** en `topo_out`:
+- `*_xval.json`: todo, con la declaración de resolución, bloques, fracción, semilla, repeticiones y rótulos, y las listas de bloques;
+- `*_xval_tabla.csv`: configuración × intervalo, con la fracción del área;
+- `*_xval_rmse.png`: RMSE frente a distancia, con una curva por B y la de azar punteada.
+
+`make_report` incluye un resumen por configuración.
+
+**Lo que no hace:**
+- otros métodos (IDW, media, mínimo) ni líneas de quiebre;
+- la política de enmascarado de huecos;
+- un ráster de «error esperado» por celda: la distancia sola no lo sostiene;
+- un veredicto contra un umbral de contrato;
+- la exactitud absoluta o la horizontal;
+- MDS y CHM.
 
 ## Resumen rápido
 
@@ -672,5 +752,6 @@ Ejemplo: `{"min_density_pts_m2": 5, "density_basis": "primeros_retornos", "min_d
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
+| Cuánto error cabe esperar en las zonas lejos del suelo medido | `cross_validate_dtm`, leído por tamaño de bloque junto a `*_confianza.tif`; subir `repeats` si avisa «estimación inestable» (sección 14) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

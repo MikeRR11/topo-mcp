@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **31 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **32 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`suggest_profile`](#suggest_profile)
 
 ## Inspección
 
@@ -771,6 +771,49 @@ Entrega JSON, CSV por punto e informe de texto con la frase de la §7.15.1.
 | `confidence` | texto (opcional) | `auto` |
 | `dtm_crs` | texto (opcional) | — |
 | `exclude_ids` | objeto (opcional) | — |
+
+### `cross_validate_dtm`
+
+Validación cruzada del MDT por bloques (H60 paso 2): cuánto se equivoca el MDT según la distancia al suelo medido.
+*_confianza.tif da la distancia de cada celda al suelo; esto mide el error que cabe esperar a esa distancia, con los
+datos de la propia entrega. Error de predicción del MDT frente a puntos de suelo retenidos: incluye el ruido de los
+propios puntos; NO es exactitud absoluta (eso es check_accuracy con puntos de control): un sesgo común a todos los
+puntos (datum, desplazamiento del vuelo) no se ve.
+- paths: un archivo, una lista o una carpeta de LAS/LAZ adyacentes (como qc_delivery); aoi: polígono WKT o archivo.
+  Se usan los puntos de clase 2 que no son withheld (dentro del aoi), leídos por bloques.
+- Misma cadena que create_surface(kind='dtm', method='tin', fill_gaps=False, gap_control=False): tin_points,
+  filters.delaunay y filters.faceraster en la rejilla anclada de resolution, con la huella de los datos; sin retener
+  nada, ese MDT es idéntico al bit. La predicción es la bilineal de check_accuracy. No se aplican el control de huecos
+  ni las líneas de quiebre. tin_max_edge_m como en create_surface. Solo method='tin'; otro método o breaklines: error.
+- Retención: siempre al azar (referencia, «optimista: casi no mide lejos de los datos») y por bloques cuadrados de
+  lado B (block_sizes_m, por defecto [5, 10, 20, 40]; múltiplos de resolution) anclados a múltiplos de B. Cada punto
+  (al azar) o cada bloque se retiene con probabilidad holdout_fraction (0 < f ≤ 0,5), con todos sus puntos de suelo;
+  repeats repeticiones; con la misma seed el resultado es idéntico.
+- e = MDT − punto (positivo: el MDT queda arriba). d = distancia horizontal del punto retenido al punto de suelo
+  conservado más cercano. Un punto sin predicción (fuera de la triangulación, en un triángulo excluido por
+  tin_max_edge_m o en una celda sin dato) se cuenta aparte: retenidos = con predicción + sin predicción.
+- Por configuración: retenidos, con y sin predicción, bloques retenidos, RMSE, sesgo, mediana y P95 de |e|, P50 y
+  máximo de d, y mínimo y máximo de RMSE y sesgo entre repeticiones. Tabla por distancia, intervalos fijos
+  [0, 0,5, 1, 2, 3, 5, 7,5, 10, 15, 20, 30, ∞) m: n y RMSE solo con n ≥ 30 (con menos, «insuficiente»).
+- Área del MDT por distancia: fracción del área (aoi o huella) en cada intervalo, con todos los puntos de suelo; la
+  misma magnitud que la banda 1 de *_confianza.tif. El error a una distancia depende del tamaño del vacío (un modelo
+  universal de error por distancia no existe): se lee por tamaño de bloque, junto a esa fracción de área.
+- Sin veredicto ni umbral. Salidas en topo_out: *_xval.json, *_xval_tabla.csv (configuración × intervalo) y
+  *_xval_rmse.png (RMSE frente a distancia; una curva por B y la de azar punteada).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `paths` | lista de texto o texto | **obligatorio** |
+| `aoi` | texto (opcional) | — |
+| `resolution` | número | `0.5` |
+| `block_sizes_m` | lista de número (opcional) | — |
+| `holdout_fraction` | número | `0.1` |
+| `repeats` | entero | `3` |
+| `seed` | entero | `0` |
+| `tin_max_edge_m` | número (opcional) | — |
+| `method` | texto | `tin` |
+| `breaklines` | texto (opcional) | — |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ### `make_report`
 

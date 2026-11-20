@@ -31,7 +31,7 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP); con `dxf_style='civil3d'`, el DXF va listo para Civil 3D (capas con color y grosor, bucles cerrados, rótulos de cota sobre las maestras, cabecera métrica), verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas) y sin probar todavía en Civil 3D; superficie TIN en LandXML 1.2 (`export_surface`, o `surface_format='landxml'` en `process_terrain`), simplificada con tolerancia vertical garantizada en todo punto (0,05 m por defecto) y con el contorno y los huecos del MDT, verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D; perfiles longitudinales; eje con abscisado (K0+000), perfil y secciones transversales (`cross_sections`: CSV, GPKG y DXF con la planta y las secciones, sin probar todavía en Civil 3D); con rasante y sección típica, chaflanes, áreas de corte y relleno y volumen por áreas extremas, con su incertidumbre; volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada; con la σ de cada superficie, ± su incertidumbre, u y U95), diferencias entre superficies (con nivel de detección LoD95) |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-Hay 29 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
+Hay 32 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
 ## Principios
 
@@ -82,7 +82,7 @@ El flujo guiado recomendado, con los puntos en que el usuario decide, está en [
 | [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
 | [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
 | [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
-| [Referencia de herramientas](docs/herramientas.md) | Las 29 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Referencia de herramientas](docs/herramientas.md) | Las 32 herramientas con sus parámetros y valores por defecto (generada desde el código) |
 | [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
 | [Cambios](CHANGELOG.md) | Historial de versiones |
 
@@ -280,7 +280,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [x] Informe técnico de entrega a partir de `jobs.jsonl` (`make_report`, H53): HTML de un solo archivo, imprimible en A4 y en PDF desde el navegador, con linaje, sistema de referencia, cadena con todos los avisos, exactitud, volúmenes con su base y estado de integridad de cada producto (sha256), más un manifiesto CSV; sin rutas personales. El registro lleva desde H53 `job_id`, `parent_id`, versión y huellas, y se escribe de forma segura entre procesos
 - [ ] PDF nativo del informe (necesita una biblioteca nueva en el entorno)
 - [x] Control de calidad de una entrega LiDAR frente a la especificación del contrato (`qc_delivery`, H60 paso 1): inventario y validez por archivo, densidad en tres lecturas, huecos, desajuste entre franjas en celdas lisas, ANPS y regularidad, retornos por pulso como indicador; veredicto CUMPLE / NO CUMPLE / NO EVALUABLE por requisito, sin umbrales por defecto
-- [ ] Validación cruzada del MDT por bloques (H60 paso 2)
+- [x] Validación cruzada del MDT por bloques (`cross_validate_dtm`, H60 paso 2): error de predicción frente a puntos de suelo retenidos al azar (rotulado «optimista») y por bloques de 5 a 40 m, con la misma cadena que `create_surface`; tabla por distancia al suelo (n ≥ 30 o «insuficiente»), área del MDT por distancia (la magnitud de `*_confianza.tif`) y aviso de estimación inestable entre repeticiones; sin veredicto, no es exactitud absoluta
 - [x] Simplificación de vértices de las curvas (`simplify_tolerance_m` en `make_contours` y `process_terrain`, Douglas-Peucker sin contactos entre curvas) para reducir el tamaño del DXF y el GPKG
 - [ ] Suavizado y simplificación de un archivo de curvas existente (de otro software), sin MDT
 - [x] Etiquetas de cota y capas listas para Civil 3D en el DXF (`dxf_style='civil3d'` en `make_contours` y `process_terrain`, H49-2; verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas); sin probar todavía en Civil 3D)

@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Validación cruzada del MDT por bloques (`cross_validate_dtm`, H60 paso 2).** Mide cuánto se equivoca el MDT según la distancia al suelo medido, con los datos de la propia entrega.
+  - Retiene puntos de suelo (clase 2 sin `withheld`) al azar y por bloques cuadrados de 5, 10, 20 y 40 m anclados a la rejilla del MDT, con varias repeticiones y una semilla. Rehace el MDT con los conservados con la misma cadena que `create_surface` (sin retener nada, idéntico al bit) y compara la bilineal de `check_accuracy` con cada punto retenido.
+  - Por configuración: RMSE, sesgo, mediana y P95 de |e|, distancia al suelo conservado, puntos sin predicción contados aparte y la variación entre repeticiones (mínimo, máximo y CV). Tabla por intervalos de distancia, con cifra solo con n ≥ 30. Área del MDT por distancia, la misma magnitud que la banda 1 de `*_confianza.tif`.
+  - El JSON lista los bloques retenidos de cada repetición, para rehacer la máscara con otra cadena. Aviso «estimación inestable» con menos de 30 bloques por repetición o RMSE máx./mín. > 1,5; con bloques grandes en áreas pequeñas la cifra varía mucho (PNOA, 40 m, 16 sorteos: de 50 a 134 cm).
+  - La retención al azar se rotula «optimista». Sin veredicto, y no es exactitud absoluta. Solo MDT TIN.
+  - En una tesela PNOA de 1 km² (2,6 millones de puntos de suelo): 82 s y 1,3 GB.
 - **Control de calidad de una entrega LiDAR (`qc_delivery`, H60 paso 1).** Responde si la nube entregada cumple el contrato.
   - Inventario y validez por archivo: retornos incoherentes, clase 0, `PointSourceId` 0, puntos fuera de la extensión, duplicados y cabecera que no coincide. Los archivos ilegibles o truncados se informan sin detener la entrega.
   - Densidad en tres lecturas (primeros retornos sin solape ni ruido, suelo y todos) y huecos de 8 vecinos dentro del área del contrato, con exclusiones.

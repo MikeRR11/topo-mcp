@@ -162,6 +162,15 @@ Si la nube la entrega un proveedor, `qc_delivery` comprueba primero si cumple el
 
 > "Revisa la entrega de D:\obra\entrega con densidad mínima de 8 pts/m² en primeros retornos, el 95 % de las celdas, y el polígono del contrato."
 
+Después, `cross_validate_dtm` mide cuánto se equivoca el MDT según la distancia al suelo medido, con los datos de la propia entrega:
+- retiene puntos de suelo al azar y por bloques de 5 a 40 m;
+- rehace el MDT con los demás, con la misma cadena que `create_surface`;
+- da el error por intervalo de distancia y la fracción del área en cada uno.
+
+Es el complemento de `*_confianza.tif`: la confianza dice a qué distancia está cada celda, y esta tabla dice cuánto error cabe esperar a esa distancia. No es exactitud absoluta (eso es `check_accuracy`) y no da veredicto. Si avisa «estimación inestable», sube `repeats`. Ver la sección 14 de `parametros.md`.
+
+> "Haz la validación cruzada del MDT de D:\obra\entrega dentro del polígono del contrato, con 10 repeticiones."
+
 ## Último paso: el informe de entrega
 
 Cuando los productos están listos, `make_report` escribe el informe técnico de entrega a partir de ese registro. Es un HTML de un solo archivo que se imprime en A4 (y en PDF con «Imprimir → Guardar como PDF» del navegador). Va acompañado de un manifiesto CSV con la huella de cada producto.
