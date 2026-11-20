@@ -2794,7 +2794,10 @@ def cross_validate_dtm(paths: list[str] | str, aoi: str | None = None, resolutio
       máximo de d, y mínimo y máximo de RMSE y sesgo entre repeticiones. Tabla por distancia, intervalos fijos
       [0, 0,5, 1, 2, 3, 5, 7,5, 10, 15, 20, 30, ∞) m: n y RMSE solo con n ≥ 30 (con menos, «insuficiente»).
     - Área del MDT por distancia: fracción del área (aoi o huella) en cada intervalo, con todos los puntos de suelo; la
-      misma magnitud que la banda 1 de *_confianza.tif. El error a una distancia depende del tamaño del vacío (un modelo
+      misma magnitud que la banda 1 de *_confianza.tif, de centro de celda a centro de celda con suelo: toma valores
+      discretos (0, res, res·√2, 2·res…) y un valor justo en un límite cae en el intervalo superior (a 0,5 m, las vecinas
+      de una celda con suelo caen en [0,5, 1)). La d de la tabla de error es de punto a punto y continua; las dos pueden
+      diferir hasta res·√2/2. El error a una distancia depende del tamaño del vacío (un modelo
       universal de error por distancia no existe): se lee por tamaño de bloque, junto a esa fracción de área.
     - Sin veredicto ni umbral. Salidas en topo_out: *_xval.json, *_xval_tabla.csv (configuración × intervalo) y
       *_xval_rmse.png (RMSE frente a distancia; una curva por B y la de azar punteada)."""

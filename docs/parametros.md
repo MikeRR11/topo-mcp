@@ -693,9 +693,17 @@ Por configuración (azar y cada B):
 
 **Tabla por distancia** (JSON y `*_xval_tabla.csv`): intervalos fijos [0, 0,5, 1, 2, 3, 5, 7,5, 10, 15, 20, 30, ∞) m. Para cada uno: n con predicción, sin predicción, y RMSE y sesgo **solo con n ≥ 30**. Con menos, «insuficiente», no una cifra.
 
-**Área del MDT por distancia:** con todos los puntos de suelo, la fracción del área (el `aoi`, o la huella sin él) con MDT en cada intervalo. Es la misma magnitud que la banda 1 de `*_confianza.tif`: la distancia de cada celda a la celda con suelo más cercana.
+**Área del MDT por distancia:** con todos los puntos de suelo, la fracción del área (el `aoi`, o la huella sin él) con MDT en cada intervalo. Es la misma magnitud que la banda 1 de `*_confianza.tif`: la distancia de cada celda a la celda con suelo más cercana, medida **de centro de celda a centro de celda**.
+- Por eso toma valores discretos: 0, res, res·√2, 2·res…
+- Un valor justo en un límite cae en el intervalo superior. A 0,5 m, las celdas vecinas de una celda con suelo están a 0,5 m y caen en [0,5, 1), no en [0, 0,5). En la tesela PNOA completa: 46,4 % del área en 0–0,5 m (celdas con suelo) y 46,4 % en 0,5–1 m.
 
-**Cómo leerlo junto a `*_confianza.tif`.** La banda 1 de la confianza dice dónde está cada celda en la tabla de distancias. El área por distancia dice cuánto pesa cada intervalo, y la tabla dice cuánto se equivoca el MDT en ese intervalo. **No existe un modelo universal de error por distancia:** a la misma distancia, el error depende del tamaño del vacío. En PNOA, de 3 a 5 m el RMSE va de 26,8 cm con bloques de 10 m a 44,9 cm con bloques de 40 m. Por eso la tabla se lee por tamaño de bloque, y se cita el B que se parece a los vacíos reales: los de `*_huecos.gpkg` o los de `analyze_gaps`.
+**Cómo leerlo junto a `*_confianza.tif`.** La banda 1 de la confianza dice dónde está cada celda en la tabla de distancias. El área por distancia dice cuánto pesa cada intervalo, y la tabla dice cuánto se equivoca el MDT en ese intervalo.
+
+Las dos distancias no son exactamente la misma:
+- la d de la tabla de error es de punto a punto y continua;
+- la del área va de centro de celda a centro de celda, en saltos.
+
+Pueden diferir hasta res·√2/2 (0,35 m a 0,5 m), así que en los primeros intervalos (0–0,5 y 0,5–1 m) el área y el error se emparejan solo de forma aproximada. Desde 2–3 m, la diferencia es pequeña frente al ancho del intervalo. **No existe un modelo universal de error por distancia:** a la misma distancia, el error depende del tamaño del vacío. En PNOA, de 3 a 5 m el RMSE va de 26,8 cm con bloques de 10 m a 44,9 cm con bloques de 40 m. Por eso la tabla se lee por tamaño de bloque, y se cita el B que se parece a los vacíos reales: los de `*_huecos.gpkg` o los de `analyze_gaps`.
 
 ### Estabilidad entre repeticiones
 

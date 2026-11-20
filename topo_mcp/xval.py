@@ -60,7 +60,10 @@ MAX_RATIO = 1.5
 UNSTABLE = "estimación inestable"
 UNSTABLE_HINT = "Sube repeats (o usa un área mayor) antes de citar esta cifra; la mediana y el P95 de |e| son más estables."
 AREA = ("fracción del área del MDT (con todos los puntos de suelo) por distancia al suelo; la misma magnitud que la "
-        "banda 1 de *_confianza.tif")
+        "banda 1 de *_confianza.tif: de centro de celda a centro de celda con suelo, en saltos discretos (0, res, "
+        "res·√2, 2·res…); un valor justo en un límite cae en el intervalo superior (a 0,5 m, las vecinas de una celda "
+        "con suelo caen en [0,5, 1)). La d de la tabla de error es de punto a punto y continua: las dos pueden diferir "
+        "hasta res·√2/2")
 
 _GOLD = np.uint64(0x9E3779B97F4A7C15)
 _M1, _M2 = np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB)
