@@ -75,6 +75,9 @@ SUMMARY: dict[str, tuple[str, ...]] = {
                     "huecos.cobertura_relativa_a", "huecos.excluidos", "franjas.estado",
                     "franjas.n_celdas_lisas", "franjas.media_m", "franjas.rmsd_m", "franjas.p95_abs_m", "franjas.motivo",
                     "regularidad", "retornos_por_pulso"),
+    "cross_validate_dtm": ("rotulo", "entrega.puntos_suelo", "entrega.area", "entrega.area_m2", "declaracion.resolucion_m",
+                           "declaracion.tamanos_bloque_m", "declaracion.fraccion_retenida", "declaracion.repeticiones",
+                           "declaracion.semilla", "declaracion.no_aplicado", "resumen", "area_por_distancia"),
 }
 
 

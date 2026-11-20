@@ -2768,6 +2768,86 @@ def qc_delivery(paths: list[str] | str, spec: dict[str, Any] | None = None, aoi:
 
 
 @tool()
+def cross_validate_dtm(paths: list[str] | str, aoi: str | None = None, resolution: float = 0.5,
+                       block_sizes_m: list[float] | None = None, holdout_fraction: float = 0.10, repeats: int = 3,
+                       seed: int = 0, tin_max_edge_m: float | None = None, method: str = "tin",
+                       breaklines: str | None = None, allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Validación cruzada del MDT por bloques (H60 paso 2): cuánto se equivoca el MDT según la distancia al suelo medido.
+    *_confianza.tif da la distancia de cada celda al suelo; esto mide el error que cabe esperar a esa distancia, con los
+    datos de la propia entrega. Error de predicción del MDT frente a puntos de suelo retenidos: incluye el ruido de los
+    propios puntos; NO es exactitud absoluta (eso es check_accuracy con puntos de control): un sesgo común a todos los
+    puntos (datum, desplazamiento del vuelo) no se ve.
+    - paths: un archivo, una lista o una carpeta de LAS/LAZ adyacentes (como qc_delivery); aoi: polígono WKT o archivo.
+      Se usan los puntos de clase 2 que no son withheld (dentro del aoi), leídos por bloques.
+    - Misma cadena que create_surface(kind='dtm', method='tin', fill_gaps=False, gap_control=False): tin_points,
+      filters.delaunay y filters.faceraster en la rejilla anclada de resolution, con la huella de los datos; sin retener
+      nada, ese MDT es idéntico al bit. La predicción es la bilineal de check_accuracy. No se aplican el control de huecos
+      ni las líneas de quiebre. tin_max_edge_m como en create_surface. Solo method='tin'; otro método o breaklines: error.
+    - Retención: siempre al azar (referencia, «optimista: casi no mide lejos de los datos») y por bloques cuadrados de
+      lado B (block_sizes_m, por defecto [5, 10, 20, 40]; múltiplos de resolution) anclados a múltiplos de B. Cada punto
+      (al azar) o cada bloque se retiene con probabilidad holdout_fraction (0 < f ≤ 0,5), con todos sus puntos de suelo;
+      repeats repeticiones; con la misma seed el resultado es idéntico.
+    - e = MDT − punto (positivo: el MDT queda arriba). d = distancia horizontal del punto retenido al punto de suelo
+      conservado más cercano. Un punto sin predicción (fuera de la triangulación, en un triángulo excluido por
+      tin_max_edge_m o en una celda sin dato) se cuenta aparte: retenidos = con predicción + sin predicción.
+    - Por configuración: retenidos, con y sin predicción, bloques retenidos, RMSE, sesgo, mediana y P95 de |e|, P50 y
+      máximo de d, y mínimo y máximo de RMSE y sesgo entre repeticiones. Tabla por distancia, intervalos fijos
+      [0, 0,5, 1, 2, 3, 5, 7,5, 10, 15, 20, 30, ∞) m: n y RMSE solo con n ≥ 30 (con menos, «insuficiente»).
+    - Área del MDT por distancia: fracción del área (aoi o huella) en cada intervalo, con todos los puntos de suelo; la
+      misma magnitud que la banda 1 de *_confianza.tif. El error a una distancia depende del tamaño del vacío (un modelo
+      universal de error por distancia no existe): se lee por tamaño de bloque, junto a esa fracción de área.
+    - Sin veredicto ni umbral. Salidas en topo_out: *_xval.json, *_xval_tabla.csv (configuración × intervalo) y
+      *_xval_rmse.png (RMSE frente a distancia; una curva por B y la de azar punteada)."""
+    params = dict(locals())
+    started = time.time()
+    from . import xval
+    if method != "tin":
+        raise ToolError(f"cross_validate_dtm solo valida el MDT TIN (method='tin'); '{method}' no está en este paso.")
+    if breaklines is not None:
+        raise ToolError("cross_validate_dtm no usa líneas de quiebre en este paso: valida el MDT TIN de los puntos de suelo.")
+    if not (isinstance(resolution, (int, float)) and math.isfinite(resolution) and resolution > 0):
+        raise ToolError("resolution debe ser > 0.")
+    if not (isinstance(holdout_fraction, (int, float)) and 0 < holdout_fraction <= 0.5):
+        raise ToolError("holdout_fraction debe cumplir 0 < f ≤ 0,5.")
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+        raise ToolError("repeats debe ser un entero ≥ 1.")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ToolError("seed debe ser un entero.")
+    if tin_max_edge_m is not None:
+        _check_positive(tin_max_edge_m=tin_max_edge_m)
+    sizes = [5.0, 10.0, 20.0, 40.0] if block_sizes_m is None else list(block_sizes_m)
+    for b in sizes:
+        if isinstance(b, bool) or not isinstance(b, (int, float)) or not (math.isfinite(b) and b > 0):
+            raise ToolError("block_sizes_m: cada tamaño debe ser un número > 0.")
+        k = b / resolution
+        if k < 1 - 1e-9 or abs(k - round(k)) > 1e-9 * max(1.0, k):
+            raise ToolError(f"block_sizes_m: {b:g} m no es múltiplo de la resolución ({resolution:g} m); los bloques deben "
+                            "caer en la rejilla anclada del MDT.")
+    if len(set(float(b) for b in sizes)) != len(sizes):
+        raise ToolError("block_sizes_m tiene tamaños repetidos.")
+    sizes = [float(b) for b in sizes]
+    if isinstance(paths, str) and Path(paths).is_dir():
+        d = resolve_input_dir(paths)
+        files = sorted(f for f in d.iterdir() if f.is_file() and f.suffix.lower() in (".las", ".laz"))
+        base = d.name
+    else:
+        files = [resolve_input(x) for x in ([paths] if isinstance(paths, str) else paths)]
+        base = None
+    if not files:
+        raise ToolError("No hay archivos .las/.laz en la entrega.")
+    if base is None and len(files) > 1:
+        base = files[0].parent.name
+    out_json = new_output(files[0], "xval", ".json", name=f"{base}_xval" if base else None)
+    j = progress.current()
+    res, outs = xval.run(files, out_json, aoi, float(resolution), sizes, float(holdout_fraction), repeats, seed,
+                         tin_max_edge_m, allow_unknown_crs, step=lambda label, pct: j.step(label, pct))
+    for o in outs:
+        j.output(o)
+    log_job("cross_validate_dtm", params, files, outs, result=res, started=started)
+    return res
+
+
+@tool()
 def make_report(folder: str, products: list[str] | None = None, title: str | None = None, project: str | None = None,
                 client: str | None = None, author: str | None = None, decimal_sep: Literal[",", "."] = ",",
                 include_paths: bool = False, exclude_job_ids: list[str] | None = None) -> dict[str, Any]:
