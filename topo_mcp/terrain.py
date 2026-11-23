@@ -538,7 +538,8 @@ def _polygon_weights(ds, polygon_wkt: str | None) -> np.ndarray | None:
 
 def volume(surface: Path, base_elevation: float | None = None, base_surface: Path | None = None,
            polygon_wkt: str | None = None, allow_partial: bool = False, fill_nodata: bool = False,
-           min_coverage_pct: float = 99.0, unc: dict[str, Any] | None = None) -> dict[str, Any]:
+           min_coverage_pct: float = 99.0, unc: dict[str, Any] | None = None,
+           perimeter: dict[str, Any] | None = None) -> dict[str, Any]:
     """Corte = material por encima de la referencia; relleno = vacío por debajo.
     El área de cálculo es el polígono o, sin polígono, la huella de datos de la superficie (celdas
     válidas con sus huecos interiores; el exterior sin dato no cuenta).
@@ -547,8 +548,9 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
     más del (100 - min_coverage_pct) % del área, falla (H18), salvo allow_partial (se informa) o
     fill_nodata (se interpolan antes los huecos de las superficies, y se informa). Con polígono, cada celda del borde
     cuenta por la fracción de su área dentro (H50, _polygon_weights).
-    unc (H51): {"sources": [uncertainty.Source], "L": alcance o None}; sin él, incertidumbre = «sin incertidumbre»."""
-    if (base_elevation is None) == (base_surface is None):
+    unc (H51): {"sources": [uncertainty.Source], "L": alcance o None}; sin él, incertidumbre = «sin incertidumbre».
+    perimeter (H68): la base desde el perímetro ya construida (stockpile.build); sustituye a base_elevation y base_surface."""
+    if perimeter is None and (base_elevation is None) == (base_surface is None):
         raise ToolError("Indica una sola referencia: base_elevation (cota) o base_surface (ráster).")
     with rasterio.open(surface) as ds:
         top = ds.read(1, masked=True).astype("float64")
@@ -569,7 +571,10 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         raise ToolError("El polígono no cae dentro del ráster (¿mismo CRS?)." if polygon_wkt
                         else "La superficie no tiene celdas con dato.")
     aoi_area = float(shapely_wkt.loads(polygon_wkt).area) if polygon_wkt else float(aoi.sum() * cell)
-    if base_surface is not None:
+    if perimeter is not None:
+        ref = perimeter["ref"]
+        ref_label = f"base desde el perímetro ({perimeter['info']['modelo']})"
+    elif base_surface is not None:
         ref = _read_aligned(surface, base_surface)
         ref_label = str(base_surface)
     else:
@@ -615,6 +620,18 @@ def volume(surface: Path, base_elevation: float | None = None, base_surface: Pat
         warnings.append(f"Volumen PARCIAL: solo el {coverage:.1f} % del área tiene datos (allow_partial).")
     if filled:
         warnings.append(f"{filled} celdas sin dato se interpolaron antes de calcular (fill_nodata).")
+    if perimeter is not None:
+        from . import stockpile
+        warnings += stockpile.warnings_for(perimeter["info"], cut, fill)
+        return {
+            "surface": str(surface), "reference": ref_label,
+            "cut_m3": round(cut, 3), "fill_m3": round(fill, 3), "net_m3": round(cut - fill, 3),
+            "area_m2": round(valid_area, 3), "cell_m2": round(cell, 4), "coverage": report,
+            "warnings": warnings, "base_perimetro": perimeter["info"],
+            "note": "Corte: superficie por encima de la base del perímetro. Relleno: por debajo.",
+            "incertidumbre": (unc_mod.NO_UNCERTAINTY if unc is None else
+                              stockpile.uncertainty(diff, w, cell, dx, dy, unc)),
+        }
     return {
         "surface": str(surface), "reference": ref_label,
         "cut_m3": round(cut, 3), "fill_m3": round(fill, 3), "net_m3": round(cut - fill, 3),

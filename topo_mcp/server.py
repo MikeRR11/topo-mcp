@@ -1817,10 +1817,24 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
                    sigma_z_m: float | None = None, sigma_z_base_m: float | None = None,
                    accuracy_json: str | None = None, accuracy_json_base: str | None = None,
                    accuracy_cover: Literal["NVA", "VVA"] = "NVA",
-                   correlation_length_m: float | None = None) -> dict[str, Any]:
+                   correlation_length_m: float | None = None,
+                   base_perimeter: Literal["tin", "plano"] | None = None,
+                   perimeter_step_m: float | None = None) -> dict[str, Any]:
     """Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
     o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
     Útil para acopios, explanaciones y movimientos de tierra.
+    Acopio sin levantamiento previo (H68): base_perimeter='tin' o 'plano' toma la base del pie del acopio, polygon_wkt
+    (un POLYGON sin agujeros; exige polygon_wkt y excluye base_elevation y base_surface). El perímetro se densifica cada
+    perimeter_step_m (por defecto, la celda), conservando sus vértices; la cota de cada muestra es la bilineal de
+    check_accuracy, y una muestra sin dato es un error. 'tin': triangulación restringida del perímetro (sigue la forma del
+    polígono, también cóncavo); 'plano': plano por mínimos cuadrados de las muestras. Celdas del borde con el centro fuera:
+    con 'plano', el plano; con 'tin', la cota del perímetro en su punto más cercano. El resultado (base_perimetro) da las
+    muestras, la cota mínima, media y máxima, la pendiente y el azimut del plano, el RMS del perímetro respecto a su plano y
+    la caída media hacia fuera (δ = 2 celdas; 0 en un plano). LA BASE ES UNA HIPÓTESIS, NO UNA MEDIDA: dibuja el pie con
+    margen fuera del material (un perímetro justo en el pie ya pierde ~2,6 %). Avisos (umbrales de la DT): caída media
+    > 0,25 m/m (perímetro por el flanco) y relleno > 1 % del corte. Incertidumbre: el sesgo común se cancela; parte aleatoria
+    de la superficie más u_base = A·σ_r, en cuadratura (sigma_z_m se trata como aleatoria; sigma_z_base_m y
+    accuracy_json_base no se admiten). Salidas: *_base_perimetro.tif y *_perimetro.gpkg (muestras 3D).
     Cobertura: las celdas sin dato (huecos enmascarados del MDT, base que no cubre, polígono fuera
     del ráster) no tienen volumen. Si dejan sin datos más del 1 % del área de cálculo (el polígono
     o, sin él, la huella de datos de la superficie con sus huecos interiores), falla en vez de subestimar el volumen: usa un polígono dentro del
@@ -1838,9 +1852,17 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
       base_elevation la base es exacta. Una sola fuente por superficie.
     - Entrega u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto, y la zona ambigua (|d| < 1,96·σ_celda)."""
     params = dict(locals())
+    if base_perimeter is None and perimeter_step_m is None:
+        # H68: sin base del perímetro, el registro queda igual que antes (sin las dos claves nuevas)
+        params.pop("base_perimeter")
+        params.pop("perimeter_step_m")
     started = time.time()
     s = resolve_input(surface)
     terrain.require_projected_raster(s, allow_unknown_crs)
+    if base_perimeter is not None or perimeter_step_m is not None:
+        return _volume_perimeter(params, started, s, polygon_wkt, base_elevation, base_surface, base_perimeter,
+                                 perimeter_step_m, allow_partial, fill_nodata, sigma_z_m, sigma_z_base_m, accuracy_json,
+                                 accuracy_json_base, accuracy_cover, correlation_length_m)
     b = resolve_input(base_surface) if base_surface else None
     if b:
         terrain.require_same_crs(s, b, allow_unknown_crs)
@@ -1849,6 +1871,36 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
     result = terrain.volume(s, base_elevation, b, polygon_wkt, allow_partial, fill_nodata, unc=unc)
     ins = [s] + ([b] if b else []) + [resolve_input(j) for j in (accuracy_json, accuracy_json_base) if j]
     log_job("compute_volume", params, ins, [], result=result, started=started)
+    return result
+
+
+def _volume_perimeter(params, started, s: Path, polygon_wkt, base_elevation, base_surface, base_perimeter, step,
+                      allow_partial, fill_nodata, sigma_z_m, sigma_z_base_m, accuracy_json, accuracy_json_base,
+                      accuracy_cover, correlation_length_m) -> dict[str, Any]:
+    """H68: compute_volume con la base tomada del perímetro del acopio."""
+    from . import stockpile
+    if base_perimeter is None:
+        raise ToolError("perimeter_step_m solo se usa con base_perimeter ('tin' o 'plano').")
+    if not polygon_wkt:
+        raise ToolError("base_perimeter necesita polygon_wkt: el pie del acopio, del que se toma la base.")
+    if base_elevation is not None or base_surface is not None:
+        raise ToolError("base_perimeter ya define la base: quita base_elevation y base_surface (una sola referencia).")
+    if sigma_z_base_m is not None or accuracy_json_base is not None:
+        raise ToolError("Con base_perimeter la base sale de la misma superficie: su σ es la de la superficie. Quita "
+                        "sigma_z_base_m y accuracy_json_base.")
+    if step is not None and not (isinstance(step, (int, float)) and math.isfinite(step) and step > 0):
+        raise ToolError("perimeter_step_m debe ser > 0.")
+    unc = _volume_sources(s, None, sigma_z_m, None, accuracy_json, None, accuracy_cover, correlation_length_m)
+    built = stockpile.build(s, polygon_wkt, base_perimeter, step)
+    result = terrain.volume(s, None, None, polygon_wkt, allow_partial, fill_nodata, unc=unc, perimeter=built)
+    tif = new_output(s, "base_perimetro", ".tif")
+    gpkg = new_output(s, "perimetro", ".gpkg")
+    with rasterio.open(s) as ds:
+        crs_wkt = ds.crs.to_wkt() if ds.crs else None
+    stockpile.write_products(built, tif, gpkg, crs_wkt)
+    result["base_raster"], result["perimeter_vector"] = str(tif), str(gpkg)
+    ins = [s] + ([resolve_input(accuracy_json)] if accuracy_json else [])
+    log_job("compute_volume", params, ins, [tif, gpkg], result=result, started=started)
     return result
 
 
