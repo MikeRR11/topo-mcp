@@ -1850,7 +1850,8 @@ def compute_volume(surface: str, base_elevation: float | None = None, base_surfa
       alcance L; sin L, se toma totalmente correlacionada. Se informan también las cotas L = 0 y L = ∞.
     - Con base_surface, da también la σ de la base (sigma_z_base_m o accuracy_json_base; 0 si es de diseño). Con
       base_elevation la base es exacta. Una sola fuente por superficie.
-    - Entrega u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto, y la zona ambigua (|d| < 1,96·σ_celda)."""
+    - Entrega u (k = 1) y U95 = 1,96·u del corte, el relleno y el neto, y la zona ambigua (|d| < 1,96·σ_celda); con
+      base_perimeter no hay zona ambigua (la base no tiene σ propia por celda: su error es común a toda la base)."""
     params = dict(locals())
     if base_perimeter is None and perimeter_step_m is None:
         # H68: sin base del perímetro, el registro queda igual que antes (sin las dos claves nuevas)

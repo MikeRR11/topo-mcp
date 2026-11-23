@@ -811,6 +811,7 @@ La base sale de la misma superficie, así que **un sesgo común se cancela**: la
 - Las dos se combinan en cuadratura, sin correlación entre ellas, lo que también es conservador.
 - Con `sigma_z_m` (σ total sin separar), σ se trata como aleatoria. Sin σ, «sin incertidumbre». `sigma_z_base_m` y `accuracy_json_base` no se admiten.
 - Las celdas con diferencia casi nula (en una base plana, ±10⁻¹⁴ por redondeo) caen al corte o al relleno según el signo del ruido: la u del neto es la estable, como en la sección 11.
+- **No se da la zona ambigua** de la sección 11 (|d| < 1,96·σ_celda). La base no tiene una σ propia en cada celda: sale de las mismas muestras del perímetro, y su error es común a toda la base, no independiente celda a celda. Un umbral por celda con σ_celda² = σ²_superficie + σ²_base no tendría lectura.
 
 **Salidas** en `topo_out`:
 - `*_base_perimetro.tif`: la base, en la rejilla de la superficie, solo en las celdas con fracción > 0;
