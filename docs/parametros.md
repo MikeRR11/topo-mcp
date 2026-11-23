@@ -742,6 +742,89 @@ La tesela completa (2,6 millones de puntos de suelo) tardó 82 s, con 1,3 GB de 
 - la exactitud absoluta o la horizontal;
 - MDS y CHM.
 
+## 15. Volumen de un acopio con la base tomada del perímetro (`compute_volume`, `base_perimeter`)
+
+`compute_volume` necesita una referencia por debajo del material. En un acopio (material de cantera, tierra, carbón) casi nunca hay levantamiento del suelo previo. Lo habitual es dibujar el pie del acopio y suponer que el suelo bajo el material se apoya en ese perímetro. `base_perimeter` construye esa base, la declara y da indicadores de cuánto fiarse de ella.
+
+**La base bajo el acopio es una hipótesis, no una medida.** Su error no entra en la incertidumbre: se indica con la rugosidad del perímetro, y el resultado siempre lo rotula así.
+
+### Cómo se construye
+
+- `polygon_wkt` es el pie del acopio: un `POLYGON` sin agujeros, un acopio por llamada. `base_perimeter` excluye `base_elevation` y `base_surface`; MultiPolygon, agujeros o falta de `polygon_wkt` son un error con el motivo.
+- El perímetro se densifica cada `perimeter_step_m` (por defecto, la celda), conservando los vértices del polígono.
+- La cota de cada muestra es la bilineal de `check_accuracy` sobre la superficie. **Una muestra sin dato o fuera del ráster es un error que dice cuántas y dónde; nunca se descarta.**
+- Dos modelos, sobre las mismas muestras:
+  - **`"tin"`:** triangulación restringida del perímetro densificado, con todos los triángulos dentro del polígono, también si es cóncavo.
+  - **`"plano"`:** plano por mínimos cuadrados.
+- **Celdas del borde:** el volumen usa las fracciones de celda de H50 y la cobertura de H18. A las celdas con el centro fuera del polígono pero con parte dentro:
+  - con `"plano"`, se les da el plano;
+  - con `"tin"`, la cota del perímetro en su punto más cercano.
+
+**TIN restringido o convexo.** Con el paso por defecto, en polígonos razonables, el triangulado restringido y un Delaunay convexo de las mismas muestras coinciden dentro del polígono: el perímetro densificado a la celda ya es conforme. En una L cóncava, ningún triángulo convexo la cruza, ni con un paso de 25 m. La restricción importa con pasos gruesos o brazos estrechos. En un peine de brazos de 1 m con `perimeter_step_m = 4`, un Delaunay convexo pone triángulos a través de las ranuras y cambia la base.
+
+### Cómo dibujar el pie
+
+**Con margen fuera del material, sobre suelo.** Si el perímetro va por el flanco, la bilineal recoge material y la base queda alta.
+
+Ensayo de la DT con un cono de R = 10 m y h = 7 m sobre un plano inclinado (3 % y −1 %), V = 733,04 m³; error del volumen por modelo (P = plano, T = TIN, L = membrana):
+
+| Perímetro | P | T | L | Caída media hacia fuera (m/m) |
+|---|---|---|---|---|
+| Círculo R = 12 m, fuera del pie | 0,000 % | 0,000 % | 0,000 % | 0,000 |
+| Círculo R = 10 m, justo en el pie | −2,57 % | −2,55 % | 0,00 % | 0,060 |
+| Círculo R = 9 m, dentro del pie | −27,0 % | −27,0 % | −22,3 % | 0,640 |
+
+Con el perímetro sobre suelo plano, las bases son exactas, también con un polígono cóncavo. **Un perímetro justo en el pie ya pierde un 2,6 %.**
+
+### Indicadores (en `base_perimetro`)
+
+- modelo, número de muestras y paso; cota mínima, media y máxima del perímetro;
+- pendiente (%) y azimut (dirección de máxima pendiente descendente) del plano ajustado;
+- **RMS del perímetro respecto a su plano:** cuánto se aparta el suelo del perímetro de un plano;
+- **caída media hacia fuera,** ∮(z(p) − z(p + δ·n))/δ ds / longitud, con δ = 2 celdas y n la normal exterior, y la fracción del perímetro con caída > 0,3 m/m. **Es 0 en cualquier plano** (∮n ds = 0), y se dispara cuando el perímetro va por el flanco del acopio o por un terreno convexo.
+
+**Avisos.** Los umbrales son una elección de la dirección técnica, no una norma:
+- caída media hacia fuera > 0,25 m/m: el perímetro parece ir por el flanco o por un terreno convexo; la base queda alta y el volumen bajo;
+- relleno > 1 % del corte: hay material por debajo de la base; revisa el perímetro;
+- siempre, el rótulo de que la base es una hipótesis.
+
+### Cuánto se equivoca la base: la tabla de PNOA
+
+En terreno natural sin acopio, el volumen verdadero es 0 y lo medido es el error de la base. La DT lo midió en una tesela PNOA (1 km², calibración) con 120 a 150 círculos al azar por radio, como espesor equivalente V/A:
+
+| Radio | Plano: RMS (P95 de \|t\|) | TIN: RMS (P95) | Membrana: RMS (P95) |
+|---|---|---|---|
+| 10 m | 23,7 cm (44,1) | 26,2 cm (51,9) | 25,1 cm (46,4) |
+| 20 m | 51,1 cm (106,3) | 48,7 cm (98,2) | 52,8 cm (108,8) |
+| 40 m | 143,1 cm (309,9) | 157,1 cm (314,0) | 145,3 cm (314,3) |
+
+- **Ningún modelo domina.** En terreno accidentado, la base desde el perímetro se equivoca decímetros. En un patio preparado y plano, el error baja mucho.
+- **El RMS del perímetro es el mejor indicador** (ρ de Spearman 0,56–0,61 con el error, radios de 10 y 20 m). El error típico es del orden de la mitad de ese RMS: |t|/RMS tiene P50 = 0,5 y P95 = 1,1. La caída media hacia fuera también indica (ρ = 0,51–0,53); en el terreno natural de PNOA llega a P95 0,16–0,24 m/m y a un máximo de 0,34.
+- Una vaguada sin acopio (z = 100 + 0,002·(x − 50)², círculo de 15 m) da −79,57 m³ con el plano, frente a la solución cerrada −c·π·r⁴/4 = −79,52 m³: la base plana corta la curvatura.
+- **La diferencia entre los dos modelos no es una incertidumbre** (ρ = 0,13–0,21 con el error). No la uses como tal.
+
+### Incertidumbre
+
+La base sale de la misma superficie, así que **un sesgo común se cancela**: la parte sistemática no se suma, y el resultado lo declara.
+- Parte aleatoria de la superficie, como en la sección 11.
+- Parte de la base: u_base = A·σ_r, aleatoria en el perímetro y correlacionada en toda la base (cota conservadora).
+- Las dos se combinan en cuadratura, sin correlación entre ellas, lo que también es conservador.
+- Con `sigma_z_m` (σ total sin separar), σ se trata como aleatoria. Sin σ, «sin incertidumbre». `sigma_z_base_m` y `accuracy_json_base` no se admiten.
+- Las celdas con diferencia casi nula (en una base plana, ±10⁻¹⁴ por redondeo) caen al corte o al relleno según el signo del ruido: la u del neto es la estable, como en la sección 11.
+
+**Salidas** en `topo_out`:
+- `*_base_perimetro.tif`: la base, en la rejilla de la superficie, solo en las celdas con fracción > 0;
+- `*_perimetro.gpkg`: las muestras 3D (x, y, z, orden) y, con `"plano"`, el residuo de cada una.
+
+Se registran en `jobs.jsonl`, y `make_report` resume la base y sus indicadores.
+
+**Lo que no hace:**
+- varias pilas por llamada ni polígonos con agujeros;
+- detección automática del pie;
+- bases curvas (membrana u otras): la tabla de PNOA no muestra ventaja;
+- densidad del material ni toneladas;
+- comparación entre épocas de un mismo acopio.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -760,6 +843,7 @@ La tesela completa (2,6 millones de puntos de suelo) tardó 82 s, con 1,3 GB de 
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
+| Volumen de un acopio sin levantamiento previo del suelo | `compute_volume` con `polygon_wkt` = pie con margen fuera y `base_perimeter` ("tin" o "plano"); leer el RMS del perímetro y la caída hacia fuera (sección 15) |
 | Cuánto error cabe esperar en las zonas lejos del suelo medido | `cross_validate_dtm`, leído por tamaño de bloque junto a `*_confianza.tif`; subir `repeats` si avisa «estimación inestable» (sección 14) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |
 | Rugosidad general | `refine_dtm(smooth="gaussian", max_change=…)` según la tolerancia |

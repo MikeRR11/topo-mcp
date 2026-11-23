@@ -76,6 +76,13 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
 - `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda). Con una rasante (`grade_line`) y la sección típica del proyecto (`template`), también los chaflanes, las áreas de corte y relleno por sección y el volumen por áreas extremas con su acumulado, y con la σ del MDT, su incertidumbre.
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas. Con la σ de cada superficie (`sigma_z_m`, o el JSON de `check_accuracy`), el volumen sale ± su incertidumbre (u y U95), y la diferencia puede usar como umbral el nivel de detección (`threshold="lod95"`). Ver la sección 11 de `parametros.md`.
+- **Acopio sin levantamiento previo del suelo:** `compute_volume` con el pie del acopio en `polygon_wkt` y `base_perimeter="tin"` o `"plano"`. La base se toma del perímetro.
+  - Es una hipótesis, no una medida.
+  - Dibuja el pie con margen fuera del material: un perímetro justo en el pie ya pierde un 2,6 %.
+  - Lee el RMS del perímetro respecto a su plano y la caída media hacia fuera. Si avisa de que el perímetro va por el flanco, redibújalo más fuera.
+  - En terreno natural accidentado, la base se equivoca decímetros. Ver la sección 15 de `parametros.md`.
+
+  > "Calcula el volumen del acopio de D:\obra\mdt.tif con este polígono del pie, base desde el perímetro."
 
 | Sin generalizar (59 curvas) | Generalizadas (12 curvas) |
 |---|---|

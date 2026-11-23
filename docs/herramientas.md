@@ -541,6 +541,18 @@ Devuelve mapa de cambios y estadísticas (celdas modificadas, RMS y cambio máxi
 Volúmenes de corte y relleno de una superficie (MDT/MDS) respecto a una cota fija
 o a otra superficie (p. ej. terreno original), opcionalmente dentro de un polígono WKT.
 Útil para acopios, explanaciones y movimientos de tierra.
+Acopio sin levantamiento previo (H68): base_perimeter='tin' o 'plano' toma la base del pie del acopio, polygon_wkt
+(un POLYGON sin agujeros; exige polygon_wkt y excluye base_elevation y base_surface). El perímetro se densifica cada
+perimeter_step_m (por defecto, la celda), conservando sus vértices; la cota de cada muestra es la bilineal de
+check_accuracy, y una muestra sin dato es un error. 'tin': triangulación restringida del perímetro (sigue la forma del
+polígono, también cóncavo); 'plano': plano por mínimos cuadrados de las muestras. Celdas del borde con el centro fuera:
+con 'plano', el plano; con 'tin', la cota del perímetro en su punto más cercano. El resultado (base_perimetro) da las
+muestras, la cota mínima, media y máxima, la pendiente y el azimut del plano, el RMS del perímetro respecto a su plano y
+la caída media hacia fuera (δ = 2 celdas; 0 en un plano). LA BASE ES UNA HIPÓTESIS, NO UNA MEDIDA: dibuja el pie con
+margen fuera del material (un perímetro justo en el pie ya pierde ~2,6 %). Avisos (umbrales de la DT): caída media
+> 0,25 m/m (perímetro por el flanco) y relleno > 1 % del corte. Incertidumbre: el sesgo común se cancela; parte aleatoria
+de la superficie más u_base = A·σ_r, en cuadratura (sigma_z_m se trata como aleatoria; sigma_z_base_m y
+accuracy_json_base no se admiten). Salidas: *_base_perimetro.tif y *_perimetro.gpkg (muestras 3D).
 Cobertura: las celdas sin dato (huecos enmascarados del MDT, base que no cubre, polígono fuera
 del ráster) no tienen volumen. Si dejan sin datos más del 1 % del área de cálculo (el polígono
 o, sin él, la huella de datos de la superficie con sus huecos interiores), falla en vez de subestimar el volumen: usa un polígono dentro del
@@ -573,6 +585,8 @@ Incertidumbre (H51; sin σ no cambia nada y incertidumbre = «sin incertidumbre�
 | `accuracy_json_base` | texto (opcional) | — |
 | `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
 | `correlation_length_m` | número (opcional) | — |
+| `base_perimeter` | `tin` \| `plano` (opcional) | — |
+| `perimeter_step_m` | número (opcional) | — |
 
 ### `compare_surfaces`
 

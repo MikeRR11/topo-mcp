@@ -289,6 +289,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [ ] Extracción automática de bordes y crestas (H59 paso 2)
 - [x] Eje con abscisado, perfil longitudinal y secciones transversales sobre el MDT (`cross_sections`, H52): CSV, GPKG y DXF; secciones en los PI (umbral de deflexión) y aviso de cruces; sin probar todavía en Civil 3D
 - [x] Incertidumbre de los volúmenes (u y U95, parte sistemática y aleatoria con correlación esférica) y nivel de detección LoD95 de la diferencia de superficies (`compute_volume`, `compare_surfaces`, H51)
+- [x] Volumen de acopios sin levantamiento previo, con la base tomada del perímetro (`compute_volume`, `base_perimeter` "tin" o "plano", H68): perímetro densificado con cotas bilineales (una muestra sin dato es un error), TIN restringido o plano por mínimos cuadrados, RMS del perímetro y caída media hacia fuera como indicadores, avisos y sesgo común cancelado en la incertidumbre; la base es una hipótesis, no una medida
 - [x] Rasante con curvas verticales, sección típica, chaflanes, áreas de corte y relleno y volumen por áreas extremas con su incertidumbre (`grade_line` y `template` en `cross_sections`, H52 paso 2); sin peralte, sobreancho, cunetas ni factores de esponjamiento
 - [ ] Bordes de vía
 - [ ] Visor web COPC/Potree

@@ -8,6 +8,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Volumen de acopios con la base tomada del perímetro (`compute_volume`, `base_perimeter`, H68).** Calcula el volumen de un acopio sin levantamiento previo del suelo.
+  - Base `"tin"` (triangulación restringida del pie, también cóncavo) o `"plano"` (mínimos cuadrados), desde el perímetro de `polygon_wkt` densificado cada `perimeter_step_m` (por defecto, la celda). Las cotas son bilineales; una muestra sin dato es un error, nunca se descarta. Las celdas del borde se tratan con las fracciones de H50.
+  - Indicadores: RMS del perímetro respecto a su plano, pendiente y azimut del plano, y caída media hacia fuera (0 en un plano). Avisos con umbrales de la DT: perímetro por el flanco (> 0,25 m/m) y relleno > 1 % del corte. La base siempre se rotula como hipótesis.
+  - Incertidumbre: el sesgo común de la superficie se cancela; parte aleatoria de la superficie más u_base = A·σ_r, en cuadratura.
+  - Salidas `*_base_perimetro.tif` y `*_perimetro.gpkg` (muestras 3D); resumen en `make_report`. Sin el parámetro, todo queda igual.
 - **Validación cruzada del MDT por bloques (`cross_validate_dtm`, H60 paso 2).** Mide cuánto se equivoca el MDT según la distancia al suelo medido, con los datos de la propia entrega.
   - Retiene puntos de suelo (clase 2 sin `withheld`) al azar y por bloques cuadrados de 5, 10, 20 y 40 m anclados a la rejilla del MDT, con varias repeticiones y una semilla. Rehace el MDT con los conservados con la misma cadena que `create_surface` (sin retener nada, idéntico al bit) y compara la bilineal de `check_accuracy` con cada punto retenido.
   - Por configuración: RMSE, sesgo, mediana y P95 de |e|, distancia al suelo conservado, puntos sin predicción contados aparte y la variación entre repeticiones (mínimo, máximo y CV). Tabla por intervalos de distancia, con cifra solo con n ≥ 30. Área del MDT por distancia, la misma magnitud que la banda 1 de `*_confianza.tif`.
