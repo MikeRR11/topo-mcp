@@ -1989,6 +1989,154 @@ def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Lite
 
 
 @tool()
+def terrain_derivatives(dtm: str, products: list[str] | None = None, slope_units: Literal["pct", "deg"] = "pct",
+                        slope_classes: list[float] | None = None, polygon_wkt: str | None = None,
+                        analysis_cell_m: float | None = None, sigma_z_m: float | None = None,
+                        accuracy_json: str | None = None, hillshade_azimuth: float = 315.0,
+                        hillshade_altitude: float = 45.0, allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Derivadas del MDT (H61 paso 1): pendiente, orientación y sombreado, clases de pendiente con su área y el suelo de ruido.
+    - products: lista de "pendiente", "orientacion" y "sombreado" (por defecto, las tres).
+    - Algoritmo: gdal.DEMProcessing con Horn, sin computeEdges: el borde y las celdas con algún vecino sin dato quedan sin
+      dato. El resultado es el de gdaldem al bit. slope_units: "pct" o "deg".
+    - Orientación (convención de gdaldem): azimut de la máxima pendiente DESCENDENTE, desde el norte, horario, en [0, 360);
+      un plano que sube hacia el este da 270°. Con pendiente por debajo del umbral de llano (el P95 del suelo de ruido si hay
+      σ; 0 si no), orientación indefinida (sin dato).
+    - Suelo de ruido (sigma_z_m o la σ aleatoria del JSON de check_accuracy): con ruido iid σ, un terreno llano parece
+      inclinado: σ_g = 0,433·σ/res, media σ_g·√(π/2), P95 2,448·σ_g (con 3 cm a 0,5 m, un llano sale al 3,3 % de media y P95
+      6,4 %). Aviso si un corte de slope_classes queda por debajo del P95. Sin σ, «suelo de ruido desconocido».
+    - analysis_cell_m (múltiplo entero de la resolución): el MDT se agrega antes por la media de bloques k×k (un bloque
+      incompleto queda sin dato), en una rejilla alineada con la original; baja el suelo de ruido (σ/k, res·k). El área de
+      cada clase depende de la resolución: se declara siempre.
+    - slope_classes: cortes crecientes > 0 en las unidades pedidas, SIN clases normativas por defecto (las da el usuario
+      según su norma o su estudio). Intervalos [0, c₁), [c₁, c₂), …, [cₙ, ∞). Ráster uint8 (0 = sin dato), tabla de área y %
+      por clase dentro de polygon_wkt (fracciones de H50) o de la huella con dato, área sin dato aparte, y polígonos en GPKG.
+    - Sombreado: gdaldem hillshade (hillshade_azimuth 315°, hillshade_altitude 45°): producto visual, sin valor métrico.
+    Salidas en topo_out: *_pendiente.tif, *_orientacion.tif, *_sombreado.tif y, con clases, *_clases_pendiente.tif, .gpkg y .csv."""
+    params = dict(locals())
+    started = time.time()
+    from scipy import ndimage
+    from . import derivatives as dv
+    from . import uncertainty as unc_mod
+    p = resolve_input(dtm)
+    terrain.require_projected_raster(p, allow_unknown_crs)
+    prods = list(dv.PRODUCTS) if products is None else list(products)
+    bad = [x for x in prods if x not in dv.PRODUCTS]
+    if bad or not prods:
+        raise ToolError(f"products debe ser una lista con {dv.PRODUCTS}; no se reconoce {bad}." if bad else
+                        "products no puede estar vacía.")
+    if slope_units not in dv.UNITS:
+        raise ToolError(f"slope_units debe ser uno de {dv.UNITS}.")
+    cuts = dv.check_classes(slope_classes, slope_units)
+    if polygon_wkt and cuts is None:
+        raise ToolError("polygon_wkt solo se usa para la tabla de clases: indica también slope_classes.")
+    for name, v in (("hillshade_azimuth", hillshade_azimuth), ("hillshade_altitude", hillshade_altitude)):
+        if not math.isfinite(v):
+            raise ToolError(f"{name} debe ser un número finito.")
+    if not 0 <= hillshade_altitude <= 90:
+        raise ToolError("hillshade_altitude debe estar entre 0 y 90°.")
+    warns: list[str] = []
+    src = unc_mod.source("superficie", sigma_z_m, resolve_input(accuracy_json) if accuracy_json else None, "NVA", p, warns)
+    sigma = None if src is None else (src.sigma_z if src.kind == "sigma_z" else src.sigma_r)
+    with rasterio.open(p) as ds:
+        res0 = abs(ds.transform.a)
+        if abs(abs(ds.transform.e) - res0) > 1e-9 * res0:
+            raise ToolError("El MDT debe tener celdas cuadradas.")
+    k = 1
+    if analysis_cell_m is not None:
+        q = analysis_cell_m / res0
+        if not (math.isfinite(q) and q >= 1 and abs(q - round(q)) <= 1e-9 * q):
+            raise ToolError(f"analysis_cell_m ({analysis_cell_m:g}) debe ser un múltiplo entero de la resolución ({res0:g} m).")
+        k = int(round(q))
+    tmp: list[Path] = []
+    base = p
+    if k > 1:
+        base = new_output(p, f"_agregado_{k}", ".tif")
+        tmp.append(base)
+        dv.aggregate(p, k, base)
+    res = res0 * k
+    noise = dv.noise_floor(None if sigma is None else sigma / k, res, slope_units)
+    if noise is not None:
+        noise["sigma_fuente"] = src.info.get("fuente")
+        noise["sigma_original_m"] = sigma
+        noise["agregacion_k"] = k
+    outs: list[Path] = []
+    result: dict[str, Any] = {"algoritmo": "gdal.DEMProcessing, Horn, sin computeEdges (borde y vecinos sin dato: sin dato)",
+                              "resolucion_original_m": res0, "resolucion_analisis_m": res, "agregacion_k": k,
+                              "unidades_pendiente": slope_units, "suelo_ruido": noise or dv.NO_NOISE}
+    try:
+        need_slope = "pendiente" in prods or cuts is not None or ("orientacion" in prods and noise is not None)
+        slope_p = None
+        if need_slope:
+            slope_p = new_output(p, "pendiente", ".tif")
+            dv.dem(base, slope_p, "slope", slope_units)
+            if "pendiente" in prods:
+                outs.append(slope_p)
+            else:
+                tmp.append(slope_p)
+        if "orientacion" in prods:
+            asp = new_output(p, "orientacion", ".tif")
+            dv.dem(base, asp, "aspect")
+            flat = noise["p95_llano"] if noise is not None else 0.0
+            if noise is not None:
+                a, _, nod = dv.read(asp)
+                s, _, snod = dv.read(slope_p)
+                with rasterio.open(asp, "r+") as d:
+                    d.write(np.where((s < flat) & (s != snod), nod, a).astype(a.dtype), 1)
+            result["orientacion"] = {"convencion": dv.ASPECT_CONV, "umbral_llano": flat,
+                                     "indefinida": "pendiente por debajo del umbral de llano: sin dato"}
+            outs.append(asp)
+        if "sombreado" in prods:
+            hs = new_output(p, "sombreado", ".tif")
+            dv.dem(base, hs, "hillshade", azimuth=hillshade_azimuth, altitude=hillshade_altitude)
+            result["sombreado"] = {"azimut_deg": hillshade_azimuth, "altura_deg": hillshade_altitude,
+                                   "rotulo": dv.HILLSHADE_LABEL}
+            outs.append(hs)
+        z, T, znod = dv.read(base)
+        zvalid = np.isfinite(z) if znod is None else (z != znod) & np.isfinite(z)
+        if slope_p is not None:
+            s, T, snod = dv.read(slope_p)
+            sv = (s != snod) & np.isfinite(s)
+            if sv.any():
+                vals = s[sv].astype("float64")
+                result["pendiente"] = {"media": float(vals.mean()), "mediana": float(np.median(vals)),
+                                       "p90": float(np.percentile(vals, 90)), "celdas": int(sv.sum()),
+                                       "celdas_sin_dato_en_la_huella": int((zvalid & ~sv).sum())}
+            if cuts is not None:
+                cls = dv.classify(s.astype("float64"), sv, cuts)
+                foot = ndimage.binary_fill_holes(zvalid)
+                with rasterio.open(slope_p) as dsw:
+                    table = dv.class_table(cls, cuts, T, dsw, polygon_wkt, foot, slope_units)
+                    if polygon_wkt:
+                        from .terrain import _polygon_weights
+                        cls = np.where(_polygon_weights(dsw, polygon_wkt) > 0, cls, 0).astype("uint8")
+                ctif = new_output(p, "clases_pendiente", ".tif")
+                dv.write_classes(ctif, cls, slope_p)
+                gpkg = sibling_output(ctif, "", ".gpkg")
+                table["poligonos"] = dv.polygonize(ctif, gpkg, cuts, slope_units)
+                csvp = sibling_output(ctif, "", ".csv")
+                dv.write_csv(csvp, table)
+                table["resolucion_analisis_m"] = res
+                result["clases"] = table
+                outs += [ctif, gpkg, csvp]
+                if noise is not None:
+                    low = [c for c in cuts if c < noise["p95_llano"]]
+                    if low:
+                        warns.append(f"Las clases por debajo de {max(low):g} {slope_units} no se distinguen del ruido a esta "
+                                     f"resolución (P95 del suelo de ruido {noise['p95_llano']:.2f} {slope_units} con σ = "
+                                     f"{sigma:g} m y {res:g} m): usa analysis_cell_m.")
+        if noise is None:
+            warns.append(dv.NO_NOISE[0].upper() + dv.NO_NOISE[1:] + ": no se sabe qué pendientes bajas son ruido.")
+        result["avisos"] = warns
+        result["archivos_salida"] = [str(o) for o in outs]
+    finally:
+        for t in tmp:
+            t.unlink(missing_ok=True)
+    log_job("terrain_derivatives", params, [p] + ([resolve_input(accuracy_json)] if accuracy_json else []), outs,
+            result=result, started=started)
+    return result
+
+
+@tool()
 def register_surfaces(surface_new: str, surface_old: str, stable_zones: str | None = None,
                       model: Literal["traslacion", "vertical"] = "traslacion", max_iter: int = 30,
                       allow_unknown_crs: bool = False) -> dict[str, Any]:
