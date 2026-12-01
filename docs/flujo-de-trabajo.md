@@ -76,6 +76,12 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
 - `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda). Con una rasante (`grade_line`) y la sección típica del proyecto (`template`), también los chaflanes, las áreas de corte y relleno por sección y el volumen por áreas extremas con su acumulado, y con la σ del MDT, su incertidumbre.
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas. Con la σ de cada superficie (`sigma_z_m`, o el JSON de `check_accuracy`), el volumen sale ± su incertidumbre (u y U95), y la diferencia puede usar como umbral el nivel de detección (`threshold="lod95"`). Ver la sección 11 de `parametros.md`.
+- **Pendientes, orientaciones y sombreado:** `terrain_derivatives` sobre el MDT (Horn de `gdaldem`).
+  - Con los cortes de tu norma en `slope_classes`, da el área por clase (dentro de un polígono, si lo indicas) y los polígonos de cada clase. No hay clases por defecto.
+  - Con `sigma_z_m` (o el JSON de `check_accuracy`), da el suelo de ruido: la pendiente que aparece solo por el ruido. Avisa si una clase baja no se distingue de él; entonces sube `analysis_cell_m`.
+  - El sombreado es solo visual. Ver la sección 17 de `parametros.md`.
+
+  > "Saca las pendientes del MDT de D:\obra con clases 0–3, 3–12, 12–25 y más del 25 %, en el polígono del lote, con σ = 3 cm."
 - **Comparar dos épocas de levantamientos distintos:** primero `register_surfaces`, con zonas estables que no cambiaron: vías, roca, losas o bases de edificios, con variedad de pendientes.
   - Alinea la nueva con la antigua (traslación 3D) y mide el error que queda, `lod95_estable_m`.
   - Después, `compare_surfaces` sobre la `*_alineada.tif`, con `registration_json` y `threshold="lod95_estable"`.

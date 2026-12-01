@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Derivadas del MDT y clases de pendiente (`terrain_derivatives`, H61 paso 1).**
+  - Pendiente (% o grados), orientación y sombreado con Horn de `gdal.DEMProcessing`, sin `computeEdges`: idénticos al bit a `gdaldem`. Orientación con la convención de `gdaldem` (pendiente descendente desde el norte, horario), indefinida por debajo del umbral de llano.
+  - Suelo de ruido de la pendiente con σ (`sigma_z_m` o `accuracy_json`): σ_g = 0,433·σ/res, media en llano σ_g·√(π/2) y P95 2,448·σ_g, con aviso si un corte de clase queda por debajo. Con 3 cm a 0,5 m, un llano sale al 3,3 % de media.
+  - `analysis_cell_m`: agregación por la media de bloques antes de derivar.
+  - Clases de pendiente del usuario (sin clases por defecto): ráster, tabla de áreas con las fracciones de H50 y polígonos en GPKG. El sombreado se rotula como producto visual.
+  - Tesela PNOA de 1 km² a 0,5 m con clases: unos 13 s y 0,6 GB.
 - **Registro entre épocas sobre zonas estables (`register_surfaces`, H69).** Alinea la época nueva con la antigua antes de compararlas, usando solo las zonas estables que declara el usuario.
   - Modelo `"traslacion"` (Δx, Δy, Δz por Gauss-Newton con la bilineal y pesos de Huber) o `"vertical"` (Δz como mediana; avisa de que queda sesgado si hubo desplazamiento horizontal en pendiente).
   - Observabilidad: con zonas estables casi planas (λ_min < 3·10⁻⁴), error en vez de un desplazamiento horizontal inventado.

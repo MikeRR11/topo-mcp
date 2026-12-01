@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **33 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **34 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
 
 ## Inspección
 
@@ -1000,3 +1000,38 @@ de partida no validados. "urbano" solo se elige si la nube ya trae más de un 3 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
 | `path` | texto | **obligatorio** |
+
+### `terrain_derivatives`
+
+Derivadas del MDT (H61 paso 1): pendiente, orientación y sombreado, clases de pendiente con su área y el suelo de ruido.
+- products: lista de "pendiente", "orientacion" y "sombreado" (por defecto, las tres).
+- Algoritmo: gdal.DEMProcessing con Horn, sin computeEdges: el borde y las celdas con algún vecino sin dato quedan sin
+  dato. El resultado es el de gdaldem al bit. slope_units: "pct" o "deg".
+- Orientación (convención de gdaldem): azimut de la máxima pendiente DESCENDENTE, desde el norte, horario, en [0, 360);
+  un plano que sube hacia el este da 270°. Con pendiente por debajo del umbral de llano (el P95 del suelo de ruido si hay
+  σ; 0 si no), orientación indefinida (sin dato).
+- Suelo de ruido (sigma_z_m o la σ aleatoria del JSON de check_accuracy): con ruido iid σ, un terreno llano parece
+  inclinado: σ_g = 0,433·σ/res, media σ_g·√(π/2), P95 2,448·σ_g (con 3 cm a 0,5 m, un llano sale al 3,3 % de media y P95
+  6,4 %). Aviso si un corte de slope_classes queda por debajo del P95. Sin σ, «suelo de ruido desconocido».
+- analysis_cell_m (múltiplo entero de la resolución): el MDT se agrega antes por la media de bloques k×k (un bloque
+  incompleto queda sin dato), en una rejilla alineada con la original; baja el suelo de ruido (σ/k, res·k). El área de
+  cada clase depende de la resolución: se declara siempre.
+- slope_classes: cortes crecientes > 0 en las unidades pedidas, SIN clases normativas por defecto (las da el usuario
+  según su norma o su estudio). Intervalos [0, c₁), [c₁, c₂), …, [cₙ, ∞). Ráster uint8 (0 = sin dato), tabla de área y %
+  por clase dentro de polygon_wkt (fracciones de H50) o de la huella con dato, área sin dato aparte, y polígonos en GPKG.
+- Sombreado: gdaldem hillshade (hillshade_azimuth 315°, hillshade_altitude 45°): producto visual, sin valor métrico.
+Salidas en topo_out: *_pendiente.tif, *_orientacion.tif, *_sombreado.tif y, con clases, *_clases_pendiente.tif, .gpkg y .csv.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `products` | lista de texto (opcional) | — |
+| `slope_units` | `pct` \| `deg` | `pct` |
+| `slope_classes` | lista de número (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+| `analysis_cell_m` | número (opcional) | — |
+| `sigma_z_m` | número (opcional) | — |
+| `accuracy_json` | texto (opcional) | — |
+| `hillshade_azimuth` | número | `315.0` |
+| `hillshade_altitude` | número | `45.0` |
+| `allow_unknown_crs` | sí/no | `False` |

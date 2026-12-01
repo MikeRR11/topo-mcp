@@ -914,6 +914,78 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 - un LoD por celda que dependa de la pendiente;
 - validación con dos épocas reales.
 
+## 17. Derivadas del MDT y clases de pendiente (`terrain_derivatives`)
+
+Pendientes, orientaciones y sombreado son productos de uso diario: estudios de suelo, diseño, licencias y riesgo. `terrain_derivatives` los calcula sobre un MDT proyectado en metros. También da clases de pendiente con su área y el **suelo de ruido** de la pendiente: la pendiente aparente que producen solo los errores de cota.
+
+**No hay clases de pendiente por defecto.** Los cortes los da el usuario, según su norma o su estudio.
+
+### Algoritmo y convenciones
+
+- **`gdal.DEMProcessing` con Horn, sin `computeEdges`.** Pendiente, orientación y sombreado salen idénticos al bit a los de `gdaldem` con esas opciones. El borde del ráster y las celdas con algún vecino sin dato quedan sin dato: en una rejilla de 200 × 200, 796 celdas de borde.
+- **`gdal.DEMProcessing` calcula en float32:** con cotas de ~130 m, el redondeo da ~0,002 % de pendiente (DT: Horn de GDAL frente a un Horn propio, dentro de 0,002 %).
+- **Pendiente** en `slope_units` = `"pct"` (por defecto) o `"deg"`.
+- **Orientación** con la convención de `gdaldem`: el azimut de la máxima pendiente **descendente**, desde el norte, en sentido horario, en [0, 360). Un plano que sube hacia el este da 270°; uno que sube hacia el norte, 180°.
+  - Donde la pendiente queda por debajo del umbral de llano, la orientación es **indefinida** (sin dato). El umbral es el P95 del suelo de ruido si hay σ, y 0 si no la hay.
+- **Sombreado:** `gdaldem hillshade` con azimut 315° y altura 45° (`hillshade_azimuth`, `hillshade_altitude`). **Es un producto visual, sin valor métrico.**
+
+### Suelo de ruido de la pendiente
+
+Con ruido iid σ en las cotas, Horn da en cada componente del gradiente σ_g = √12/8·σ/res = 0,433·σ/res. Un terreno llano parece inclinado, con una pendiente media de σ_g·√(π/2) y un P95 de 2,448·σ_g (distribución de Rayleigh). Medido por la DT:
+
+| σ | res | σ_g teórico | Llano: media medida (teórica) | Llano: P95 | Plano del 2 %: media |
+|---|---|---|---|---|---|
+| 1 cm | 0,5 m | 0,87 % | 1,09 % (1,09) | 2,13 % | 2,20 % |
+| 3 cm | 0,5 m | 2,60 % | 3,26 % (3,26) | 6,38 % | 3,71 % |
+| 3 cm | 1 m | 1,30 % | 1,63 % (1,63) | 3,19 % | 2,47 % |
+| 5 cm | 0,5 m | 4,33 % | 5,44 % (5,43) | 10,63 % | 5,70 % |
+| 5 cm | 2 m | 1,08 % | 1,36 % (1,36) | 2,66 % | 2,32 % |
+
+**Con 3 cm de ruido y celdas de 0,5 m, un terreno llano sale con un 3,3 % de pendiente media y un P95 del 6,4 %, y un plano del 2 % sale al 3,7 %.** Una clase «llano < 3 %» no se distingue del ruido a esa resolución.
+- σ sale de `sigma_z_m` o de la desviación típica del JSON de `check_accuracy` (`accuracy_json`).
+- El resultado da σ_g, la media y el P95 en llano, en las unidades pedidas.
+- Supone ruido iid; con ruido correlacionado, el suelo es menor, así que es una cota conservadora.
+- **Aviso** si un corte de clase queda por debajo del P95: esas clases no se distinguen del ruido a esa resolución, y conviene usar `analysis_cell_m`.
+- Sin σ, «suelo de ruido desconocido».
+
+### Resolución de análisis
+
+`analysis_cell_m` (múltiplo entero de la resolución) agrega antes el MDT por la **media** de bloques k×k.
+- La rejilla queda alineada con la original.
+- Un bloque sin todos sus valores (con huecos o fuera del ráster) queda sin dato.
+- El suelo de ruido baja: σ/k sobre res·k, es decir, k² veces menos.
+
+**El área de cada clase depende de la resolución**, y por eso la resolución se declara siempre. En la tesela PNOA de calibración (MDT de suelo, montaña):
+
+| res | Mediana | P90 | < 3 % | 3–12 % | > 30 % | > 100 % |
+|---|---|---|---|---|---|---|
+| 0,5 m | 28,2 % | 54,3 % | 1,00 % | 12,2 % | 45,9 % | 0,78 % |
+| 1 m | 27,8 % | 51,5 % | 0,94 % | 11,8 % | 44,7 % | 0,56 % |
+| 2 m | 27,5 % | 48,9 % | 0,77 % | 10,7 % | 43,3 % | 0,39 % |
+| 5 m | 27,2 % | 46,4 % | 0,55 % | 9,1 % | 41,5 % | 0,14 % |
+
+La clase de más del 30 % baja 4,4 puntos de 0,5 a 5 m, y las colas se suavizan. La herramienta reproduce la fila de 0,5 m (mediana 28,22 %, P90 54,32 %), y en la tesela completa tarda unos 13 s con 0,6 GB.
+
+### Clases de pendiente
+
+- `slope_classes`: cortes crecientes, mayores que 0 y en las unidades pedidas. Los intervalos son [0, c₁), [c₁, c₂), …, [cₙ, ∞): cerrados abajo y abiertos arriba.
+- **Ráster de clases** (uint8, 0 = sin dato).
+- **Tabla** (en el resultado y en `*_clases_pendiente.csv`) con el área en m² y el porcentaje por clase, y el área sin dato aparte. Se calcula dentro de `polygon_wkt`, con las fracciones de celda de la sección 11 (H50), o, sin polígono, en la huella con dato (las celdas con cota y sus huecos interiores).
+- **Polígonos de clase** en GPKG (`gdal.Polygonize`), con la clase, el intervalo y las unidades.
+
+**Salidas** en `topo_out`, según lo pedido en `products`:
+- `*_pendiente.tif` (float32), `*_orientacion.tif` y `*_sombreado.tif`;
+- con clases, `*_clases_pendiente.tif`, `.gpkg` y `.csv`.
+
+`make_report` resume la resolución de análisis, el suelo de ruido y la tabla de clases.
+
+**Lo que no hace (paso 1):**
+- cotas puntuales ni extremos (paso 2);
+- hidrología (paso 3);
+- curvatura, rugosidad ni TPI;
+- clases normativas;
+- algoritmos distintos de Horn.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -932,6 +1004,7 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
+| Pendientes y clases de pendiente para un estudio | `terrain_derivatives` con los cortes de la norma en `slope_classes`, `sigma_z_m` para el suelo de ruido y `analysis_cell_m` si las clases bajas no se distinguen del ruido (sección 17) |
 | Comparar dos épocas de distintos levantamientos | `register_surfaces` con `stable_zones` (vías, roca, losas con variedad de pendientes) y después `compare_surfaces` sobre la alineada con `threshold="lod95_estable"` (sección 16) |
 | Volumen de un acopio sin levantamiento previo del suelo | `compute_volume` con `polygon_wkt` = pie con margen fuera y `base_perimeter` ("tin" o "plano"); leer el RMS del perímetro y la caída hacia fuera (sección 15) |
 | Cuánto error cabe esperar en las zonas lejos del suelo medido | `cross_validate_dtm`, leído por tamaño de bloque junto a `*_confianza.tif`; subir `repeats` si avisa «estimación inestable» (sección 14) |
