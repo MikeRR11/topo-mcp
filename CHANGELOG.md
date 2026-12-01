@@ -8,6 +8,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Registro entre épocas sobre zonas estables (`register_surfaces`, H69).** Alinea la época nueva con la antigua antes de compararlas, usando solo las zonas estables que declara el usuario.
+  - Modelo `"traslacion"` (Δx, Δy, Δz por Gauss-Newton con la bilineal y pesos de Huber) o `"vertical"` (Δz como mediana; avisa de que queda sesgado si hubo desplazamiento horizontal en pendiente).
+  - Observabilidad: con zonas estables casi planas (λ_min < 3·10⁻⁴), error en vez de un desplazamiento horizontal inventado.
+  - Residuo en lo estable (mediana, σ_MAD, RMS, P95 y fracción > 3σ, con aviso) y `lod95_estable_m` = 1,96·σ_MAD, que tiene en cuenta el suavizado de la bilineal.
+  - Salidas `*_alineada.tif`, `*_residuo_estable.tif` y `*_registro.json`.
+  - `compare_surfaces(..., registration_json)`: comprueba por sha256 que compara la alineada y la antigua de ese registro, y admite `threshold="lod95_estable"`. Sin el parámetro, no cambia.
+  - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Sin validación todavía con dos épocas reales.
 - **Volumen de acopios con la base tomada del perímetro (`compute_volume`, `base_perimeter`, H68).** Calcula el volumen de un acopio sin levantamiento previo del suelo.
   - Base `"tin"` (triangulación restringida del pie, también cóncavo) o `"plano"` (mínimos cuadrados), desde el perímetro de `polygon_wkt` densificado cada `perimeter_step_m` (por defecto, la celda). Las cotas son bilineales; una muestra sin dato es un error, nunca se descarta. Las celdas del borde se tratan con las fracciones de H50.
   - Indicadores: RMS del perímetro respecto a su plano, pendiente y azimut del plano, y caída media hacia fuera (0 en un plano). Avisos con umbrales de la DT: perímetro por el flanco (> 0,25 m/m) y relleno > 1 % del corte. La base siempre se rotula como hipótesis.

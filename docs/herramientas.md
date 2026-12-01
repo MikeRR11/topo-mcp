@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **32 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **33 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`suggest_profile`](#suggest_profile)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`suggest_profile`](#suggest_profile)
 
 ## Inspección
 
@@ -600,12 +600,15 @@ check_accuracy (accuracy_json_*, bloque accuracy_cover; correlation_length_m com
 dos. LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda. threshold="lod95" lo usa como umbral; con un umbral numérico
 se respeta y se informa lod95_m al lado. Entrega u y U95 = 1,96·u de la ganancia, la pérdida y el neto, sobre las
 celdas significativas (sin el sesgo que introduce el propio umbral).
+Tras register_surfaces (H69): registration_json es el *_registro.json; surface_new tiene que ser su *_alineada.tif y
+surface_old la antigua del registro (se comprueba por sha256; si no, error). threshold="lod95_estable" usa entonces
+su lod95_estable_m (1,96·σ_MAD del residuo en las zonas estables), y el resultado incluye el registro.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
 | `surface_new` | texto | **obligatorio** |
 | `surface_old` | texto | **obligatorio** |
-| `threshold` | número o `lod95` | `0.0` |
+| `threshold` | número o `lod95` \| `lod95_estable` | `0.0` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `sigma_z_new_m` | número (opcional) | — |
 | `sigma_z_old_m` | número (opcional) | — |
@@ -613,6 +616,7 @@ celdas significativas (sin el sesgo que introduce el propio umbral).
 | `accuracy_json_old` | texto (opcional) | — |
 | `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
 | `correlation_length_m` | número (opcional) | — |
+| `registration_json` | texto (opcional) | — |
 
 ## Visualización
 
@@ -949,6 +953,38 @@ Salidas en topo_out: *_qc.json, *_qc.txt, *_qc_archivos.csv, *_qc_densidad.tif, 
 | `swath_max_roughness_m` | número | `0.05` |
 | `allow_unknown_crs` | sí/no | `False` |
 | `flight_azimuth_deg` | objeto (opcional) | — |
+
+### `register_surfaces`
+
+Registro entre épocas sobre zonas estables (H69): alinea la superficie nueva con la antigua antes de compararlas.
+Dos levantamientos de la misma zona nunca coinciden del todo (otro vuelo, otra georreferenciación, otra época del
+marco); sin registro, compare_surfaces atribuye ese desajuste al cambio del terreno.
+- stable_zones (obligatorio): polígonos en WKT o archivo (GPKG, SHP, GeoJSON), en el CRS de las superficies, de lo que
+  NO cambió: vías, roca, losas, bases de edificios. Con variedad de pendientes y alejados del cambio. Sin ellos, o si no
+  cubren celdas con dato en las dos superficies, error: sin zonas estables no se alinea. Mismo CRS; las rejillas pueden
+  ser distintas (la nueva se muestrea por coordenadas).
+- Modelo: la nueva se desplaza t = (Δx, Δy) y se baja Δz; en las celdas estables se minimiza
+  r(x) = nueva(x + t) − Δz − antigua(x), con la bilineal y pesos de Huber (k = 1,5, escala MAD).
+  model='traslacion' (Δx, Δy, Δz; Gauss-Newton con el gradiente de la antigua por diferencias centrales; converge con
+  |δ| < 1e-4 m o error al llegar a max_iter) o 'vertical' (solo Δz = mediana de r; si hubo desplazamiento horizontal en
+  terreno inclinado, Δz queda sesgado y se avisa).
+- Observabilidad: λ_min de la covarianza del gradiente de la antigua (suavizada 1 celda) en las zonas estables. En una
+  zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
+  λ_min < 3e-4 (umbral de la DT), error; nunca se pasa a 'vertical' en silencio.
+- Resultado: Δ, iteraciones, λ_min, área estable y el residuo en lo estable (mediana, σ_MAD, RMS, P95 de |r|, fracción
+  con |r| > 3·σ_MAD; aviso si supera el 2 %) y lod95_estable_m = 1,96·σ_MAD, el nivel de detección medido para
+  compare_surfaces (threshold="lod95_estable" con registration_json). Sin validación con dos épocas reales todavía.
+Salidas en topo_out: *_alineada.tif (nueva(x + t) − Δz en la rejilla de la antigua; sin dato donde falte un vecino de la
+bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (para compare_surfaces).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `surface_new` | texto | **obligatorio** |
+| `surface_old` | texto | **obligatorio** |
+| `stable_zones` | texto (opcional) | — |
+| `model` | `traslacion` \| `vertical` | `traslacion` |
+| `max_iter` | entero | `30` |
+| `allow_unknown_crs` | sí/no | `False` |
 
 ### `suggest_profile`
 

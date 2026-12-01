@@ -826,6 +826,83 @@ Se registran en `jobs.jsonl`, y `make_report` resume la base y sus indicadores.
 - densidad del material ni toneladas;
 - comparación entre épocas de un mismo acopio.
 
+## 16. Registro entre épocas sobre zonas estables (`register_surfaces`)
+
+Dos levantamientos de una misma zona hechos en fechas distintas nunca coinciden del todo: puede haber otro vuelo, otra georreferenciación u otra época del marco. Sin registro, `compare_surfaces` atribuye ese desajuste al cambio del terreno. `register_surfaces` alinea la época nueva con la antigua usando solo las **zonas estables que declara el usuario**. Mide el error que queda, y ese error se usa como umbral de detección.
+
+**Sin validación con dos épocas reales.** Todo lo medido aquí es sintético. En la tesela PNOA de calibración, la segunda franja va en la clase 12, y solo 3557 celdas tienen suelo de las dos. La validación con datos reales queda pendiente de datos del usuario o de F4.
+
+### Modelo
+
+La época nueva se desplaza t = (Δx, Δy) y se baja Δz. En las celdas estables (centros de la rejilla de la antigua) se minimiza
+
+r(x) = nueva(x + t) − Δz − antigua(x)
+
+- **`model="traslacion"`** (por defecto) ajusta (Δx, Δy, Δz) por Gauss-Newton.
+  - En cada iteración, la nueva se remuestrea con la bilineal en x + t y se resuelve −∇antigua·δt + δΔz = r por mínimos cuadrados.
+  - ∇antigua se calcula por diferencias centrales.
+  - Los pesos son de Huber (k = 1,5, escala MAD): un cambio dentro de las zonas estables apenas mueve el registro.
+  - Converge cuando |δ| < 10⁻⁴ m; si no lo hace en `max_iter` (30), es un error.
+- **`model="vertical"`** ajusta solo Δz, como la mediana de r. **No basta si hubo desplazamiento horizontal en terreno inclinado:** Δz queda sesgado. En el ensayo de la DT salió 0,19–0,26 m frente a 0,15 m, y el resultado siempre lo avisa.
+- Las rejillas pueden ser distintas: la nueva se muestrea por coordenadas. Mismo CRS.
+
+### Cómo elegir las zonas estables
+
+`stable_zones` es obligatorio: polígonos en WKT o en un archivo (GPKG, SHP, GeoJSON), en el CRS de las superficies. Sin zonas estables no se alinea.
+- **Nada que cambie:** vías, roca, losas, bases de edificios. Sin vegetación, acopios ni obra.
+- **Variedad de pendientes:** taludes, cunetas, bordes y escalones en varias orientaciones.
+- **Alejadas del cambio** y repartidas por la zona.
+
+**Observabilidad.** En una zona casi plana, el desplazamiento horizontal se confunde con Δz, **y el residuo no lo delata**. Ensayo de la DT con una zona de 30 × 30 m: plano del 3 % más un relieve de desviación s, ruido de 1 cm.
+
+| s | λ_min | Error horizontal | MAD del residuo |
+|---|---|---|---|
+| 0 a 2 cm | 0,9–1,6·10⁻⁵ | 31 a 100 cm | 1,1–1,2 cm |
+| 10 cm | 0,9–1,7·10⁻⁴ | 0,4 a 5,2 cm | 1,1–1,2 cm |
+| 20 cm | 3,2–6,4·10⁻⁴ | 0,3 a 1,4 cm | 1,1–1,2 cm |
+| 50 cm | 2–4·10⁻³ | 0,2 a 0,5 cm | 1,1–1,2 cm |
+
+El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de 1 celda) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
+
+### Resultado y nivel de detección
+
+- Δ, iteraciones, λ_min con su umbral, y las celdas y el área estables.
+- Residuo en lo estable: mediana, σ_MAD (1,4826·MAD), RMS, P95 de |r| y fracción con |r| > 3·σ_MAD. Si la fracción pasa del 2 % (umbral de la DT), se avisa: parte de las zonas estables cambió o no es estable.
+- **`lod95_estable_m` = 1,96·σ_MAD:** el nivel de detección medido para la diferencia tras el registro.
+  - **La medida es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
+  - **Es menor que 1,96·√2·σ** porque la bilineal de la nueva promedia cuatro celdas y suaviza su ruido. Con ruido iid de σ en cada época, el residuo tiene σ·√(1 + w), con w = ((1 − fx)² + fx²)·((1 − fy)² + fy²) y fx, fy la parte fraccionaria del desplazamiento en celdas.
+  - Ensayo de la DT con σ = 1 cm: LoD95 empírico 2,275 cm; la fórmula con w da 2,280 cm, y la ingenua 2,772 cm.
+
+**Ensayo de la DT (PNOA, ventana de 600 × 600 m, épocas sintéticas con un acopio de 3 m).** Error del volumen del acopio con 4 cuadrados estables de 30 m:
+
+| Registro | Error del volumen | RMS de la DoD en lo estable |
+|---|---|---|
+| Sin registro | +31,1 % | 30,8 cm |
+| Solo vertical | −0,96 % | 20,7 cm |
+| Traslación | −0,04 % | 1,98 cm |
+
+**Coste:** en la tesela completa de 1 km² a 0,5 m (4·10⁶ celdas, casi todas estables), unos 11 s y 1,5 GB.
+
+### Comparar después del registro
+
+`compare_surfaces(surface_new=<*_alineada.tif>, surface_old=<antigua>, threshold="lod95_estable", registration_json=<*_registro.json>)`.
+- **La nueva tiene que ser la alineada de ese registro y la antigua, la suya**: se comprueba por sha256 y, si no, es un error.
+- El umbral es `lod95_estable_m`, y el resultado incluye el registro.
+- Con las σ de la sección 11, `lod95_m` se informa al lado.
+- Sin `registration_json`, `compare_surfaces` no cambia.
+
+**Salidas** en `topo_out`:
+- `*_alineada.tif`: nueva(x + t) − Δz en la rejilla de la antigua, sin dato donde falte un vecino de la bilineal;
+- `*_residuo_estable.tif`: r en las celdas estables;
+- `*_registro.json`: el resultado, con la huella sha256 de las tres superficies.
+
+**Lo que no hace:**
+- rotación, escala ni inclinación (solo traslación 3D);
+- registro de nubes de puntos (ICP) ni M3C2;
+- detección automática de zonas estables;
+- un LoD por celda que dependa de la pendiente;
+- validación con dos épocas reales.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -844,6 +921,7 @@ Se registran en `jobs.jsonl`, y `make_report` resume la base y sus indicadores.
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
+| Comparar dos épocas de distintos levantamientos | `register_surfaces` con `stable_zones` (vías, roca, losas con variedad de pendientes) y después `compare_surfaces` sobre la alineada con `threshold="lod95_estable"` (sección 16) |
 | Volumen de un acopio sin levantamiento previo del suelo | `compute_volume` con `polygon_wkt` = pie con margen fuera y `base_perimeter` ("tin" o "plano"); leer el RMS del perímetro y la caída hacia fuera (sección 15) |
 | Cuánto error cabe esperar en las zonas lejos del suelo medido | `cross_validate_dtm`, leído por tamaño de bloque junto a `*_confianza.tif`; subir `repeats` si avisa «estimación inestable» (sección 14) |
 | Volumen con su incertidumbre, o cambios reales entre fechas | `sigma_z_m` o `accuracy_json` en `compute_volume`; `threshold="lod95"` en `compare_surfaces` (sección 11) |

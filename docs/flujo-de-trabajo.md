@@ -76,6 +76,14 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
 - `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda). Con una rasante (`grade_line`) y la sección típica del proyecto (`template`), también los chaflanes, las áreas de corte y relleno por sección y el volumen por áreas extremas con su acumulado, y con la σ del MDT, su incertidumbre.
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas. Con la σ de cada superficie (`sigma_z_m`, o el JSON de `check_accuracy`), el volumen sale ± su incertidumbre (u y U95), y la diferencia puede usar como umbral el nivel de detección (`threshold="lod95"`). Ver la sección 11 de `parametros.md`.
+- **Comparar dos épocas de levantamientos distintos:** primero `register_surfaces`, con zonas estables que no cambiaron: vías, roca, losas o bases de edificios, con variedad de pendientes.
+  - Alinea la nueva con la antigua (traslación 3D) y mide el error que queda, `lod95_estable_m`.
+  - Después, `compare_surfaces` sobre la `*_alineada.tif`, con `registration_json` y `threshold="lod95_estable"`.
+  - Sin registro, un desajuste de georreferenciación se lee como cambio del terreno.
+  - Si las zonas estables son casi planas, la herramienta lo dice y no inventa un desplazamiento horizontal.
+  - Todavía sin validación con dos épocas reales. Ver la sección 16 de `parametros.md`.
+
+  > "Alinea el MDT de 2026 con el de 2025 usando las vías del polígono estables.gpkg y compara el acopio."
 - **Acopio sin levantamiento previo del suelo:** `compute_volume` con el pie del acopio en `polygon_wkt` y `base_perimeter="tin"` o `"plano"`. La base se toma del perímetro.
   - Es una hipótesis, no una medida.
   - Dibuja el pie con margen fuera del material: un perímetro justo en el pie ya pierde un 2,6 %.
