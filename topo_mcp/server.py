@@ -1928,12 +1928,13 @@ def _volume_sources(s: Path, b: Path | None, sigma_z_m, sigma_z_base_m, accuracy
 
 
 @tool(structured_output=False)
-def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Literal["lod95"] = 0.0,
+def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Literal["lod95", "lod95_estable"] = 0.0,
                      allow_unknown_crs: bool = False,
                      sigma_z_new_m: float | None = None, sigma_z_old_m: float | None = None,
                      accuracy_json_new: str | None = None, accuracy_json_old: str | None = None,
                      accuracy_cover: Literal["NVA", "VVA"] = "NVA",
-                     correlation_length_m: float | None = None) -> list[Any]:
+                     correlation_length_m: float | None = None,
+                     registration_json: str | None = None) -> list[Any]:
     """Diferencia entre dos superficies (nueva - antigua): mapa de cambios GeoTIFF, estadísticas,
     volúmenes ganados/perdidos e imagen. threshold es el nivel de detección: la DoD se entrega completa,
     las celdas con |cambio| >= threshold se marcan en *_significativo.tif y solo ellas cuentan en los
@@ -1942,11 +1943,25 @@ def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Lite
     check_accuracy (accuracy_json_*, bloque accuracy_cover; correlation_length_m como en compute_volume); hay que dar las
     dos. LoD95 = 1,96·√(σ²_nueva + σ²_antigua) por celda. threshold="lod95" lo usa como umbral; con un umbral numérico
     se respeta y se informa lod95_m al lado. Entrega u y U95 = 1,96·u de la ganancia, la pérdida y el neto, sobre las
-    celdas significativas (sin el sesgo que introduce el propio umbral)."""
+    celdas significativas (sin el sesgo que introduce el propio umbral).
+    Tras register_surfaces (H69): registration_json es el *_registro.json; surface_new tiene que ser su *_alineada.tif y
+    surface_old la antigua del registro (se comprueba por sha256; si no, error). threshold="lod95_estable" usa entonces
+    su lod95_estable_m (1,96·σ_MAD del residuo en las zonas estables), y el resultado incluye el registro."""
     params = dict(locals())
+    if registration_json is None:
+        params.pop("registration_json")             # H69: sin registro, el registro de jobs.jsonl queda como antes
     started = time.time()
     a, b = resolve_input(surface_new), resolve_input(surface_old)
     terrain.require_same_crs(a, b, allow_unknown_crs)
+    reg = None
+    if registration_json is not None:
+        from . import registration
+        reg = registration.check_registration(resolve_input(registration_json), a, b)
+        if threshold == "lod95_estable":
+            threshold = reg["lod95_estable_m"]
+            reg["umbral"] = "lod95_estable"
+    elif threshold == "lod95_estable":
+        raise ToolError("threshold=\"lod95_estable\" necesita registration_json (el *_registro.json de register_surfaces).")
     from . import uncertainty as u
     warns: list[str] = []
     jn = resolve_input(accuracy_json_new) if accuracy_json_new else None
@@ -1965,9 +1980,55 @@ def compare_surfaces(surface_new: str, surface_old: str, threshold: float | Lite
     res = terrain.difference(a, b, out, threshold, unc=unc)
     png = render.render_raster(out, sibling_output(out, "", ".png"), hillshade=False, diverging=True)
     res["plot"] = str(png)
+    if reg is not None:
+        res["registro"] = reg
     outs = [out, png] + ([Path(res["significance_raster"])] if res.get("significance_raster") else [])
-    log_job("compare_surfaces", params, [a, b] + [j for j in (jn, jo) if j], outs, result=res, started=started)
+    ins = [a, b] + [j for j in (jn, jo) if j] + ([resolve_input(registration_json)] if registration_json else [])
+    log_job("compare_surfaces", params, ins, outs, result=res, started=started)
     return [Image(path=png), json.dumps(res, ensure_ascii=False)]
+
+
+@tool()
+def register_surfaces(surface_new: str, surface_old: str, stable_zones: str | None = None,
+                      model: Literal["traslacion", "vertical"] = "traslacion", max_iter: int = 30,
+                      allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Registro entre épocas sobre zonas estables (H69): alinea la superficie nueva con la antigua antes de compararlas.
+    Dos levantamientos de la misma zona nunca coinciden del todo (otro vuelo, otra georreferenciación, otra época del
+    marco); sin registro, compare_surfaces atribuye ese desajuste al cambio del terreno.
+    - stable_zones (obligatorio): polígonos en WKT o archivo (GPKG, SHP, GeoJSON), en el CRS de las superficies, de lo que
+      NO cambió: vías, roca, losas, bases de edificios. Con variedad de pendientes y alejados del cambio. Sin ellos, o si no
+      cubren celdas con dato en las dos superficies, error: sin zonas estables no se alinea. Mismo CRS; las rejillas pueden
+      ser distintas (la nueva se muestrea por coordenadas).
+    - Modelo: la nueva se desplaza t = (Δx, Δy) y se baja Δz; en las celdas estables se minimiza
+      r(x) = nueva(x + t) − Δz − antigua(x), con la bilineal y pesos de Huber (k = 1,5, escala MAD).
+      model='traslacion' (Δx, Δy, Δz; Gauss-Newton con el gradiente de la antigua por diferencias centrales; converge con
+      |δ| < 1e-4 m o error al llegar a max_iter) o 'vertical' (solo Δz = mediana de r; si hubo desplazamiento horizontal en
+      terreno inclinado, Δz queda sesgado y se avisa).
+    - Observabilidad: λ_min de la covarianza del gradiente de la antigua (suavizada 1 celda) en las zonas estables. En una
+      zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
+      λ_min < 3e-4 (umbral de la DT), error; nunca se pasa a 'vertical' en silencio.
+    - Resultado: Δ, iteraciones, λ_min, área estable y el residuo en lo estable (mediana, σ_MAD, RMS, P95 de |r|, fracción
+      con |r| > 3·σ_MAD; aviso si supera el 2 %) y lod95_estable_m = 1,96·σ_MAD, el nivel de detección medido para
+      compare_surfaces (threshold="lod95_estable" con registration_json). Sin validación con dos épocas reales todavía.
+    Salidas en topo_out: *_alineada.tif (nueva(x + t) − Δz en la rejilla de la antigua; sin dato donde falte un vecino de la
+    bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (para compare_surfaces)."""
+    params = dict(locals())
+    started = time.time()
+    from . import registration
+    a, b = resolve_input(surface_new), resolve_input(surface_old)
+    terrain.require_same_crs(a, b, allow_unknown_crs)
+    outs = {"alineada": new_output(a, "alineada", ".tif"), "residuo": new_output(a, "residuo_estable", ".tif"),
+            "json": new_output(a, "registro", ".json")}
+    try:
+        res = registration.run(a, b, stable_zones, model, max_iter, outs)
+    except ToolError:
+        for p in outs.values():
+            p.unlink(missing_ok=True)
+        raise
+    res["archivos_salida"] = {k: str(v) for k, v in outs.items()}
+    log_job("register_surfaces", params, [a, b], [outs["alineada"], outs["residuo"], outs["json"]], result=res,
+            started=started)
+    return res
 
 
 # --------------------------------------------------------------------------- visualización
