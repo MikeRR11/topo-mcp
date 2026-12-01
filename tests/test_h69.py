@@ -58,12 +58,13 @@ def write_tif(path: Path, z: np.ndarray) -> Path:
     return path
 
 
-def epochs(tmp: Path, fn=relief, t=T, noise=0.0, seed=0, change=None, pile=True):
+def epochs(tmp: Path, fn=relief, t=T, noise=0.0, seed=0, change=None, pile=True, dist="normal"):
     """antigua(x) = fn(x); nueva(x) = fn(x − t) + Δz (+ acopio en la nueva) (+ ruido iid en cada época)."""
     x, y = centers()
     rng = np.random.default_rng(seed)
-    old = fn(x, y) + (rng.normal(0, noise, x.shape) if noise else 0.0)
-    new = fn(x - t[0], y - t[1]) + t[2] + (cone(x, y) if pile else 0.0) + (rng.normal(0, noise, x.shape) if noise else 0.0)
+    draw = (lambda: rng.normal(0, noise, x.shape)) if dist == "normal" else (lambda: rng.laplace(0, noise, x.shape))
+    old = fn(x, y) + (draw() if noise else 0.0)
+    new = fn(x - t[0], y - t[1]) + t[2] + (cone(x, y) if pile else 0.0) + (draw() if noise else 0.0)
     if change is not None:
         new = new + change
     return write_tif(tmp / "nueva.tif", new), write_tif(tmp / "antigua.tif", old)
@@ -114,9 +115,10 @@ def test_7c_changed_stable_cells(tmp_path):
     h, z = dh(r)
     assert h <= 5e-3 and abs(z) <= 5e-3, (h, z)
     st = r["residuo_estable"]
-    assert st["fraccion_mayor_3sigma"] > 0.02 and any("cambió o no es estable" in w for w in r["avisos"])
-    assert r["lod95_estable_m"] == pytest.approx(1.96 * st["sigma_mad_m"], rel=1e-12)
-    assert r["lod95_estable_m"] < 0.02 and st["rms_m"] > 0.3                    # robusto: el MAD no ve los +3 m
+    # Enmienda 1: aviso de E2 (|r| > 6·σ_MAD en más del 3 %); el LoD (P95) queda inflado, y el aviso lo dice
+    assert st["fraccion_mayor_6sigma"] > 0.03 and any("cambió o no es estable" in w for w in r["avisos"])
+    assert r["lod95_estable_m"] == st["p95_abs_m"] and st["lod95_normal_m"] == pytest.approx(1.96 * st["sigma_mad_m"])
+    assert st["sigma_mad_m"] < 0.005 and st["rms_m"] > 0.3                     # robusto: el MAD no ve los +3 m
 
 
 # ------------------------------------------------------------------------------------------------ 7(d)
@@ -269,3 +271,34 @@ def test_bilinear_strict():
     assert v[1] == pytest.approx(a[1, 1]) and np.isnan(v[2]) and np.isnan(v[3])
     b = a.copy(); b[1, 1] = np.nan
     assert np.isnan(reg.bilinear_strict(b, Tg, np.array([1.2]), np.array([2.8]))[0])
+
+
+# ------------------------------------------------------------------------------------------------ 7(h), Enmienda 1
+
+def test_7h_heavy_tails_lod_is_the_p95(tmp_path):
+    """Ruido de Laplace (b = 1 cm) en cada época, sin cambio: el LoD es el P95 de |r| (no 1,96·σ_MAD), el 5 % de lo estable
+    queda por encima y no hay aviso de zonas que cambiaron."""
+    from scipy.ndimage import map_coordinates
+    import shapely
+    n, o = epochs(tmp_path, noise=0.01, seed=21, dist="laplace")
+    r = s.register_surfaces(str(n), str(o), STABLE)
+    d = r["desplazamiento"]
+    with rasterio.open(n) as a, rasterio.open(o) as b:
+        new, old = a.read(1), b.read(1)
+    x, y = centers()
+    stable = np.asarray(shapely.contains_xy(shapely.from_wkt(STABLE), x, y))
+    # residuo independiente: bilineal de scipy (map_coordinates de orden 1) sobre la nueva en x + t
+    col = (x + d["dx_m"] - X0) / RES - 0.5
+    row = (Y0 + SIZE - (y + d["dy_m"])) / RES - 0.5
+    zn = map_coordinates(new, [row[stable], col[stable]], order=1, mode="constant", cval=np.nan)
+    res = zn - d["dz_m"] - old[stable]
+    res = res[np.isfinite(res)]
+    p95 = float(np.percentile(np.abs(res), 95))
+    st = r["residuo_estable"]
+    assert abs(r["lod95_estable_m"] - p95) <= 0.03 * p95, (r["lod95_estable_m"], p95)
+    above = float(np.mean(np.abs(res) > r["lod95_estable_m"]))
+    assert 0.045 <= above <= 0.055, above
+    assert st["razon_p95_normal"] > 1.05                                         # colas pesadas: P95 > 1,96·σ_MAD
+    assert float(np.mean(np.abs(res) > st["lod95_normal_m"])) > 0.06             # 1,96·σ_MAD no es un nivel del 95 %
+    assert not any("cambió o no es estable" in w for w in r["avisos"])
+    assert st["fraccion_mayor_6sigma"] <= 0.03

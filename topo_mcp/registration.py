@@ -34,13 +34,16 @@ HUBER_K = 1.5
 MAD_K = 1.4826                 # σ = 1,4826·MAD para una normal
 LAMBDA_MIN = 3e-4              # umbral de observabilidad (DT, hecho 2)
 TOL = 1e-4                     # convergencia: |δ| < 1e-4 m
-WARN_FRACTION = 0.02           # aviso si más del 2 % de las celdas estables tiene |r| > 3·σ_MAD (DT)
+WARN_FRACTION = 0.03           # aviso si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (Enmienda 1 de la DT)
+WARN_SIGMAS = 6.0
 NODATA = -9999.0
 WARN_UNSTABLE = "parte de las zonas estables cambió o no es estable"
 WARN_VERTICAL = ("si hubo desplazamiento horizontal en terreno inclinado, Δz queda sesgado (hecho 1 de la DT: 0,19–0,26 m "
                  "frente a 0,15 m)")
-LOD_DEF = ("lod95_estable_m = 1,96·σ_MAD del residuo en las zonas estables: el error de la diferencia tras el registro, "
-           "medido; incluye el suavizado de la bilineal de la nueva, por eso es menor que 1,96·√2·σ")
+LOD_DEF = ("lod95_estable_m = P95 de |r| en las zonas estables (cuantil empírico, sin suponer ninguna distribución): el 5 % "
+           "de lo estable queda por encima, por definición. lod95_normal_m = 1,96·σ_MAD coincide con él solo si el residuo "
+           "es gaussiano; en terreno real las colas son pesadas (quiebres del TIN entre épocas) y el P95 es mayor. El P95 se "
+           "infla si las zonas estables cambiaron: lo vigila el aviso de |r| > 6·σ_MAD")
 
 
 def read(path: Path) -> tuple[np.ndarray, Any, Any]:
@@ -144,9 +147,13 @@ def residual_stats(r: np.ndarray) -> dict[str, Any]:
     med = float(np.median(r))
     s = MAD_K * float(np.median(np.abs(r - med)))
     a = np.abs(r)
-    return {"mediana_m": med, "sigma_mad_m": s, "rms_m": float(np.sqrt(np.mean(r ** 2))),
-            "p95_abs_m": float(np.percentile(a, 95)), "fraccion_mayor_3sigma": float(np.mean(a > 3 * s)) if s > 0 else 0.0,
-            "lod95_estable_m": 1.96 * s}
+    p95 = float(np.percentile(a, 95))
+    normal = 1.96 * s
+    return {"mediana_m": med, "sigma_mad_m": s, "rms_m": float(np.sqrt(np.mean(r ** 2))), "p95_abs_m": p95,
+            "fraccion_mayor_3sigma": float(np.mean(a > 3 * s)) if s > 0 else 0.0,
+            "fraccion_mayor_6sigma": float(np.mean(a > WARN_SIGMAS * s)) if s > 0 else 0.0,
+            "lod95_estable_m": p95, "lod95_normal_m": normal,
+            "razon_p95_normal": p95 / normal if normal > 0 else None}
 
 
 def aligned(new: np.ndarray, Tn, shape: tuple[int, int], To, t: tuple[float, float], dz: float) -> np.ndarray:
@@ -201,9 +208,10 @@ def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, 
     if r.size < 3:
         raise ToolError("Sin zonas estables con dato en las dos superficies no se alinea.")
     st = residual_stats(r)
-    if st["fraccion_mayor_3sigma"] > WARN_FRACTION:
-        warns.append(f"{100 * st['fraccion_mayor_3sigma']:.1f} % de las celdas estables tiene |r| > 3·σ_MAD (> "
-                     f"{100 * WARN_FRACTION:g} %, umbral de la DT): {WARN_UNSTABLE}.")
+    if st["fraccion_mayor_6sigma"] > WARN_FRACTION:
+        warns.append(f"{100 * st['fraccion_mayor_6sigma']:.1f} % de las celdas estables tiene |r| > 6·σ_MAD (> "
+                     f"{100 * WARN_FRACTION:g} %, umbral de la DT; sin cambio, 0,75–1,31 % en terreno real): "
+                     f"{WARN_UNSTABLE}. El LoD (P95) queda inflado.")
     if model == "vertical":
         warns.append(f"Modelo vertical: {WARN_VERTICAL}.")
     res_grid = np.full(old.shape, np.nan)
