@@ -145,6 +145,15 @@ def write_classes(path: Path, cls: np.ndarray, ref: Path) -> None:
         d.write(cls, 1)
 
 
+def _memory_driver():
+    """Controlador vectorial en memoria: «MEM» (GDAL ≥ 3.11, donde «Memory» está obsoleto) o «Memory» en versiones
+    anteriores."""
+    d = ogr.GetDriverByName("MEM")
+    if d is not None and d.GetMetadataItem("DCAP_VECTOR") == "YES":
+        return d
+    return ogr.GetDriverByName("Memory")
+
+
 def polygonize(cls_tif: Path, gpkg: Path, cuts: list[float], units: str) -> int:
     src = gdal.Open(str(cls_tif))
     band = src.GetRasterBand(1)
@@ -153,7 +162,7 @@ def polygonize(cls_tif: Path, gpkg: Path, cuts: list[float], units: str) -> int:
         srs = osr.SpatialReference(); srs.ImportFromWkt(src.GetProjection())
     # Polygonize a una capa en memoria y una sola transacción en el GPKG: escribir decenas de miles de polígonos de uno en
     # uno en un GPKG (una transacción por polígono) costaba ~220 s en una tesela de 1 km² a 0,5 m
-    mem = ogr.GetDriverByName("Memory").CreateDataSource("")
+    mem = _memory_driver().CreateDataSource("")
     tmp = mem.CreateLayer("p", srs, ogr.wkbPolygon)
     tmp.CreateField(ogr.FieldDefn("clase", ogr.OFTInteger))
     gdal.Polygonize(band, band, tmp, 0, [], callback=None)       # máscara = la propia banda: sin la clase 0

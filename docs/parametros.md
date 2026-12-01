@@ -923,7 +923,11 @@ Pendientes, orientaciones y sombreado son productos de uso diario: estudios de s
 ### Algoritmo y convenciones
 
 - **`gdal.DEMProcessing` con Horn, sin `computeEdges`.** Pendiente, orientación y sombreado salen idénticos al bit a los de `gdaldem` con esas opciones. El borde del ráster y las celdas con algún vecino sin dato quedan sin dato: en una rejilla de 200 × 200, 796 celdas de borde.
-- **`gdal.DEMProcessing` calcula en float32:** con cotas de ~130 m, el redondeo da ~0,002 % de pendiente (DT: Horn de GDAL frente a un Horn propio, dentro de 0,002 %).
+- **`gdal.DEMProcessing` calcula en float32, y el redondeo de las cotas crece con la cota.** Es un efecto del redondeo, no del algoritmo:
+  - con cotas de ~130 m, ~0,002 % de pendiente (DT: Horn de GDAL frente a un Horn propio, dentro de 0,002 %);
+  - en MDT de alta montaña (por ejemplo, entre 2600 y 4000 m), el redondeo de float32 es de ~10⁻⁴ m. Los mismos planos a cota 1500, con el MDT en float32, dan hasta 0,025 % de pendiente y 0,76° de orientación en el plano del 2 %;
+  - en planos más empinados la orientación se ve menos afectada: 0,07° al 15 % y 0,02° al 60 %;
+  - queda muy por debajo del suelo de ruido de cualquier levantamiento real (sección siguiente). Donde importa es en la orientación de terrenos casi llanos, que el umbral de llano ya deja indefinida si se da σ.
 - **Pendiente** en `slope_units` = `"pct"` (por defecto) o `"deg"`.
 - **Orientación** con la convención de `gdaldem`: el azimut de la máxima pendiente **descendente**, desde el norte, en sentido horario, en [0, 360). Un plano que sube hacia el este da 270°; uno que sube hacia el norte, 180°.
   - Donde la pendiente queda por debajo del umbral de llano, la orientación es **indefinida** (sin dato). El umbral es el P95 del suelo de ruido si hay σ, y 0 si no la hay.
