@@ -11,7 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Registro entre épocas sobre zonas estables (`register_surfaces`, H69).** Alinea la época nueva con la antigua antes de compararlas, usando solo las zonas estables que declara el usuario.
   - Modelo `"traslacion"` (Δx, Δy, Δz por Gauss-Newton con la bilineal y pesos de Huber) o `"vertical"` (Δz como mediana; avisa de que queda sesgado si hubo desplazamiento horizontal en pendiente).
   - Observabilidad: con zonas estables casi planas (λ_min < 3·10⁻⁴), error en vez de un desplazamiento horizontal inventado.
-  - Residuo en lo estable (mediana, σ_MAD, RMS, P95 y fracción > 3σ, con aviso) y `lod95_estable_m` = 1,96·σ_MAD, que tiene en cuenta el suavizado de la bilineal.
+  - Residuo en lo estable (mediana, σ_MAD, RMS, P95 y fracciones > 3σ y > 6σ) y `lod95_estable_m` = P95 de |r|, el cuantil empírico: en terreno real las colas son pesadas y 1,96·σ_MAD (`lod95_normal_m`, informado al lado) no es un nivel del 95 %. Aviso de zonas que cambiaron con más del 3 % de las celdas estables por encima de 6·σ_MAD.
   - Salidas `*_alineada.tif`, `*_residuo_estable.tif` y `*_registro.json`.
   - `compare_surfaces(..., registration_json)`: comprueba por sha256 que compara la alineada y la antigua de ese registro, y admite `threshold="lod95_estable"`. Sin el parámetro, no cambia.
   - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Sin validación todavía con dos épocas reales.

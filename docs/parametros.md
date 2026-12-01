@@ -867,11 +867,22 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 ### Resultado y nivel de detección
 
 - Δ, iteraciones, λ_min con su umbral, y las celdas y el área estables.
-- Residuo en lo estable: mediana, σ_MAD (1,4826·MAD), RMS, P95 de |r| y fracción con |r| > 3·σ_MAD. Si la fracción pasa del 2 % (umbral de la DT), se avisa: parte de las zonas estables cambió o no es estable.
-- **`lod95_estable_m` = 1,96·σ_MAD:** el nivel de detección medido para la diferencia tras el registro.
-  - **La medida es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
+- Residuo en lo estable: mediana, σ_MAD (1,4826·MAD), RMS, P95 de |r|, y fracciones con |r| > 3·σ_MAD y > 6·σ_MAD.
+- **`lod95_estable_m` = P95 de |r| en las celdas estables:** el nivel de detección medido para la diferencia tras el registro. Es el cuantil empírico, no supone ninguna distribución: el 5 % de lo estable queda por encima por definición.
+- **`lod95_normal_m` = 1,96·σ_MAD** y **`razon_p95_normal`** se informan al lado. Si el residuo fuera gaussiano coincidirían; con ruido gaussiano de 1 cm salen 2,282 y 2,276 cm.
+  - **En terreno real las colas son pesadas:** las triangulaciones de las dos épocas difieren en los quiebres. Por eso el P95 es mayor que 1,96·σ_MAD; en PNOA la razón es de 1,65 a 1,90 (hecho 5). 1,96·σ_MAD marcaría como cambio entre el 15 y el 17 % de lo estable: no es un nivel del 95 %.
+  - **El P95 se infla si las zonas estables cambiaron.** Lo vigila un aviso: si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (umbral de la DT; sin cambio, entre 0,75 y 1,31 % en PNOA), parte de las zonas estables cambió o no es estable, y el LoD queda inflado.
+  - **La escala del residuo es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
   - **Es menor que 1,96·√2·σ** porque la bilineal de la nueva promedia cuatro celdas y suaviza su ruido. Con ruido iid de σ en cada época, el residuo tiene σ·√(1 + w), con w = ((1 − fx)² + fx²)·((1 − fy)² + fy²) y fx, fy la parte fraccionaria del desplazamiento en celdas.
   - Ensayo de la DT con σ = 1 cm: LoD95 empírico 2,275 cm; la fórmula con w da 2,280 cm, y la ingenua 2,772 cm.
+
+**Hecho 5, colas pesadas (DT, PNOA realista: la nueva es el TIN de los puntos desplazados, sin ningún cambio en las zonas estables).**
+
+| Zonas estables | σ_MAD | 1,96·σ_MAD | P95 de \|r\| | Celdas sobre 1,96·σ_MAD | > 3σ | > 6σ |
+|---|---|---|---|---|---|---|
+| 4 cuadrados de 30 m | 0,795 cm | 1,558 cm | 2,568 cm | 14,7 % | 6,0 % | 0,75 % |
+| Todo menos el cambio | 0,840 cm | 1,646 cm | 3,125 cm | 17,1 % | 8,1 % | 1,31 % |
+| Analítico con ruido gaussiano | 1,161 cm | 2,276 cm | 2,282 cm | 5,1 % | 0,3 % | — |
 
 **Ensayo de la DT (PNOA, ventana de 600 × 600 m, épocas sintéticas con un acopio de 3 m).** Error del volumen del acopio con 4 cuadrados estables de 30 m:
 

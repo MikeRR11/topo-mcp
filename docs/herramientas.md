@@ -602,7 +602,7 @@ se respeta y se informa lod95_m al lado. Entrega u y U95 = 1,96·u de la gananci
 celdas significativas (sin el sesgo que introduce el propio umbral).
 Tras register_surfaces (H69): registration_json es el *_registro.json; surface_new tiene que ser su *_alineada.tif y
 surface_old la antigua del registro (se comprueba por sha256; si no, error). threshold="lod95_estable" usa entonces
-su lod95_estable_m (1,96·σ_MAD del residuo en las zonas estables), y el resultado incluye el registro.
+su lod95_estable_m (P95 de |r| en las zonas estables), y el resultado incluye el registro.
 
 | Parámetro | Tipo | Por defecto |
 |---|---|---|
@@ -972,8 +972,10 @@ marco); sin registro, compare_surfaces atribuye ese desajuste al cambio del terr
   zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
   λ_min < 3e-4 (umbral de la DT), error; nunca se pasa a 'vertical' en silencio.
 - Resultado: Δ, iteraciones, λ_min, área estable y el residuo en lo estable (mediana, σ_MAD, RMS, P95 de |r|, fracción
-  con |r| > 3·σ_MAD; aviso si supera el 2 %) y lod95_estable_m = 1,96·σ_MAD, el nivel de detección medido para
-  compare_surfaces (threshold="lod95_estable" con registration_json). Sin validación con dos épocas reales todavía.
+  con |r| > 3·σ_MAD y > 6·σ_MAD; aviso de zonas que cambiaron si la de 6·σ_MAD supera el 3 %, umbral de la DT) y
+  lod95_estable_m = P95 de |r| (cuantil empírico), el nivel de detección medido para compare_surfaces
+  (threshold="lod95_estable" con registration_json); también lod95_normal_m = 1,96·σ_MAD, que solo coincide con el
+  P95 si el residuo es gaussiano (en terreno real las colas son pesadas). Sin validación con dos épocas reales todavía.
 Salidas en topo_out: *_alineada.tif (nueva(x + t) − Δz en la rejilla de la antigua; sin dato donde falte un vecino de la
 bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (para compare_surfaces).
 
