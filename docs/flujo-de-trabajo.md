@@ -76,6 +76,12 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
 - `extract_profile`: perfil sobre una polilínea, en CSV y PNG.
 - `cross_sections`: abscisado de un eje (K0+000), su perfil longitudinal y secciones transversales cada `interval_m`, en CSV, GPKG y DXF (convención de lados de Civil 3D: negativo a la izquierda). Con una rasante (`grade_line`) y la sección típica del proyecto (`template`), también los chaflanes, las áreas de corte y relleno por sección y el volumen por áreas extremas con su acumulado, y con la σ del MDT, su incertidumbre.
 - `compute_volume` y `compare_surfaces`: volúmenes de corte y relleno, y cambios entre fechas. Con la σ de cada superficie (`sigma_z_m`, o el JSON de `check_accuracy`), el volumen sale ± su incertidumbre (u y U95), y la diferencia puede usar como umbral el nivel de detección (`threshold="lod95"`). Ver la sección 11 de `parametros.md`.
+- **Cotas puntuales:** `spot_heights` da cotas en rejilla (múltiplos exactos del paso) y, con un radio y un relieve mínimo según la escala del plano, cumbres y fondos.
+  - Descarta las cotas donde el `*_confianza.tif` dice que el MDT está a más de 2 m del suelo medido.
+  - Entrega un GPKG, un CSV PNEZD para Civil 3D y un DXF con puntos y rótulos.
+  - Ver la sección 18 de `parametros.md`.
+
+  > "Saca cotas cada 10 m y las cumbres y fondos con radio 25 m y 1 m de relieve, en el polígono del lote."
 - **Pendientes, orientaciones y sombreado:** `terrain_derivatives` sobre el MDT (Horn de `gdaldem`).
   - Con los cortes de tu norma en `slope_classes`, da el área por clase (dentro de un polígono, si lo indicas) y los polígonos de cada clase. No hay clases por defecto.
   - Con `sigma_z_m` (o el JSON de `check_accuracy`), da el suelo de ruido: la pendiente que aparece solo por el ruido. Avisa si una clase baja no se distingue de él; entonces sube `analysis_cell_m`.

@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **34 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **35 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`spot_heights`](#spot_heights), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
 
 ## Inspección
 
@@ -986,6 +986,42 @@ bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (p
 | `stable_zones` | texto (opcional) | — |
 | `model` | `traslacion` \| `vertical` | `traslacion` |
 | `max_iter` | entero | `30` |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `spot_heights`
+
+Cotas puntuales del MDT en rejilla y en los puntos característicos (cumbres y fondos), para el plano y Civil 3D (H61
+paso 2). Ninguna cota se rotula donde el MDT es una interpolación lejos del suelo medido.
+- Hace falta spacing_m (rejilla), o la pareja extreme_radius_m y extreme_min_relief_m (extremos), o las dos cosas.
+- Rejilla: puntos (i·s, j·s), múltiplos exactos de spacing_m en el CRS, dentro de polygon_wkt (estrictamente) o, sin él,
+  en las celdas con dato. La cota es la bilineal de check_accuracy.
+- Confianza: confidence_raster, o el *_confianza.tif hermano del MDT (create_surface) si existe. d = banda 1 (distancia
+  al suelo medido) en la celda del punto. Con d > max_ground_dist_m (2 m por defecto: en PNOA quita el 0,22 % de una
+  rejilla de 10 m, solo sobre vacíos claros) el punto se excluye, se cuenta y va a la capa «excluidas». Sin confianza
+  no se excluye nada, con aviso.
+- Extremos (SIN valores por defecto: el número depende por completo de la escala, que da el usuario): una celda es
+  cumbre si es el máximo ESTRICTO en el disco de radio R = extreme_radius_m, el disco está entero dentro del dato y la
+  celda supera en al menos Δh = extreme_min_relief_m la media del anillo de radio R (una celda de ancho). El fondo, al
+  revés. Una meseta de techo plano no da cumbre. Se filtran por la confianza igual que la rejilla. Con sigma_z_m y
+  Δh < 10·σ, aviso: Δh no separa los extremos del ruido.
+- Rótulos con decimals decimales y label_decimal_sep.
+Salidas en topo_out: *_cotas.gpkg (capas «cotas», PointZ con z, tipo, d_suelo_m y etiqueta, y «excluidas»),
+*_cotas.csv en PNEZD para Civil 3D (número, NORTE, ESTE, cota con 3 decimales, descripción; sin cabecera) y
+*_cotas.dxf métrico (POINT con Z y TEXT con la cota en las capas COTA_REJILLA, COTA_CUMBRE y COTA_FONDO).
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `spacing_m` | número (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+| `confidence_raster` | texto (opcional) | — |
+| `max_ground_dist_m` | número | `2.0` |
+| `extreme_radius_m` | número (opcional) | — |
+| `extreme_min_relief_m` | número (opcional) | — |
+| `sigma_z_m` | número (opcional) | — |
+| `decimals` | entero | `2` |
+| `label_height_m` | número | `2.0` |
+| `label_decimal_sep` | `,` \| `.` | `,` |
 | `allow_unknown_crs` | sí/no | `False` |
 
 ### `suggest_profile`

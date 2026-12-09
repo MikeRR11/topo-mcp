@@ -990,6 +990,70 @@ La clase de más del 30 % baja 4,4 puntos de 0,5 a 5 m, y las colas se suavizan.
 - clases normativas;
 - algoritmos distintos de Horn.
 
+## 18. Cotas puntuales y extremos (`spot_heights`)
+
+El plano topográfico lleva cotas puntuales, en rejilla y en los puntos característicos (cumbres y fondos), y Civil 3D las importa como puntos. `spot_heights` las calcula sobre el MDT. **Ninguna cota se rotula donde el MDT es una interpolación lejos del suelo medido.** Hace falta `spacing_m` (rejilla), o `extreme_radius_m` con `extreme_min_relief_m` (extremos), o las dos cosas.
+
+### Rejilla
+
+- Puntos en (i·s, j·s): **múltiplos exactos de `spacing_m` en el CRS**, no del borde del polígono. Así, dos planos de la misma zona comparten la rejilla.
+- Se toman los puntos estrictamente dentro de `polygon_wkt` (el contorno no cuenta) o, sin polígono, en las celdas con dato del MDT.
+- La cota es la bilineal de `check_accuracy`.
+
+### Confianza: qué cotas se excluyen
+
+- La distancia al suelo medido d es la banda 1 de `*_confianza.tif`, en la celda del punto. Se toma de `confidence_raster` o, si no se da, del `*_confianza.tif` hermano que deja `create_surface`.
+- Con d > `max_ground_dist_m` (2 m por defecto), el punto se excluye. Se cuenta y va a la capa `excluidas` del GPKG con su motivo, para revisarlo. También se excluyen los puntos sin cota o sin dato de confianza.
+- **Por qué 2 m** (DT, tesela PNOA de calibración, suelo TIN):
+
+  | Paso | Puntos | d P50 | d P99 | d máx. | Excluidos con d > 1 m | > 2 m | > 3 m |
+  |---|---|---|---|---|---|---|---|
+  | 10 m | 9801 | 0,31 m | 1,49 m | 3,69 m | 4,37 % | 0,22 % | 0,02 % |
+  | 20 m | 2401 | 0,31 m | 1,49 m | 2,14 m | 4,16 % | 0,13 % | 0 % |
+
+  Con un máximo de 2 m se quitan solo las cotas sobre vacíos claros. Ahí el error de predicción del MDT ya pasa de los 25–45 cm (sección 14).
+- **Sin confianza no se excluye nada**, y el resultado avisa: sin `*_confianza.tif` no se sabe qué cotas están interpoladas.
+
+### Cumbres y fondos
+
+**Definición.** Una celda del MDT es **cumbre** si se cumplen las tres condiciones:
+- es el **máximo estricto** dentro del disco de radio R (`extreme_radius_m`), con las celdas cuyo centro está a ≤ R;
+- el disco entero está dentro del dato;
+- supera en al menos Δh (`extreme_min_relief_m`) la **media del anillo** de radio R: las celdas con el centro a una distancia en (R − res, R], una celda de ancho.
+
+El **fondo** se define al revés. Los extremos se filtran por la confianza igual que la rejilla.
+- **Una meseta de techo plano no da cumbre** (no hay máximo estricto), ni un fondo plano da fondo.
+- El GPKG guarda en `relieve_m` el Δh de cada extremo.
+
+**Escala.** El número de extremos depende por completo de R y Δh, y **no hay valores por defecto**: los da el usuario según la escala de su plano. DT, tesela PNOA (montaña con bosque, 1 km²):
+
+| R | Δh | Cumbres | Fondos |
+|---|---|---|---|
+| 5 m | 0,5 m | 340 | 17 |
+| 10 m | 0,5 m | 79 | 5 |
+| 10 m | 1,0 m | 56 | 2 |
+
+**Ruido.** En un llano con ruido de σ = 3 cm y R = 5 m, Δh = 0,1 m (3,3σ) da 61 cumbres y 57 fondos falsos en 4 ha; Δh = 0,5 m (16,7σ) no da ninguno. Con `sigma_z_m` y Δh < 10·σ (umbral de la DT), el resultado avisa: Δh no separa los extremos del ruido.
+
+**Cálculo.** Un máximo estricto del disco es también máximo del cuadrado inscrito en él. Ese filtro, separable y rápido, da los candidatos, y en cada candidato se comprueba la definición exacta sobre el disco. La tesela de 1 km² a 0,5 m, con rejilla de 10 m y extremos con R = 25 m, tarda unos 15 s con 0,5 GB.
+
+### Salidas
+
+En `topo_out`:
+- `*_cotas.gpkg`:
+  - capa `cotas`, PointZ con `z`, `tipo` (rejilla, cumbre o fondo), `d_suelo_m`, `etiqueta` y `relieve_m`;
+  - capa `excluidas`, con su `motivo`.
+- `*_cotas.csv` en **PNEZD** para Civil 3D, sin cabecera: número, **norte (y)**, **este (x)**, cota con 3 decimales y descripción (el tipo). **El norte va antes que el este**: el formato «PNEZD (delimitado por comas)» de Civil 3D lee así las columnas.
+- `*_cotas.dxf` métrico, con la misma cabecera que el DXF de curvas para Civil 3D: un POINT con Z y un TEXT con la cota (`decimals`, `label_decimal_sep`, `label_height_m`). Las capas son `COTA_REJILLA`, `COTA_CUMBRE` y `COTA_FONDO`.
+
+Se registra en `jobs.jsonl`, y `make_report` resume la rejilla, los extremos y las exclusiones.
+
+**Lo que no hace:**
+- hidrología (paso 3);
+- prominencia topográfica;
+- puntos de quiebre de vías;
+- rotulado con anticolisión.
+
 ## Resumen rápido
 
 | Situación | Ajuste principal |
@@ -1008,6 +1072,7 @@ La clase de más del 30 % baja 4,4 puntos de 0,5 a 5 m, y las colas se suavizan.
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
 | Entregar los productos con su trazabilidad | `make_report` al final, con `products` si hay que incluir el MDT (sección 12) |
 | Recibir una entrega LiDAR de un proveedor | `qc_delivery` con la `spec` del contrato y su `aoi` (sección 13) |
+| Cotas puntuales para el plano o para Civil 3D | `spot_heights` con `spacing_m` y, si se quieren cumbres y fondos, `extreme_radius_m` y `extreme_min_relief_m` según la escala; junto al `*_confianza.tif` del MDT (sección 18) |
 | Pendientes y clases de pendiente para un estudio | `terrain_derivatives` con los cortes de la norma en `slope_classes`, `sigma_z_m` para el suelo de ruido y `analysis_cell_m` si las clases bajas no se distinguen del ruido (sección 17) |
 | Comparar dos épocas de distintos levantamientos | `register_surfaces` con `stable_zones` (vías, roca, losas con variedad de pendientes) y después `compare_surfaces` sobre la alineada con `threshold="lod95_estable"` (sección 16) |
 | Volumen de un acopio sin levantamiento previo del suelo | `compute_volume` con `polygon_wkt` = pie con margen fuera y `base_perimeter` ("tin" o "plano"); leer el RMS del perímetro y la caída hacia fuera (sección 15) |

@@ -8,6 +8,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Cotas puntuales y extremos (`spot_heights`, H61 paso 2).**
+  - Rejilla anclada a múltiplos exactos del paso en el CRS, dentro de un polígono o del dato, con la cota bilineal de `check_accuracy`.
+  - Cumbres y fondos: máximo (mínimo) estricto en un disco de radio R entero dentro del dato y con un relieve mínimo frente a la media del anillo de radio R. Sin valores por defecto, porque dependen de la escala. Las mesetas no dan cumbre.
+  - Se excluyen las cotas con más de 2 m de distancia al suelo medido según `*_confianza.tif`, y se guardan aparte para revisarlas. Sin confianza, se avisa.
+  - Salidas: GPKG (`cotas` y `excluidas`), CSV PNEZD para Civil 3D (norte antes que este) y DXF métrico con POINT y TEXT en COTA_REJILLA, COTA_CUMBRE y COTA_FONDO.
+  - Tesela PNOA de 1 km² con rejilla de 10 m y extremos con R = 25 m: unos 15 s y 0,5 GB.
 - **Derivadas del MDT y clases de pendiente (`terrain_derivatives`, H61 paso 1).**
   - Pendiente (% o grados), orientación y sombreado con Horn de `gdal.DEMProcessing`, sin `computeEdges`: idénticos al bit a `gdaldem`. Orientación con la convención de `gdaldem` (pendiente descendente desde el norte, horario), indefinida por debajo del umbral de llano.
   - Suelo de ruido de la pendiente con σ (`sigma_z_m` o `accuracy_json`): σ_g = 0,433·σ/res, media en llano σ_g·√(π/2) y P95 2,448·σ_g, con aviso si un corte de clase queda por debajo. Con 3 cm a 0,5 m, un llano sale al 3,3 % de media.
