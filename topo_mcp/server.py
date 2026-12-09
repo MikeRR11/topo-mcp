@@ -2137,6 +2137,138 @@ def terrain_derivatives(dtm: str, products: list[str] | None = None, slope_units
 
 
 @tool()
+def spot_heights(dtm: str, spacing_m: float | None = None, polygon_wkt: str | None = None,
+                 confidence_raster: str | None = None, max_ground_dist_m: float = 2.0,
+                 extreme_radius_m: float | None = None, extreme_min_relief_m: float | None = None,
+                 sigma_z_m: float | None = None, decimals: int = 2, label_height_m: float = 2.0,
+                 label_decimal_sep: Literal[",", "."] = ",", allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Cotas puntuales del MDT en rejilla y en los puntos característicos (cumbres y fondos), para el plano y Civil 3D (H61
+    paso 2). Ninguna cota se rotula donde el MDT es una interpolación lejos del suelo medido.
+    - Hace falta spacing_m (rejilla), o la pareja extreme_radius_m y extreme_min_relief_m (extremos), o las dos cosas.
+    - Rejilla: puntos (i·s, j·s), múltiplos exactos de spacing_m en el CRS, dentro de polygon_wkt (estrictamente) o, sin él,
+      en las celdas con dato. La cota es la bilineal de check_accuracy.
+    - Confianza: confidence_raster, o el *_confianza.tif hermano del MDT (create_surface) si existe. d = banda 1 (distancia
+      al suelo medido) en la celda del punto. Con d > max_ground_dist_m (2 m por defecto: en PNOA quita el 0,22 % de una
+      rejilla de 10 m, solo sobre vacíos claros) el punto se excluye, se cuenta y va a la capa «excluidas». Sin confianza
+      no se excluye nada, con aviso.
+    - Extremos (SIN valores por defecto: el número depende por completo de la escala, que da el usuario): una celda es
+      cumbre si es el máximo ESTRICTO en el disco de radio R = extreme_radius_m, el disco está entero dentro del dato y la
+      celda supera en al menos Δh = extreme_min_relief_m la media del anillo de radio R (una celda de ancho). El fondo, al
+      revés. Una meseta de techo plano no da cumbre. Se filtran por la confianza igual que la rejilla. Con sigma_z_m y
+      Δh < 10·σ, aviso: Δh no separa los extremos del ruido.
+    - Rótulos con decimals decimales y label_decimal_sep.
+    Salidas en topo_out: *_cotas.gpkg (capas «cotas», PointZ con z, tipo, d_suelo_m y etiqueta, y «excluidas»),
+    *_cotas.csv en PNEZD para Civil 3D (número, NORTE, ESTE, cota con 3 decimales, descripción; sin cabecera) y
+    *_cotas.dxf métrico (POINT con Z y TEXT con la cota en las capas COTA_REJILLA, COTA_CUMBRE y COTA_FONDO)."""
+    params = dict(locals())
+    started = time.time()
+    import shapely
+    from . import dxf_civil3d, spot
+    p = resolve_input(dtm)
+    terrain.require_projected_raster(p, allow_unknown_crs)
+    ext = (extreme_radius_m, extreme_min_relief_m)
+    if (ext[0] is None) != (ext[1] is None):
+        raise ToolError("Los extremos necesitan los dos parámetros: extreme_radius_m (R) y extreme_min_relief_m (Δh). No "
+                        "tienen valor por defecto: el número de extremos depende por completo de la escala.")
+    if spacing_m is None and ext[0] is None:
+        raise ToolError("Indica spacing_m (rejilla de cotas), o extreme_radius_m y extreme_min_relief_m (cumbres y fondos).")
+    for name, v in (("spacing_m", spacing_m), ("extreme_radius_m", ext[0]), ("extreme_min_relief_m", ext[1]),
+                    ("max_ground_dist_m", max_ground_dist_m), ("label_height_m", label_height_m)):
+        if v is not None and not (isinstance(v, (int, float)) and math.isfinite(v) and v > 0):
+            raise ToolError(f"{name} debe ser un número > 0.")
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or not 0 <= decimals <= 6:
+        raise ToolError("decimals debe ser un entero entre 0 y 6.")
+    if sigma_z_m is not None and not (math.isfinite(sigma_z_m) and sigma_z_m >= 0):
+        raise ToolError("sigma_z_m debe ser ≥ 0.")
+    geom = None
+    if polygon_wkt:
+        from shapely import wkt as swkt
+        try:
+            geom = swkt.loads(polygon_wkt)
+        except Exception as e:  # noqa: BLE001
+            raise ToolError(f"polygon_wkt no es un WKT válido: {e}") from e
+        if geom.geom_type not in ("Polygon", "MultiPolygon") or not geom.is_valid or geom.area <= 0:
+            raise ToolError("polygon_wkt debe ser un POLYGON o MULTIPOLYGON válido y con área.")
+    z, T, crs = spot.read_dtm(p)
+    res = abs(T.a)
+    warns: list[str] = []
+    conf = resolve_input(confidence_raster) if confidence_raster else p.with_name(p.stem + "_confianza.tif")
+    if confidence_raster is None and not conf.exists():
+        conf = None
+        warns.append(spot.NO_CONF[0].upper() + spot.NO_CONF[1:] + ".")
+    kept: list[dict] = []
+    excluded: list[dict] = []
+    counts = {"rejilla": 0, "cumbre": 0, "fondo": 0}
+    excl_counts: dict[str, int] = {}
+
+    def classify(tipo: str, x: np.ndarray, y: np.ndarray, zz: np.ndarray, extra: list[dict] | None = None) -> None:
+        d = spot.cell_value(conf, x, y) if conf is not None else np.full(x.shape, np.nan)
+        for i in range(x.size):
+            lab = dxf_civil3d.label_text(float(zz[i]), decimals, label_decimal_sep) if math.isfinite(zz[i]) else ""
+            row = {"x": float(x[i]), "y": float(y[i]), "z": float(zz[i]), "tipo": tipo, "etiqueta": lab,
+                   "d": float(d[i]) if conf is not None else None, **(extra[i] if extra else {})}
+            motive = None
+            if not math.isfinite(zz[i]):
+                motive = "sin cota (MDT sin dato)"
+            elif conf is not None and not math.isfinite(d[i]):
+                motive = "sin dato de confianza en el punto"
+            elif conf is not None and d[i] > max_ground_dist_m:
+                motive = f"d_suelo > {max_ground_dist_m:g} m"
+            if motive:
+                row["motivo"] = motive
+                excluded.append(row)
+                excl_counts[f"{tipo}: {motive}"] = excl_counts.get(f"{tipo}: {motive}", 0) + 1
+            else:
+                kept.append(row)
+                counts[tipo] += 1
+
+    result: dict[str, Any] = {"resolucion_mdt_m": res, "confianza": str(conf) if conf is not None else None,
+                              "max_ground_dist_m": max_ground_dist_m}
+    if spacing_m is not None:
+        gx, gy = spot.grid_points(z, T, float(spacing_m), geom)
+        gz = terrain._bilinear(np.where(np.isfinite(z), z, -9999.0), T, np.c_[gx, gy], -9999.0) if gx.size else gx
+        classify("rejilla", gx, gy, gz)
+        result["rejilla"] = {"paso_m": spacing_m, "anclaje": "múltiplos exactos de spacing_m en el CRS",
+                             "area": "polígono (estricto)" if geom is not None else "celdas con dato", "puntos": int(gx.size)}
+    if ext[0] is not None:
+        R, dh = float(ext[0]), float(ext[1])
+        info: dict[str, Any] = {"radio_m": R, "relieve_minimo_m": dh, "anillo": spot.RING, "mesetas": spot.PLATEAU,
+                                "disco": "entero dentro del dato"}
+        for kind in ("cumbre", "fondo"):
+            found = spot.extremes(z, T, R, dh, kind)
+            if geom is not None:
+                found = [f for f in found if shapely.contains_xy(geom, T.c + (f[1] + 0.5) * T.a, T.f + (f[0] + 0.5) * T.e)]
+            ex = np.array([T.c + (c + 0.5) * T.a for _, c, _, _ in found])
+            ey = np.array([T.f + (r + 0.5) * T.e for r, _, _, _ in found])
+            classify(kind, ex, ey, np.array([v for _, _, v, _ in found]),
+                     [{"dh_m": rel} for _, _, _, rel in found])
+            info[f"{kind}s_detectados"] = len(found)
+        if sigma_z_m is not None and dh < spot.NOISE_K * sigma_z_m:
+            warns.append(f"Δh no separa los extremos del ruido: extreme_min_relief_m = {dh:g} m < {spot.NOISE_K:g}·σ = "
+                         f"{spot.NOISE_K * sigma_z_m:g} m (umbral de la DT; con σ = 3 cm y Δh = 0,1 m salen decenas de "
+                         "cumbres y fondos falsos en un llano).")
+        result["extremos"] = info
+    result.update({"cotas": counts, "excluidas": len(excluded), "excluidas_por_motivo": excl_counts})
+    ds_d = [r["d"] for r in kept + excluded if r["d"] is not None and math.isfinite(r["d"])]
+    if ds_d:
+        result["d_suelo_m"] = {"p50": float(np.median(ds_d)), "p99": float(np.percentile(ds_d, 99)), "max": float(max(ds_d))}
+    gpkg = new_output(p, "cotas", ".gpkg")
+    csvp = sibling_output(gpkg, "", ".csv")
+    dxf = sibling_output(gpkg, "", ".dxf")
+    crs_wkt = crs.to_wkt() if crs else None
+    spot.write_gpkg(gpkg, crs_wkt, kept, excluded)
+    spot.write_pnezd(csvp, kept)
+    fixed = spot.write_dxf(dxf, crs_wkt, kept, label_height_m)
+    result.update({"csv_formato": "PNEZD (número, norte, este, cota, descripción), sin cabecera",
+                   "dxf": {"capas": [n for n, _, _ in spot.DXF_LAYERS], "rotulos": fixed["labels"],
+                           "altura_rotulo_m": label_height_m, "decimales": decimals, "separador": label_decimal_sep},
+                   "avisos": warns, "archivos_salida": [str(gpkg), str(csvp), str(dxf)]})
+    ins = [p] + ([conf] if conf is not None else [])
+    log_job("spot_heights", params, ins, [gpkg, csvp, dxf], result=result, started=started)
+    return result
+
+
+@tool()
 def register_surfaces(surface_new: str, surface_old: str, stable_zones: str | None = None,
                       model: Literal["traslacion", "vertical"] = "traslacion", max_iter: int = 30,
                       allow_unknown_crs: bool = False) -> dict[str, Any]:

@@ -67,6 +67,8 @@ SUMMARY: dict[str, tuple[str, ...]] = {
     "compare_surfaces": ("cut_m3", "fill_m3", "net_m3", "area_m2", "lod_m", "significativo", "incertidumbre",
                          "registro.archivo", "registro.modelo", "registro.desplazamiento", "registro.lod95_estable_m",
                          "registro.umbral"),
+    "spot_heights": ("rejilla", "extremos", "confianza", "max_ground_dist_m", "cotas", "excluidas", "excluidas_por_motivo",
+                     "d_suelo_m", "csv_formato"),
     "terrain_derivatives": ("resolucion_analisis_m", "agregacion_k", "unidades_pendiente", "suelo_ruido", "pendiente",
                             "orientacion.convencion", "orientacion.umbral_llano", "clases.area", "clases.clases",
                             "clases.sin_dato_m2", "sombreado.rotulo"),
