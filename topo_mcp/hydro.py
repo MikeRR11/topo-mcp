@@ -47,7 +47,8 @@ DEPRESSION_NOTE = ("casi todas son microdepresiones de ruido (su número crece a
                    "todo en vías: un terraplén sin alcantarilla en el MDT represa el flujo")
 STRAHLER_TEXT = "Strahler: 1 en las cabeceras; sube en 1 solo cuando confluyen dos tramos de igual orden"
 SEGMENT_TEXT = ("tramo entre confluencias siguiendo D8; la confluencia es el último vértice del tramo que llega; área "
-                "aportante en la última celda propia del tramo")
+                "aportante en la última celda propia del tramo; los tramos de una sola celda (longitud 0: una cabecera o "
+                "una confluencia en una celda de salida) no se escriben ni se cuentan")
 SNAP_TEXT = "cada punto se ajusta a la celda de mayor acumulación con el centro a ≤ snap_distance_m (empate: la más cercana)"
 NO_SNAP_TEXT = "sin ajuste (snap_distance_m = 0): la celda que contiene el punto"
 NOT_DONE = ("sin apertura de terraplenes (breaching), sin alcantarillas ni puentes, sin D∞ ni flujo múltiple y sin "
@@ -205,7 +206,8 @@ def segments(stream: np.ndarray, order: np.ndarray, rcv: np.ndarray, acc: np.nda
              ) -> list[dict[str, Any]]:
     """Tramos entre confluencias: empiezan en una cabecera o en la celda de una confluencia y siguen D8 hasta la salida o
     hasta la siguiente confluencia (incluida como último vértice, para que la red quede unida). Longitud por los centros;
-    área aportante en la última celda propia del tramo."""
+    área aportante en la última celda propia del tramo. Un tramo de una sola celda (una cabecera o una confluencia en una
+    celda de salida) tiene longitud 0 y no es una línea: se omite (O1 de la DT)."""
     h, w = stream.shape
     s = stream.ravel()
     ins = np.zeros(s.size, np.int64)
@@ -229,6 +231,8 @@ def segments(stream: np.ndarray, order: np.ndarray, rcv: np.ndarray, acc: np.nda
                 break
             c = q
         last_own = c
+        if len(cells) < 2:                                       # longitud 0: no es una línea, no se escribe ni se cuenta
+            continue
         rr, cc = np.divmod(np.array(cells), w)
         x = T.c + (cc + 0.5) * T.a
         y = T.f + (rr + 0.5) * T.e
@@ -412,8 +416,6 @@ def write_streams(path: Path, segs: list[dict[str, Any]], crs_wkt: str | None) -
     defn = lyr.GetLayerDefn()
     lyr.StartTransaction()
     for s in segs:
-        if len(s["x"]) < 2:
-            continue
         g = ogr.Geometry(ogr.wkbLineString)
         for x, y in zip(s["x"].tolist(), s["y"].tolist()):
             g.AddPoint_2D(x, y)

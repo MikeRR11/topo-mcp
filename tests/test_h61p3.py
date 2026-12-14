@@ -234,6 +234,25 @@ def test_5d_third_tributary_keeps_order(tmp_path):
     assert sorted(o for o, _ in segs) == [1, 1, 1, 2, 2]
 
 
+def test_o1_confluence_on_border_counts_written_lines(tmp_path):
+    """O1 de la DT: dos valles que confluyen justo en una celda del borde sur (salida). La confluencia es un tramo de una
+    sola celda, de longitud 0: no se escribe, y el resultado cuenta solo las líneas del GPKG."""
+    n, m, res = 161, 81, 0.5
+    rr, cc = np.mgrid[0:m, 0:n].astype("float64")
+    d = np.minimum(np.abs(cc - rr), np.abs(cc - (160 - rr)))          # ramas L (columna = fila) y R; confluyen en (80, 80)
+    z = 100 + 0.05 * d * res + 0.01 * (m - 0.5 - rr) * res
+    f = write_tif(tmp_path / "borde.tif", z, res)
+    r = s.hydrology(str(f), stream_threshold_m2=400 * res * res)
+    code = read(out(r, "d8"))
+    assert code[80, 80] == 0                                          # la confluencia es una salida
+    lines = rows(out(r, "cauces"), "cauces")
+    assert len(lines) == r["cauces"]["tramos"] == 2
+    assert sum(v["tramos"] for v in r["cauces"]["por_orden"].values()) == len(lines)
+    assert r["cauces"]["orden_max"] == max(q["orden"] for q in lines) == 1
+    assert r["cauces"]["longitud_total_m"] == pytest.approx(sum(q["longitud_m"] for q in lines))
+    assert all(q["longitud_m"] > 0 for q in lines)
+
+
 # ------------------------------------------------------------------------------------------------ 5(f)
 
 def test_5f_horizontal_plane_conservation(tmp_path):

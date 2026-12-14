@@ -2287,7 +2287,8 @@ def hydrology(dtm: str, stream_threshold_m2: float | None = None, pour_points: s
       con las mayores de 100 m².
     - stream_threshold_m2 (sin valor por defecto: depende del uso y de la escala): cauces = celdas con acumulación ≥ el
       umbral, en m². Tramos entre confluencias siguiendo D8 (*_cauces.gpkg), con orden de Strahler (sube en 1 solo cuando
-      confluyen dos de igual orden), longitud y área aportante al final del tramo.
+      confluyen dos de igual orden), longitud y área aportante al final del tramo. Los tramos de longitud 0 (una sola
+      celda: una cabecera o una confluencia en una celda de salida) no se escriben ni se cuentan.
     - pour_points: puntos de desagüe (POINT o MULTIPOINT en WKT, o archivo GPKG, SHP o GeoJSON en el CRS del MDT). Cada
       punto se ajusta a la celda de mayor acumulación con el centro a ≤ snap_distance_m (0 por defecto: sin ajuste, la
       celda que contiene el punto). La cuenca es el conjunto de celdas que drenan a él (*_cuencas.gpkg, con su área y el

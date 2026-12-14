@@ -1099,6 +1099,7 @@ Siempre entrega el relleno, la dirección D8, la acumulación y las depresiones.
   - **Conservación:** lo que sale por las salidas es exactamente el área con dato. El resultado lo comprueba en `conservacion`.
 - **Cauces:** celdas con acumulación ≥ `stream_threshold_m2`. El umbral va en **m²**, no en celdas, y **no tiene valor por defecto**: depende del uso y de la escala.
   - Se vectorizan siguiendo D8 en tramos entre confluencias. La confluencia es el último vértice del tramo que llega, y ahí empieza el siguiente.
+  - **Los tramos de longitud 0 no se escriben ni se cuentan.** Son los de una sola celda: una cabecera o una confluencia situada en una celda de salida (el borde, o lo que linda con sin dato). No son una línea, y el recuento, `por_orden` y la longitud del resultado salen de los tramos que se escriben.
   - **Orden de Strahler:** 1 en las cabeceras. Aguas abajo de una confluencia, el orden es el mayor de los que llegan, y sube en 1 **solo cuando llegan dos o más tramos con ese mayor orden**: un afluente de orden 1 no sube un cauce de orden 2.
 - **Cuencas:** cada punto de desagüe se ajusta a la celda de mayor acumulación con el centro a ≤ `snap_distance_m` (empate: la más cercana).
   - `snap_distance_m` vale **0 por defecto: sin ajuste**, la celda que contiene el punto. Un punto marcado a mano rara vez cae sobre la celda del cauce: con 0 m, un punto a 1,5 m del eje de un valle da la cuenca de una franja de ladera.
