@@ -2269,6 +2269,164 @@ def spot_heights(dtm: str, spacing_m: float | None = None, polygon_wkt: str | No
 
 
 @tool()
+def hydrology(dtm: str, stream_threshold_m2: float | None = None, pour_points: str | None = None,
+              snap_distance_m: float | None = None, polygon_wkt: str | None = None, allow_large: bool = False,
+              allow_unknown_crs: bool = False) -> dict[str, Any]:
+    """Hidrología del MDT (H61 paso 3): relleno de depresiones, dirección de flujo D8, acumulación, cauces con orden de
+    Strahler y cuencas, para drenaje superficial (diseño vial, obras de arte, urbanismo, riesgo).
+    - Relleno por inundación con prioridad: las salidas son el borde del ráster y las celdas que lindan con sin dato. En
+      orden de cota creciente, cada vecino sin visitar toma max(su cota, cota actual + ε·distancia), ε = 1e-5 m/m: las
+      zonas llanas y las rellenas drenan hacia la salida y ninguna celda queda sin dirección.
+    - D8 sobre la superficie rellena: el vecino de máxima pendiente (distancia √2·res en diagonal). Códigos de ESRI:
+      1 = E, 2 = SE, 4 = S, 8 = SO, 16 = O, 32 = NO, 64 = N, 128 = NE; 0 = salida; 255 = sin dato.
+    - Acumulación: área aportante en m², incluida la propia celda. Se comprueba la conservación: lo que sale por las
+      salidas es el área con dato.
+    - Depresiones rellenadas (*_depresiones.gpkg): un polígono por depresión conexa en 8, con área, profundidad máxima,
+      volumen y cota de derrame (sin el ε). Casi todas son microdepresiones de ruido (su número crece al afinar la celda);
+      las grandes, sobre todo en vías, hay que revisarlas: un terraplén sin alcantarilla en el MDT represa el flujo. Aviso
+      con las mayores de 100 m².
+    - stream_threshold_m2 (sin valor por defecto: depende del uso y de la escala): cauces = celdas con acumulación ≥ el
+      umbral, en m². Tramos entre confluencias siguiendo D8 (*_cauces.gpkg), con orden de Strahler (sube en 1 solo cuando
+      confluyen dos de igual orden), longitud y área aportante al final del tramo.
+    - pour_points: puntos de desagüe (POINT o MULTIPOINT en WKT, o archivo GPKG, SHP o GeoJSON en el CRS del MDT). Cada
+      punto se ajusta a la celda de mayor acumulación con el centro a ≤ snap_distance_m (0 por defecto: sin ajuste, la
+      celda que contiene el punto). La cuenca es el conjunto de celdas que drenan a él (*_cuencas.gpkg, con su área y el
+      punto ajustado); las de puntos anidados se solapan.
+    - polygon_wkt: se analizan solo las celdas con el centro dentro; el contorno del polígono actúa como salida.
+    - No hace: apertura de terraplenes (breaching), alcantarillas ni puentes, D∞ ni flujo múltiple, ni escorrentía.
+    - Memoria: ~150 B por celda del MDT (pico medido en PNOA 4512: 116 B a 0,5 m y 135 B a 1 m) más el margen común; si
+      no cabe en la memoria disponible, error antes de leer, con la cifra (allow_large=True salta la comprobación).
+    Salidas en topo_out: *_relleno.tif (float32; el ε queda por debajo de la precisión de float32, la dirección se calcula
+    en float64), *_d8.tif (uint8), *_acumulacion.tif (float32, m²), *_depresiones.gpkg y, si se piden, *_cauces.gpkg y
+    *_cuencas.gpkg."""
+    params = dict(locals())
+    started = time.time()
+    from . import hydro
+    from .qc import load_polygons
+    p = resolve_input(dtm)
+    terrain.require_projected_raster(p, allow_unknown_crs)
+    if stream_threshold_m2 is not None and not (isinstance(stream_threshold_m2, (int, float)) and
+                                                 math.isfinite(stream_threshold_m2) and stream_threshold_m2 > 0):
+        raise ToolError("stream_threshold_m2 debe ser un área > 0 en m².")
+    if snap_distance_m is not None:
+        if not pour_points:
+            raise ToolError("snap_distance_m solo se usa con pour_points.")
+        if not (isinstance(snap_distance_m, (int, float)) and math.isfinite(snap_distance_m) and snap_distance_m >= 0):
+            raise ToolError("snap_distance_m debe ser ≥ 0 (m).")
+    snap_m = float(snap_distance_m or 0.0)
+    hydro.check_memory(p, allow_large)
+    with rasterio.open(p) as ds:
+        T, crs = ds.transform, ds.crs
+        res = abs(T.a)
+        if abs(abs(T.e) - res) > 1e-9 * res or T.b or T.d:
+            raise ToolError("El MDT debe tener celdas cuadradas y sin giro.")
+        z = ds.read(1).astype("float64")
+        if ds.nodata is not None:
+            z[z == ds.nodata] = np.nan
+        profile = ds.profile
+    warns: list[str] = []
+    crs_wkt = crs.to_wkt() if crs else None
+    result: dict[str, Any] = {}
+    if polygon_wkt:
+        from rasterio.features import geometry_mask
+        geom = load_polygons(polygon_wkt, crs, warns, "polygon_wkt")
+        inside = geometry_mask([geom.__geo_interface__], z.shape, T, invert=True)
+        z[~inside] = np.nan
+        result["poligono"] = "celdas con el centro dentro; el contorno del polígono actúa como salida"
+    valid = np.isfinite(z)
+    if not valid.any():
+        raise ToolError("El MDT no tiene celdas con dato" + (" dentro del polígono." if polygon_wkt else "."))
+    pts = hydro.load_points(pour_points, crs, warns) if pour_points else None
+    cell = res * res
+    F, L, seeds = hydro.flood(z, res)
+    code = hydro.d8(F, res)
+    rcv = hydro.receivers(code)
+    acc = hydro.accumulation(F, rcv)
+    out_cells = (code.ravel() == 0)
+    n_valid = int(valid.sum())
+    out_sum = int(acc.ravel()[out_cells].sum())
+    lab, deps = hydro.depressions(z, L, cell)
+    big = [d for d in deps if d["area_m2"] > hydro.BIG_DEPRESSION_M2]
+    filled = np.isfinite(z) & (L > z)
+    result.update({
+        "algoritmo": {"relleno": "inundación con prioridad desde el borde y lo que linda con sin dato (salidas); cada "
+                                 "vecino toma max(su cota, cota actual + ε·distancia)",
+                      "epsilon_m_por_m": hydro.EPS,
+                      "d8": "vecino de máxima pendiente (z − z_vecino)/distancia, √2·res en diagonal, sobre el relleno",
+                      "codigos": hydro.CODES_TEXT, "empate": "gana el primero en el orden E, SE, S, SO, O, NO, N, NE",
+                      "acumulacion": "área aportante en m², incluida la propia celda"},
+        "resolucion_m": res, "celdas_con_dato": n_valid, "area_con_dato_m2": n_valid * cell,
+        "salidas": int(out_cells.sum()),
+        "conservacion": {"area_en_salidas_m2": out_sum * cell, "area_con_dato_m2": n_valid * cell,
+                         "error_relativo": abs(out_sum - n_valid) / n_valid},
+        "acumulacion_max_m2": float(acc.max()) * cell,
+        "relleno": {"celdas": int(filled.sum()), "area_m2": float(filled.sum()) * cell,
+                    "area_pct": 100.0 * float(filled.sum()) / n_valid},
+        "depresiones": {"n": len(deps), "mayores_100m2": len(big),
+                        "prof_max_m": max((d["prof_max_m"] for d in deps), default=0.0),
+                        "volumen_m3": float(sum(d["volumen_m3"] for d in deps)),
+                        "mayor_area_m2": max((d["area_m2"] for d in deps), default=0.0),
+                        "nota": hydro.DEPRESSION_NOTE},
+        "no_hace": hydro.NOT_DONE,
+    })
+    if big:
+        warns.append(f"{len(big)} depresiones mayores de {hydro.BIG_DEPRESSION_M2:g} m² (*_depresiones.gpkg): revisa si "
+                     "son alcantarillas o puentes que el MDT no ve; un terraplén sin alcantarilla represa el flujo.")
+    outs: list[Path] = []
+    prof = {k: v for k, v in profile.items() if k in ("crs", "transform", "width", "height")}
+    prof.update(driver="GTiff", count=1, compress="deflate")
+    fill_p = new_output(p, "relleno", ".tif")
+    with rasterio.open(fill_p, "w", **prof, dtype="float32", nodata=-9999.0) as d:
+        d.write(np.where(valid, F, -9999.0).astype("float32"), 1)
+    d8_p = new_output(p, "d8", ".tif")
+    with rasterio.open(d8_p, "w", **prof, dtype="uint8", nodata=hydro.D8_NODATA) as d:
+        d.write(code, 1)
+    acc_p = new_output(p, "acumulacion", ".tif")
+    with rasterio.open(acc_p, "w", **prof, dtype="float32", nodata=hydro.ACC_NODATA) as d:
+        d.write(np.where(valid, acc * cell, hydro.ACC_NODATA).astype("float32"), 1)
+    dep_p = new_output(p, "depresiones", ".gpkg")
+    hydro.write_depressions(dep_p, lab, deps, T, crs_wkt)
+    outs += [fill_p, d8_p, acc_p, dep_p]
+    if stream_threshold_m2 is not None:
+        stream, order = hydro.strahler(acc, rcv, F, stream_threshold_m2 / cell * (1 - 1e-12))
+        segs = hydro.segments(stream, order, rcv, acc, T, cell)
+        st_p = new_output(p, "cauces", ".gpkg")
+        hydro.write_streams(st_p, segs, crs_wkt)
+        by: dict[int, dict[str, float]] = {}
+        for s_ in segs:
+            b = by.setdefault(s_["orden"], {"tramos": 0, "longitud_m": 0.0})
+            b["tramos"] += 1
+            b["longitud_m"] += s_["longitud_m"]
+        result["cauces"] = {"umbral_m2": stream_threshold_m2, "umbral_celdas": stream_threshold_m2 / cell,
+                            "celdas": int(stream.sum()), "tramos": len(segs),
+                            "orden_max": max((s_["orden"] for s_ in segs), default=0),
+                            "longitud_total_m": float(sum(s_["longitud_m"] for s_ in segs)),
+                            "por_orden": {str(k): by[k] for k in sorted(by)}, "orden": hydro.STRAHLER_TEXT,
+                            "tramo": hydro.SEGMENT_TEXT}
+        outs.append(st_p)
+    if pts is not None:
+        sn = hydro.snap(pts, acc, T, snap_m)
+        h, w = z.shape
+        masks = hydro.basins(rcv, [s_["fila"] * w + s_["col"] for s_ in sn])
+        bas = []
+        for i, (s_, m) in enumerate(zip(sn, masks), start=1):
+            xa, ya = T.c + (s_["col"] + 0.5) * T.a, T.f + (s_["fila"] + 0.5) * T.e
+            bas.append({"id": i, "x_punto": s_["x"], "y_punto": s_["y"], "x_ajustado": xa, "y_ajustado": ya,
+                        "distancia_ajuste_m": math.hypot(xa - s_["x"], ya - s_["y"]), "area_m2": float(m.sum()) * cell,
+                        "mask": m})
+        cu_p = new_output(p, "cuencas", ".gpkg")
+        hydro.write_basins(cu_p, bas, z.shape, T, crs_wkt)
+        result["cuencas"] = {"snap_distance_m": snap_m, "ajuste": hydro.SNAP_TEXT if snap_m > 0 else hydro.NO_SNAP_TEXT,
+                             "puntos": [{k: v for k, v in b.items() if k != "mask"} for b in bas]}
+        outs.append(cu_p)
+    result["avisos"] = warns
+    result["archivos_salida"] = [str(o) for o in outs]
+    ins = [p] + ([Path(pour_points)] if pour_points and len(pour_points) < 260 and Path(pour_points).is_file() else [])
+    log_job("hydrology", params, ins, outs, result=result, started=started)
+    return result
+
+
+@tool()
 def register_surfaces(surface_new: str, surface_old: str, stable_zones: str | None = None,
                       model: Literal["traslacion", "vertical"] = "traslacion", max_iter: int = 300,
                       allow_unknown_crs: bool = False,
