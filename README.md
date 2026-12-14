@@ -88,6 +88,7 @@ Están en detalle al principio de la sección 0.5.0 del [CHANGELOG](CHANGELOG.md
 - **La DLL de Rust hay que compilarla** para el LandXML ([docs/instalacion.md](docs/instalacion.md)).
 - **Sin validación de exactitud absoluta con datos colombianos.**
 - **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
+- **`register_surfaces` solo con MDT de celda ≥ 0,5 m.** Con celdas finas y ruido, el control de observabilidad puede dejar pasar una zona estable casi plana y el desplazamiento horizontal puede salir con decímetros de error sin aviso; si no converge, no subas `max_iter`. Tampoco tiene guardia de memoria (~200–280 bytes por celda): agrega antes el MDT a 0,5 m o recórtalo. Se corrige en H69 paso 2.
 - **Limitaciones conocidas sin corregir:** H45/H46, H54 y H30 (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 - Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión.
 

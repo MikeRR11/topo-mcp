@@ -862,6 +862,9 @@ r(x) = nueva(x + t) − Δz − antigua(x)
 | 20 cm | 3,2–6,4·10⁻⁴ | 0,3 a 1,4 cm | 1,1–1,2 cm |
 | 50 cm | 2–4·10⁻³ | 0,2 a 0,5 cm | 1,1–1,2 cm |
 
+> **Celdas menores de 0,5 m (defecto conocido, se corrige en H69 paso 2).** El umbral de λ_min se calibró solo a 0,5 m: con celdas finas y ruido, el ruido cuenta como relieve, el control deja pasar una zona estable casi plana y el desplazamiento horizontal puede salir con decímetros de error sin aviso (si no converge, no subas `max_iter`).  
+> La herramienta tampoco tiene guardia de memoria (~200–280 bytes por celda): agrega antes el MDT a 0,5 m o recórtalo.
+
 El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de 1 celda) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
 
 ### Resultado y nivel de detección

@@ -9,6 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Pendiente
 
 - **H69 paso 2:** actualizar el docstring de `register_surfaces` (y `docs/herramientas.md`) y el campo `validacion` de su resultado, que siguen diciendo «sin validación con dos épocas reales», junto con el aviso por σ_MAD grande frente a la exactitud de las superficies.
+- **H69 paso 2:** observabilidad independiente del tamaño de celda y guardia de memoria.
 
 ## [0.5.0] - 2026-12-14
 
@@ -20,6 +21,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **La DLL de Rust hay que compilarla.** `export_surface` y `surface_format='landxml'` la necesitan y no se publica. El sha256 del binario de referencia y la orden de compilación están en `docs/instalacion.md`. Sin ella, las pruebas que la necesitan se saltan con su motivo.
 - **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia.
 - **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
+  - **Celdas finas.** No uses `register_surfaces` con MDT de celda menor de 0,5 m: con celdas finas y ruido, el control de observabilidad puede dejar pasar una zona estable casi plana y el desplazamiento horizontal puede salir con decímetros de error sin aviso; si no converge, no subas `max_iter`. Tampoco tiene guardia de memoria (~200–280 bytes por celda): agrega antes el MDT a 0,5 m o recórtalo. Se corrige en H69 paso 2.
 - **Limitaciones conocidas sin corregir:**
   - dosel denso en gargantas (H45/H46);
   - errores de 5–11 m sin aviso en celdas interpoladas (H54);
