@@ -1,0 +1,56 @@
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: pytest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    # La suite se valida en Windows, donde se desarrolla el proyecto. Linux se prueba
+    # sin bloquear el resultado hasta que haya pasado verde varias veces.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            experimental: false
+          - os: ubuntu-latest
+            experimental: true
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Entorno conda «nubes» (PDAL, GDAL y topo-mcp en modo editable)
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: environment.yml
+          activate-environment: nubes
+          conda-remove-defaults: true
+
+      - name: Versiones
+        run: |
+          python --version
+          pdal --version
+          gdalinfo --version
+
+      - name: Comprobación de la instalación
+        run: topo-mcp-setup check
+
+      - name: Suite de pruebas
+        run: python -m pytest -q -p no:cacheprovider
