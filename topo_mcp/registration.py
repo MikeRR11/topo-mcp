@@ -10,9 +10,13 @@ minimiza r(x) = nueva(x + t) − Δz − antigua(x).
   −∇antigua·δt + δΔz = r por mínimos cuadrados con pesos de Huber (k = 1,5, escala MAD); ∇antigua por diferencias
   centrales. Converge cuando |δ| < 1e-4 m.
 - "vertical": t = 0 y Δz = mediana de r.
-Observabilidad: λ_min de la covarianza centrada del gradiente de la antigua suavizada con una gaussiana de σ = 1 celda,
-sobre las celdas estables. En una zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo
-delata; con "traslacion" y λ_min < 3e-4, error (umbral de la DT).
+Observabilidad: λ_min de la covarianza centrada del gradiente de la antigua suavizada con una gaussiana de
+σ_s = máx(0,5 m, 1 celda), sobre las celdas estables. En una zona casi plana el desplazamiento horizontal se confunde con Δz
+y el residuo no lo delata; con "traslacion" y λ_min < 3e-4, error (umbral de la DT). El suavizado va en metros (H69 paso 2):
+con 1 celda fija, en celdas finas el ruido contaba como relieve y un plano pasaba el control (a 0,1 m con 1,5 cm de ruido,
+λ = 5,6e-4). Con celdas ≥ 0,5 m, σ_s = 1 celda, como antes.
+Estabilidad (H69 paso 2): con las σ de las dos superficies, aviso si σ_MAD > 2·√(σ²_nueva + σ²_antigua) (umbral de la DT).
+Memoria (H69 paso 2): antes de leer, 350 B por celda de la antigua + 8 B por celda de la nueva, contra la memoria disponible.
 La bilineal es estricta: sin dato si falta cualquiera de los 4 vecinos.
 """
 
@@ -33,6 +37,10 @@ MODELS = ("traslacion", "vertical")
 HUBER_K = 1.5
 MAD_K = 1.4826                 # σ = 1,4826·MAD para una normal
 LAMBDA_MIN = 3e-4              # umbral de observabilidad (DT, hecho 2)
+SMOOTH_MIN_M = 0.5             # σ_s = máx(0,5 m, 1 celda) (H69 paso 2, hecho 1)
+STABILITY_FACTOR = 2.0         # aviso si σ_MAD > 2·σ_esperado (H69 paso 2, umbral de la DT, hecho 3)
+BYTES_PER_CELL_OLD = 350       # guardia de memoria (H69 paso 2, Enmienda 1: máximo medido 317 B/celda + 10 %)
+BYTES_PER_CELL_NEW = 8
 TOL = 1e-4                     # convergencia: |δ| < 1e-4 m
 WARN_FRACTION = 0.03           # aviso si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (Enmienda 1 de la DT)
 WARN_SIGMAS = 6.0
@@ -40,6 +48,9 @@ NODATA = -9999.0
 WARN_UNSTABLE = "parte de las zonas estables cambió o no es estable"
 WARN_VERTICAL = ("si hubo desplazamiento horizontal en terreno inclinado, Δz queda sesgado (hecho 1 de la DT: 0,19–0,26 m "
                  "frente a 0,15 m)")
+WARN_STABILITY = ("las zonas estables no parecen estables (o las σ declaradas son optimistas): el registro puede estar "
+                  "sesgado")
+NO_STABILITY = "sin comprobación de estabilidad: no se dieron las σ de las superficies"
 LOD_DEF = ("lod95_estable_m = P95 de |r| en las zonas estables (cuantil empírico, sin suponer ninguna distribución): el 5 % "
            "de lo estable queda por encima, por definición. lod95_normal_m = 1,96·σ_MAD coincide con él solo si el residuo "
            "es gaussiano; en terreno real las colas son pesadas (quiebres del TIN entre épocas) y el P95 es mayor. El P95 se "
@@ -80,11 +91,18 @@ def gradient(a: np.ndarray, T) -> tuple[np.ndarray, np.ndarray]:
     return gx, gy
 
 
+def smoothing(T) -> tuple[float, float]:
+    """σ_s = máx(0,5 m, 1 celda) en celdas, por filas y por columnas (H69 paso 2)."""
+    return max(SMOOTH_MIN_M / abs(T.e), 1.0), max(SMOOTH_MIN_M / abs(T.a), 1.0)
+
+
 def observability(a: np.ndarray, T, stable: np.ndarray) -> float:
-    """λ_min de la covarianza centrada del gradiente de la antigua suavizada con una gaussiana de 1 celda."""
+    """λ_min de la covarianza centrada del gradiente de la antigua suavizada con una gaussiana de σ_s = máx(0,5 m, 1 celda)."""
     valid = np.isfinite(a)
-    num = ndimage.gaussian_filter(np.where(valid, a, 0.0), 1.0)
-    den = ndimage.gaussian_filter(valid.astype("float64"), 1.0)
+    sr, sc = smoothing(T)
+    sig = sr if sr == sc else (sr, sc)
+    num = ndimage.gaussian_filter(np.where(valid, a, 0.0), sig)
+    den = ndimage.gaussian_filter(valid.astype("float64"), sig)
     sm = np.where(valid, num / np.where(den > 0, den, 1.0), np.nan)
     gx, gy = gradient(sm, T)
     m = stable & np.isfinite(gx) & np.isfinite(gy)
@@ -140,7 +158,9 @@ def solve(new: np.ndarray, Tn, old: np.ndarray, To, stable: np.ndarray, model: s
         if float(np.linalg.norm(d)) < TOL:
             return {"t": (tx, ty), "dz": dz, "iter": it, "x": x, "y": y, "rows": rows, "cols": cols}
     raise ToolError(f"El registro no converge en max_iter = {max_iter} iteraciones (último paso |δ| = "
-                    f"{float(np.linalg.norm(d)):.4g} m > {TOL:g} m). Sube max_iter o revisa las zonas estables.")
+                    f"{float(np.linalg.norm(d)):.4g} m > {TOL:g} m). Suele indicar que las zonas estables no fijan el "
+                    "desplazamiento horizontal o que dentro de ellas hay cambios: revisa las zonas estables (quita lo que "
+                    "pudo cambiar y añade zonas con variedad de pendientes) o usa model=\"vertical\" (solo Δz).")
 
 
 def residual_stats(r: np.ndarray) -> dict[str, Any]:
@@ -154,6 +174,38 @@ def residual_stats(r: np.ndarray) -> dict[str, Any]:
             "fraccion_mayor_6sigma": float(np.mean(a > WARN_SIGMAS * s)) if s > 0 else 0.0,
             "lod95_estable_m": p95, "lod95_normal_m": normal,
             "razon_p95_normal": p95 / normal if normal > 0 else None}
+
+
+def stability(sigma_mad: float, sigmas: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
+    """Comprobación de estabilidad (H69 paso 2): σ_MAD del residuo frente a σ_esperado = √(σ²_nueva + σ²_antigua)."""
+    if sigmas is None:
+        return {"comprobacion": NO_STABILITY, "sigma_mad_m": sigma_mad}, False
+    sn, so = float(sigmas["nueva"]), float(sigmas["antigua"])
+    exp = math.sqrt(sn ** 2 + so ** 2)
+    warn = sigma_mad > STABILITY_FACTOR * exp
+    return {"comprobacion": "σ_MAD frente a σ_esperado = √(σ²_nueva + σ²_antigua)", "sigma_mad_m": sigma_mad,
+            "sigma_nueva_m": sn, "sigma_antigua_m": so, "sigma_esperado_m": exp,
+            "razon": sigma_mad / exp if exp > 0 else None,
+            "umbral": f"aviso si σ_MAD > {STABILITY_FACTOR:g}·σ_esperado (umbral de la DT)", "aviso": warn,
+            "fuentes": sigmas.get("fuentes")}, warn
+
+
+def check_memory(new_p: Path, old_p: Path, allow_large: bool) -> None:
+    """Guardia de memoria ANTES de leer (H69 paso 2): la misma función de memoria disponible y el mismo margen que las demás
+    herramientas (batch.free_ram_bytes y MEMORY_MARGIN_BYTES)."""
+    from .batch import MEMORY_MARGIN_BYTES, free_ram_bytes
+    with rasterio.open(old_p) as ds:
+        co = int(ds.width) * int(ds.height)
+    with rasterio.open(new_p) as ds:
+        cn = int(ds.width) * int(ds.height)
+    need = BYTES_PER_CELL_OLD * co + BYTES_PER_CELL_NEW * cn + MEMORY_MARGIN_BYTES
+    avail = free_ram_bytes()
+    if need > avail and not allow_large:
+        raise ToolError(f"El registro necesitaría ~{need / 1e9:.1f} GB de RAM ({BYTES_PER_CELL_OLD} B × {co:,} celdas de la "
+                        f"antigua + {BYTES_PER_CELL_NEW} B × {cn:,} de la nueva + margen) y hay {avail / 1e9:.1f} GB "
+                        "disponibles. No se ha leído nada. Agrega antes el MDT a 0,5 m (el registro no gana con celdas más "
+                        "finas) o recórtalo a las zonas estables y al área de interés. Si sabes lo que haces, "
+                        "allow_large=True salta esta comprobación.")
 
 
 def aligned(new: np.ndarray, Tn, shape: tuple[int, int], To, t: tuple[float, float], dz: float) -> np.ndarray:
@@ -173,7 +225,8 @@ def write_raster(path: Path, a: np.ndarray, profile: dict[str, Any]) -> None:
         dst.write(np.where(np.isfinite(a), a, NODATA).astype("float32"), 1)
 
 
-def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, outs: dict[str, Path]) -> dict[str, Any]:
+def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, outs: dict[str, Path],
+        sigmas: dict[str, Any] | None = None, allow_large: bool = False) -> dict[str, Any]:
     from .qc import load_polygons
     from rasterio.features import geometry_mask
     if model not in MODELS:
@@ -183,11 +236,12 @@ def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, 
     if not stable_zones:
         raise ToolError("Sin zonas estables no se alinea: indica stable_zones (WKT o archivo GPKG, SHP o GeoJSON con "
                         "vías, roca, losas o bases de edificios, en el CRS de las superficies).")
+    check_memory(new_p, old_p, allow_large)
     new, Tn, _ = read(new_p)
     old, To, prof = read(old_p)
     with rasterio.open(old_p) as ds:
         crs = ds.crs
-    warns: list[str] = []
+    warns: list[str] = list((sigmas or {}).get("avisos") or [])     # avisos de las fuentes de σ (H51)
     from pyproj import CRS
     geom = load_polygons(stable_zones, CRS.from_user_input(crs) if crs else None, warns, "stable_zones")
     stable = geometry_mask([geom.__geo_interface__], old.shape, To, invert=True) & np.isfinite(old)
@@ -212,6 +266,10 @@ def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, 
         warns.append(f"{100 * st['fraccion_mayor_6sigma']:.1f} % de las celdas estables tiene |r| > 6·σ_MAD (> "
                      f"{100 * WARN_FRACTION:g} %, umbral de la DT; sin cambio, 0,75–1,31 % en terreno real): "
                      f"{WARN_UNSTABLE}. El LoD (P95) queda inflado.")
+    stab, stab_warn = stability(st["sigma_mad_m"], sigmas)
+    if stab_warn:
+        warns.append(f"σ_MAD = {100 * st['sigma_mad_m']:.2f} cm > {STABILITY_FACTOR:g}·σ_esperado = "
+                     f"{100 * STABILITY_FACTOR * stab['sigma_esperado_m']:.2f} cm: {WARN_STABILITY}.")
     if model == "vertical":
         warns.append(f"Modelo vertical: {WARN_VERTICAL}.")
     res_grid = np.full(old.shape, np.nan)
@@ -221,22 +279,27 @@ def run(new_p: Path, old_p: Path, stable_zones: str, model: str, max_iter: int, 
     write_raster(outs["alineada"], al, prof)
     write_raster(outs["residuo"], res_grid, prof)
     cell = abs(To.a * To.e)
+    sx, sy = max(SMOOTH_MIN_M, abs(To.a)), max(SMOOTH_MIN_M, abs(To.e))
+    smooth_m = sx if sx == sy else [sx, sy]               # [x, y] solo si las celdas no son cuadradas
     from .workspace import file_sha256
     result = {
         "modelo": model, "desplazamiento": {"dx_m": t[0], "dy_m": t[1], "dz_m": dz},
         "convencion": "r(x) = nueva(x + t) − Δz − antigua(x); alineada(x) = nueva(x + t) − Δz en la rejilla de la antigua",
         "iteraciones": sol["iter"], "convergencia_m": TOL,
         "observabilidad": {"lambda_min": lam, "umbral": LAMBDA_MIN, "origen": "umbral elegido por la DT (hecho 2)",
+                           "suavizado_m": smooth_m,
                            "definicion": "λ mínimo de la covarianza centrada del gradiente de la antigua suavizada con una "
-                                         "gaussiana de σ = 1 celda, en las celdas estables"},
+                                         "gaussiana de σ_s = máx(0,5 m, 1 celda), en las celdas estables"},
         "robusto": {"huber_k": HUBER_K, "escala": "MAD (σ = 1,4826·MAD)"},
         "zonas_estables": {"celdas": int(stable.sum()), "celdas_con_dato_en_las_dos": int(r.size),
                            "area_m2": float(stable.sum() * cell)},
         "residuo_estable": st, "lod95_estable_m": st["lod95_estable_m"], "lod95_estable_definicion": LOD_DEF,
+        "estabilidad": stab,
         "superficies": {"nueva": {"archivo": new_p.name, "sha256": file_sha256(new_p)},
                         "antigua": {"archivo": old_p.name, "sha256": file_sha256(old_p)},
                         "alineada": {"archivo": outs["alineada"].name, "sha256": file_sha256(outs["alineada"])}},
-        "validacion": "sin validación con dos épocas reales: solo sintéticos (hecho 4 de la DT)",
+        "validacion": ("probado en dos pares reales de dron sin zonas duras; falta validación con zonas duras y control "
+                       "en las dos fechas"),
         "avisos": warns,
     }
     outs["json"].write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
