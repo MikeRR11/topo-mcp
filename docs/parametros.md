@@ -830,7 +830,7 @@ Se registran en `jobs.jsonl`, y `make_report` resume la base y sus indicadores.
 
 Dos levantamientos de una misma zona hechos en fechas distintas nunca coinciden del todo: puede haber otro vuelo, otra georreferenciación u otra época del marco. Sin registro, `compare_surfaces` atribuye ese desajuste al cambio del terreno. `register_surfaces` alinea la época nueva con la antigua usando solo las **zonas estables que declara el usuario**. Mide el error que queda, y ese error se usa como umbral de detección.
 
-**Sin validación con dos épocas reales.** Todo lo medido aquí es sintético. En la tesela PNOA de calibración, la segunda franja va en la clase 12, y solo 3557 celdas tienen suelo de las dos. La validación con datos reales queda pendiente de datos del usuario o de F4.
+**Probado en dos pares reales de dron LiDAR, sin zonas estables duras.** En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El resto de lo medido aquí es sintético. En la tesela PNOA de calibración, la segunda franja va en la clase 12, y solo 3557 celdas tienen suelo de las dos. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
 
 ### Modelo
 
@@ -871,6 +871,7 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 - **`lod95_estable_m` = P95 de |r| en las celdas estables:** el nivel de detección medido para la diferencia tras el registro. Es el cuantil empírico, no supone ninguna distribución: el 5 % de lo estable queda por encima por definición.
 - **`lod95_normal_m` = 1,96·σ_MAD** y **`razon_p95_normal`** se informan al lado. Si el residuo fuera gaussiano coincidirían; con ruido gaussiano de 1 cm salen 2,282 y 2,276 cm.
   - **En terreno real las colas son pesadas:** las triangulaciones de las dos épocas difieren en los quiebres. Por eso el P95 es mayor que 1,96·σ_MAD; en PNOA la razón es de 1,65 a 1,90 (hecho 5). 1,96·σ_MAD marcaría como cambio entre el 15 y el 17 % de lo estable: no es un nivel del 95 %.
+  - **Un cambio extendido en todas las zonas estables no da aviso.** El aviso de contaminación detecta un cambio local dentro de lo estable; si todo cambia (por ejemplo, vegetación que crece en todas las zonas), σ_MAD crece y nada destaca. El síntoma es un σ_MAD grande frente a la exactitud del MDT: en un par real de dron, con toda la zona tomada como estable, σ_MAD fue de 25 cm frente a una exactitud de 2 cm, y el Δz quedó 30 cm alto.
   - **El P95 se infla si las zonas estables cambiaron.** Lo vigila un aviso: si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (umbral de la DT; sin cambio, entre 0,75 y 1,31 % en PNOA), parte de las zonas estables cambió o no es estable, y el LoD queda inflado.
   - **La escala del residuo es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
   - **Es menor que 1,96·√2·σ** porque la bilineal de la nueva promedia cuatro celdas y suaviza su ruido. Con ruido iid de σ en cada época, el residuo tiene σ·√(1 + w), con w = ((1 − fx)² + fx²)·((1 − fy)² + fy²) y fx, fy la parte fraccionaria del desplazamiento en celdas.
@@ -912,7 +913,8 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 - registro de nubes de puntos (ICP) ni M3C2;
 - detección automática de zonas estables;
 - un LoD por celda que dependa de la pendiente;
-- validación con dos épocas reales.
+- un aviso cuando σ_MAD supera la exactitud declarada de las superficies (el cambio extendido no se detecta hoy);
+- validación con zonas estables duras y control en las dos fechas.
 
 ## 17. Derivadas del MDT y clases de pendiente (`terrain_derivatives`)
 

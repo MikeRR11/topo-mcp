@@ -93,7 +93,7 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
   - Después, `compare_surfaces` sobre la `*_alineada.tif`, con `registration_json` y `threshold="lod95_estable"`.
   - Sin registro, un desajuste de georreferenciación se lee como cambio del terreno.
   - Si las zonas estables son casi planas, la herramienta lo dice y no inventa un desplazamiento horizontal.
-  - Todavía sin validación con dos épocas reales. Ver la sección 16 de `parametros.md`.
+  - Probado en dos pares reales de dron sin zonas estables duras: elige zonas duras (losas, vías asfaltadas, roca) y desconfía de un σ_MAD grande frente a la exactitud del MDT. Ver la sección 16 de `parametros.md`.
 
   > "Alinea el MDT de 2026 con el de 2025 usando las vías del polígono estables.gpkg y compara el acopio."
 - **Acopio sin levantamiento previo del suelo:** `compute_volume` con el pie del acopio en `polygon_wkt` y `base_perimeter="tin"` o `"plano"`. La base se toma del perímetro.

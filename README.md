@@ -85,7 +85,8 @@ Están en detalle al principio de la sección 0.5.0 del [CHANGELOG](CHANGELOG.md
 - **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas, el LandXML, el DXF de secciones y el DXF y el PNEZD de cotas solo se han leído con ArcGIS Pro 3.2 y OGR.
 - **Sin licencia** todavía (ver [Licencia](#licencia)).
 - **La DLL de Rust hay que compilarla** para el LandXML ([docs/instalacion.md](docs/instalacion.md)).
-- **Sin validación de exactitud absoluta con datos colombianos ni con dos épocas reales.**
+- **Sin validación de exactitud absoluta con datos colombianos.**
+- **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
 - **Limitaciones conocidas sin corregir:** H45/H46, H54 y H30 (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 - Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión.
 
@@ -320,7 +321,7 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [x] Pendiente, orientación y sombreado del MDT con clases de pendiente del usuario (`terrain_derivatives`, H61 paso 1): Horn de `gdal.DEMProcessing` al bit, convención de `gdaldem`, suelo de ruido de la pendiente con aviso, resolución de análisis por agregación, área por clase con las fracciones de H50 y polígonos de clase; sin clases normativas por defecto
 - [x] Cotas puntuales en rejilla anclada y cumbres y fondos (`spot_heights`, H61 paso 2): sin cotas donde el MDT se interpola lejos del suelo (`*_confianza.tif`), extremos estrictos en un disco con relieve frente al anillo (escala del usuario, sin valores por defecto); GPKG, CSV PNEZD para Civil 3D y DXF con POINT y TEXT; sin probar todavía en Civil 3D
 - [ ] Hidrología (H61 paso 3)
-- [x] Registro entre épocas sobre zonas estables (`register_surfaces`, H69): traslación 3D por Gauss-Newton robusto (Huber) o solo vertical, comprobación de observabilidad (λ_min) sin pasar a vertical en silencio, residuo en lo estable y nivel de detección medido `lod95_estable_m`; `compare_surfaces` con `registration_json` comprueba por sha256 que compara la alineada. Sin validación todavía con dos épocas reales
+- [x] Registro entre épocas sobre zonas estables (`register_surfaces`, H69): traslación 3D por Gauss-Newton robusto (Huber) o solo vertical, comprobación de observabilidad (λ_min) sin pasar a vertical en silencio, residuo en lo estable y nivel de detección medido `lod95_estable_m`; `compare_surfaces` con `registration_json` comprueba por sha256 que compara la alineada. Probado en dos pares reales de dron sin zonas estables duras; falta validarlo con zonas duras y control en las dos fechas
 - [x] Volumen de acopios sin levantamiento previo, con la base tomada del perímetro (`compute_volume`, `base_perimeter` "tin" o "plano", H68): perímetro densificado con cotas bilineales (una muestra sin dato es un error), TIN restringido o plano por mínimos cuadrados, RMS del perímetro y caída media hacia fuera como indicadores, avisos y sesgo común cancelado en la incertidumbre; la base es una hipótesis, no una medida
 - [x] Rasante con curvas verticales, sección típica, chaflanes, áreas de corte y relleno y volumen por áreas extremas con su incertidumbre (`grade_line` y `template` en `cross_sections`, H52 paso 2); sin peralte, sobreancho, cunetas ni factores de esponjamiento
 - [ ] Bordes de vía

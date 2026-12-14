@@ -13,7 +13,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas (`dxf_style='civil3d'`, H49-2), la superficie LandXML (H58), el DXF de secciones (H52) y el DXF y el CSV PNEZD de cotas (H61 paso 2) solo se han leído con ArcGIS Pro 3.2 y con OGR.
 - **Sin licencia.** El código todavía no tiene licencia de uso (ver «Licencia» en el README).
 - **La DLL de Rust hay que compilarla.** `export_surface` y `surface_format='landxml'` la necesitan y no se publica. El sha256 del binario de referencia y la orden de compilación están en `docs/instalacion.md`. Sin ella, las pruebas que la necesitan se saltan con su motivo.
-- **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia. **Tampoco con dos épocas reales:** el registro entre épocas (H69) solo se probó con sintéticos.
+- **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia.
+- **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
 - **Limitaciones conocidas sin corregir:**
   - dosel denso en gargantas (H45/H46);
   - errores de 5–11 m sin aviso en celdas interpoladas (H54);
@@ -68,7 +69,7 @@ Ocho herramientas nuevas desde la 0.4.1 (35 en total): `export_surface`, `cross_
   - Residuo en lo estable (mediana, σ_MAD, RMS, P95 y fracciones > 3σ y > 6σ) y `lod95_estable_m` = P95 de |r|, el cuantil empírico: en terreno real las colas son pesadas y 1,96·σ_MAD (`lod95_normal_m`, informado al lado) no es un nivel del 95 %. Aviso de zonas que cambiaron con más del 3 % de las celdas estables por encima de 6·σ_MAD.
   - Salidas `*_alineada.tif`, `*_residuo_estable.tif` y `*_registro.json`.
   - `compare_surfaces(..., registration_json)`: comprueba por sha256 que compara la alineada y la antigua de ese registro, y admite `threshold="lod95_estable"`. Sin el parámetro, no cambia.
-  - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Sin validación todavía con dos épocas reales.
+  - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Probado después en dos pares reales de dron sin zonas estables duras (ver las salvedades de esta versión).
 - **Volumen de acopios con la base tomada del perímetro (`compute_volume`, `base_perimeter`, H68).** Calcula el volumen de un acopio sin levantamiento previo del suelo.
   - Base `"tin"` (triangulación restringida del pie, también cóncavo) o `"plano"` (mínimos cuadrados), desde el perímetro de `polygon_wkt` densificado cada `perimeter_step_m` (por defecto, la celda). Las cotas son bilineales; una muestra sin dato es un error, nunca se descarta. Las celdas del borde se tratan con las fracciones de H50.
   - Indicadores: RMS del perímetro respecto a su plano, pendiente y azimut del plano, y caída media hacia fuera (0 en un plano). Avisos con umbrales de la DT: perímetro por el flanco (> 0,25 m/m) y relleno > 1 % del corte. La base siempre se rotula como hipótesis.
