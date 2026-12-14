@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "Si usas topo-mcp en un trabajo académico o técnico, cítalo con estos datos."
+title: "topo-mcp: procesamiento topográfico de nubes de puntos con lenguaje natural"
+type: software
+authors:
+  - family-names: Rojas
+    given-names: Michael
+repository-code: "https://github.com/MikeRR11/topo-mcp"
+license: GPL-3.0-or-later
+version: 0.4.1
+date-released: 2026-10-26
+abstract: >-
+  Servidor MCP (Model Context Protocol) que permite a un asistente de IA limpiar,
+  clasificar y medir nubes de puntos LiDAR o fotogramétricas con PDAL y GDAL:
+  clasificación de suelo, MDT con diagnóstico de huecos y confianza, curvas de nivel,
+  perfiles, secciones, volúmenes con incertidumbre y exactitud vertical según ASPRS.
+keywords:
+  - LiDAR
+  - point cloud
+  - nube de puntos
+  - topography
+  - digital terrain model
+  - MDT
+  - PDAL
+  - GDAL
+  - MCP

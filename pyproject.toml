@@ -4,12 +4,29 @@ version = "0.4.1"
 description = "Servidor MCP para procesamiento topográfico de nubes de puntos (PDAL + GDAL)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = {text = "GPL-3.0-or-later"}
+authors = [{name = "Michael Rojas"}]
+keywords = ["lidar", "point-cloud", "topography", "dtm", "pdal", "gdal", "mcp", "nube-de-puntos"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Natural Language :: Spanish",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: GIS",
+]
 # PDAL, GDAL, rasterio, etc. se instalan con conda (environment.yml): sus binarios no vienen por pip.
 dependencies = ["mcp>=2.3"]
 
 [project.optional-dependencies]
 # Árbitro de suelo (fase de calidad 2). condeltri solo está en conda-forge: ver environment.yml.
 ml = ["lightgbm>=4.7", "scikit-learn>=1.9"]
+
+[project.urls]
+Repository = "https://github.com/MikeRR11/topo-mcp"
+Documentation = "https://github.com/MikeRR11/topo-mcp/tree/main/docs"
+Changelog = "https://github.com/MikeRR11/topo-mcp/blob/main/CHANGELOG.md"
+Issues = "https://github.com/MikeRR11/topo-mcp/issues"
 
 [project.scripts]
 topo-mcp = "topo_mcp.server:main"
