@@ -17,7 +17,7 @@ jobs:
   pruebas:
     name: pytest (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 60
     # La suite se valida en Windows, donde se desarrolla el proyecto. Linux se prueba
     # sin bloquear el resultado hasta que haya pasado verde varias veces.
     continue-on-error: ${{ matrix.experimental }}
@@ -48,6 +48,19 @@ jobs:
           python --version
           pdal --version
           gdalinfo --version
+
+      # El núcleo Rust (export_surface, LandXML) no se versiona. En la CI se compila con el
+      # cargo del runner (en Windows, MSVC; la interfaz C es la misma que con el destino GNU
+      # de scripts/build_core.py). No usa crates de terceros.
+      - name: Núcleo Rust topo_core
+        run: |
+          cargo build --release --locked --manifest-path rust/topo_core/Cargo.toml
+          mkdir -p topo_mcp/_lib
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp rust/topo_core/target/release/topo_core.dll topo_mcp/_lib/
+          else
+            cp rust/topo_core/target/release/libtopo_core.so topo_mcp/_lib/
+          fi
 
       - name: Comprobación de la instalación
         run: topo-mcp-setup check
