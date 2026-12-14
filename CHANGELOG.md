@@ -6,10 +6,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
-### Pendiente
+### Añadido
 
-- **H69 paso 2:** actualizar el docstring de `register_surfaces` (y `docs/herramientas.md`) y el campo `validacion` de su resultado, que siguen diciendo «sin validación con dos épocas reales», junto con el aviso por σ_MAD grande frente a la exactitud de las superficies.
-- **H69 paso 2:** observabilidad independiente del tamaño de celda y guardia de memoria.
+- **Aviso de estabilidad en `register_surfaces` (H69 paso 2).** Con la σ de las dos superficies, como en `compare_surfaces` (`sigma_z_new_m`/`sigma_z_old_m` o `accuracy_json_new`/`accuracy_json_old` con su σ aleatoria), avisa si σ_MAD del residuo > 2·√(σ²_nueva + σ²_antigua). Detecta el cambio extendido en todas las zonas estables, que el aviso de 6·σ_MAD no ve. Sin σ, el bloque `estabilidad` dice «sin comprobación de estabilidad».
+- **Guardia de memoria en `register_surfaces` (H69 paso 2).** Antes de leer: 350 B por celda de la antigua + 8 B por celda de la nueva, más el margen común, contra la memoria disponible. Si no cabe, error con la propuesta (agregar el MDT a 0,5 m o recortarlo). `allow_large=True` la salta.
+
+### Cambiado
+
+- **Observabilidad de `register_surfaces` independiente del tamaño de celda (H69 paso 2).** λ_min se calcula con el gradiente suavizado con σ_s = máx(0,5 m, 1 celda), declarado en `observabilidad.suavizado_m`.
+  - Con 1 celda fija, en celdas finas el ruido contaba como relieve: a 0,1 m un plano con 1,5 cm de ruido pasaba el control, y a 0,25 m el horizontal salía con 76 cm de error sin aviso. Corrige la salvedad «Celdas finas» de la 0.5.0.
+  - Con celdas ≥ 0,5 m nada cambia, al bit.
+- **`max_iter` de `register_surfaces` pasa de 30 a 300 por defecto:** con ruido y celdas finas, Gauss-Newton converge lento (90–269 iteraciones en casos válidos). El mensaje de no convergencia ya no sugiere subir `max_iter`: suele indicar zonas que no fijan el horizontal o cambios dentro de ellas.
+- **El campo `validacion` y el docstring de `register_surfaces`** dicen ahora «probado en dos pares reales de dron sin zonas duras; falta validación con zonas duras y control en las dos fechas».
 
 ### Corregido
 

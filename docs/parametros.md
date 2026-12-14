@@ -842,7 +842,8 @@ r(x) = nueva(x + t) − Δz − antigua(x)
   - En cada iteración, la nueva se remuestrea con la bilineal en x + t y se resuelve −∇antigua·δt + δΔz = r por mínimos cuadrados.
   - ∇antigua se calcula por diferencias centrales.
   - Los pesos son de Huber (k = 1,5, escala MAD): un cambio dentro de las zonas estables apenas mueve el registro.
-  - Converge cuando |δ| < 10⁻⁴ m; si no lo hace en `max_iter` (30), es un error.
+  - Converge cuando |δ| < 10⁻⁴ m; si no lo hace en `max_iter` (300 por defecto), es un error. Con ruido y celdas finas converge lento: entre 90 y 269 iteraciones en casos válidos a 0,1 m (hecho 1 de H69 paso 2).
+  - **Si no converge, no subas `max_iter`:** suele indicar que las zonas estables no fijan el desplazamiento horizontal o que dentro de ellas hay cambios. Revisa las zonas o usa `"vertical"`.
 - **`model="vertical"`** ajusta solo Δz, como la mediana de r. **No basta si hubo desplazamiento horizontal en terreno inclinado:** Δz queda sesgado. En el ensayo de la DT salió 0,19–0,26 m frente a 0,15 m, y el resultado siempre lo avisa.
 - Las rejillas pueden ser distintas: la nueva se muestrea por coordenadas. Mismo CRS.
 
@@ -862,19 +863,34 @@ r(x) = nueva(x + t) − Δz − antigua(x)
 | 20 cm | 3,2–6,4·10⁻⁴ | 0,3 a 1,4 cm | 1,1–1,2 cm |
 | 50 cm | 2–4·10⁻³ | 0,2 a 0,5 cm | 1,1–1,2 cm |
 
-> **Celdas menores de 0,5 m (defecto conocido, se corrige en H69 paso 2).** El umbral de λ_min se calibró solo a 0,5 m: con celdas finas y ruido, el ruido cuenta como relieve, el control deja pasar una zona estable casi plana y el desplazamiento horizontal puede salir con decímetros de error sin aviso (si no converge, no subas `max_iter`).  
-> La herramienta tampoco tiene guardia de memoria (~200–280 bytes por celda): agrega antes el MDT a 0,5 m o recórtalo.
+El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de σ_s = máx(0,5 m, 1 celda), que se declara en `suavizado_m`) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
 
-El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de 1 celda) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
+**Suavizado en metros (H69 paso 2).** Con σ_s = 1 celda fija, en celdas finas el ruido contaba como relieve y un plano pasaba el control. Zona de 40 × 40 m, plano del 3 % con ruido iid σ:
+
+| Celda | Caso | σ | λ_min con 1 celda | λ_min con máx(0,5 m, 1 celda) | Error horizontal (300 it.) |
+|---|---|---|---|---|---|
+| 0,1 m | plano | 1,5 cm | 5,6·10⁻⁴, pasaba | 1,3·10⁻⁶, error | no converge |
+| 0,25 m | plano | 3 cm | 3,6·10⁻⁴, pasaba | 3,2·10⁻⁵, error | 76 cm |
+| 0,1 m | relieve de 20 cm | 3 cm | 3,1·10⁻³ | 8,6·10⁻⁴, pasa | 0,34 cm |
+
+- Con el suavizado en metros, λ mide el relieve y no el ruido: a 0,1 m vuelve al valor sin ruido.
+- Donde el control deja pasar, el error horizontal fue ≤ 3,9 cm.
+- Con celdas ≥ 0,5 m, σ_s = 1 celda: el resultado es el mismo, al bit.
 
 ### Resultado y nivel de detección
 
 - Δ, iteraciones, λ_min con su umbral, y las celdas y el área estables.
 - Residuo en lo estable: mediana, σ_MAD (1,4826·MAD), RMS, P95 de |r|, y fracciones con |r| > 3·σ_MAD y > 6·σ_MAD.
+- **Estabilidad** (bloque `estabilidad`, H69 paso 2), con la σ de las dos superficies o de ninguna:
+  - las fuentes son las de `compare_surfaces`: `sigma_z_new_m` y `sigma_z_old_m`, o `accuracy_json_new` y `accuracy_json_old` (bloque `accuracy_cover`, NVA por defecto), de los que se usa la σ aleatoria;
+  - σ_esperado = √(σ²_nueva + σ²_antigua), y **aviso si σ_MAD > 2·σ_esperado** (umbral de la DT): «las zonas estables no parecen estables (o las σ declaradas son optimistas): el registro puede estar sesgado»;
+  - par real de dron con 2 cm de exactitud en cada fecha (esperado 2,8 cm): razón 2,8 con discos en el GNSS y 9 con toda la zona; con ruido gaussiano, 0,82;
+  - ensayo sintético con +15 cm en el 40 % de las celdas estables, en manchas: razón 3,8, con el horizontal sesgado 52 cm; el aviso de 6·σ_MAD no salta;
+  - sin σ, «sin comprobación de estabilidad» y se informa σ_MAD. Con las dos σ declaradas a 0, cualquier σ_MAD > 0 da el aviso.
 - **`lod95_estable_m` = P95 de |r| en las celdas estables:** el nivel de detección medido para la diferencia tras el registro. Es el cuantil empírico, no supone ninguna distribución: el 5 % de lo estable queda por encima por definición.
 - **`lod95_normal_m` = 1,96·σ_MAD** y **`razon_p95_normal`** se informan al lado. Si el residuo fuera gaussiano coincidirían; con ruido gaussiano de 1 cm salen 2,282 y 2,276 cm.
   - **En terreno real las colas son pesadas:** las triangulaciones de las dos épocas difieren en los quiebres. Por eso el P95 es mayor que 1,96·σ_MAD; en PNOA la razón es de 1,65 a 1,90 (hecho 5). 1,96·σ_MAD marcaría como cambio entre el 15 y el 17 % de lo estable: no es un nivel del 95 %.
-  - **Un cambio extendido en todas las zonas estables no da aviso.** El aviso de contaminación detecta un cambio local dentro de lo estable; si todo cambia (por ejemplo, vegetación que crece en todas las zonas), σ_MAD crece y nada destaca. El síntoma es un σ_MAD grande frente a la exactitud del MDT: en un par real de dron, con toda la zona tomada como estable, σ_MAD fue de 25 cm frente a una exactitud de 2 cm, y el Δz quedó 30 cm alto.
+  - **Un cambio extendido en todas las zonas estables no lo ve el aviso de contaminación** (lo vigila el de estabilidad, con las σ declaradas). El aviso de contaminación detecta un cambio local dentro de lo estable; si todo cambia (por ejemplo, vegetación que crece en todas las zonas), σ_MAD crece y nada destaca. El síntoma es un σ_MAD grande frente a la exactitud del MDT: en un par real de dron, con toda la zona tomada como estable, σ_MAD fue de 25 cm frente a una exactitud de 2 cm, y el Δz quedó 30 cm alto.
   - **El P95 se infla si las zonas estables cambiaron.** Lo vigila un aviso: si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (umbral de la DT; sin cambio, entre 0,75 y 1,31 % en PNOA), parte de las zonas estables cambió o no es estable, y el LoD queda inflado.
   - **La escala del residuo es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
   - **Es menor que 1,96·√2·σ** porque la bilineal de la nueva promedia cuatro celdas y suaviza su ruido. Con ruido iid de σ en cada época, el residuo tiene σ·√(1 + w), con w = ((1 − fx)² + fx²)·((1 − fy)² + fy²) y fx, fy la parte fraccionaria del desplazamiento en celdas.
@@ -898,6 +914,11 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 
 **Coste:** en la tesela completa de 1 km² a 0,5 m (4·10⁶ celdas, casi todas estables), unos 11 s y 1,5 GB.
 
+**Memoria (H69 paso 2).** Antes de leer, la herramienta estima 350 B por celda de la antigua + 8 B por celda de la nueva, más el margen común de 1 GiB, y lo compara con la memoria disponible (la misma función que las demás herramientas). Si no cabe, error: agrega el MDT a 0,5 m o recórtalo a las zonas estables y al área de interés. `allow_large=True` salta la comprobación.
+- Pico medido sobre la base del proceso, en B/celda: 185–207 con zonas pequeñas; con todo el ráster estable, 258–279 en vertical y 291–317 en traslación.
+- 350 cubre el máximo con un 10 % de holgura, sin contar con el margen (Enmienda 1 de H69 paso 2).
+- Un MDT de dron de 0,1 m (50–100·10⁶ celdas) pediría de 18 a 36 GB: agrégalo a 0,5 m, que el registro no gana con celdas más finas.
+
 ### Comparar después del registro
 
 `compare_surfaces(surface_new=<*_alineada.tif>, surface_old=<antigua>, threshold="lod95_estable", registration_json=<*_registro.json>)`.
@@ -916,7 +937,7 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 - registro de nubes de puntos (ICP) ni M3C2;
 - detección automática de zonas estables;
 - un LoD por celda que dependa de la pendiente;
-- un aviso cuando σ_MAD supera la exactitud declarada de las superficies (el cambio extendido no se detecta hoy);
+- una estimación de memoria según el modelo y la fracción de celdas estables (se usa la del peor caso medido);
 - validación con zonas estables duras y control en las dos fechas.
 
 ## 17. Derivadas del MDT y clases de pendiente (`terrain_derivatives`)

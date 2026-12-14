@@ -966,16 +966,27 @@ marco); sin registro, compare_surfaces atribuye ese desajuste al cambio del terr
 - Modelo: la nueva se desplaza t = (Δx, Δy) y se baja Δz; en las celdas estables se minimiza
   r(x) = nueva(x + t) − Δz − antigua(x), con la bilineal y pesos de Huber (k = 1,5, escala MAD).
   model='traslacion' (Δx, Δy, Δz; Gauss-Newton con el gradiente de la antigua por diferencias centrales; converge con
-  |δ| < 1e-4 m o error al llegar a max_iter) o 'vertical' (solo Δz = mediana de r; si hubo desplazamiento horizontal en
-  terreno inclinado, Δz queda sesgado y se avisa).
-- Observabilidad: λ_min de la covarianza del gradiente de la antigua (suavizada 1 celda) en las zonas estables. En una
-  zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
+  |δ| < 1e-4 m o error al llegar a max_iter, 300 por defecto: con ruido y celdas finas converge lento) o 'vertical'
+  (solo Δz = mediana de r; si hubo desplazamiento horizontal en terreno inclinado, Δz queda sesgado y se avisa). Si no
+  converge, no subas max_iter: suele indicar que las zonas no fijan el horizontal o que dentro hay cambios.
+- Observabilidad: λ_min de la covarianza del gradiente de la antigua, suavizada con una gaussiana de
+  σ_s = máx(0,5 m, 1 celda) (en metros: con celdas finas, el ruido no cuenta como relieve), en las zonas estables. En
+  una zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
   λ_min < 3e-4 (umbral de la DT), error; nunca se pasa a 'vertical' en silencio.
+- Estabilidad (opcional): con la σ de las dos superficies, como en compare_surfaces (sigma_z_new_m/sigma_z_old_m o el
+  JSON de check_accuracy, accuracy_json_new/accuracy_json_old, bloque accuracy_cover, con su σ aleatoria), aviso si
+  σ_MAD del residuo > 2·√(σ²_nueva + σ²_antigua) (umbral de la DT): las zonas estables no parecen estables, o las σ
+  son optimistas, y el registro puede estar sesgado. Un cambio extendido en todas las zonas estables solo se ve así.
+  Sin σ, «sin comprobación de estabilidad». Con las dos σ declaradas a 0 (superficies exactas), σ_esperado = 0 y
+  cualquier σ_MAD > 0 da el aviso.
+- Memoria: antes de leer, ~350 B por celda de la antigua + 8 B por celda de la nueva, contra la memoria disponible; si
+  no cabe, error (agrega el MDT a 0,5 m o recórtalo). allow_large=True salta la comprobación.
 - Resultado: Δ, iteraciones, λ_min, área estable y el residuo en lo estable (mediana, σ_MAD, RMS, P95 de |r|, fracción
   con |r| > 3·σ_MAD y > 6·σ_MAD; aviso de zonas que cambiaron si la de 6·σ_MAD supera el 3 %, umbral de la DT) y
   lod95_estable_m = P95 de |r| (cuantil empírico), el nivel de detección medido para compare_surfaces
   (threshold="lod95_estable" con registration_json); también lod95_normal_m = 1,96·σ_MAD, que solo coincide con el
-  P95 si el residuo es gaussiano (en terreno real las colas son pesadas). Sin validación con dos épocas reales todavía.
+  P95 si el residuo es gaussiano (en terreno real las colas son pesadas). Probado en dos pares reales de dron sin
+  zonas duras; falta validación con zonas duras y control en las dos fechas.
 Salidas en topo_out: *_alineada.tif (nueva(x + t) − Δz en la rejilla de la antigua; sin dato donde falte un vecino de la
 bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (para compare_surfaces).
 
@@ -985,8 +996,14 @@ bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (p
 | `surface_old` | texto | **obligatorio** |
 | `stable_zones` | texto (opcional) | — |
 | `model` | `traslacion` \| `vertical` | `traslacion` |
-| `max_iter` | entero | `30` |
+| `max_iter` | entero | `300` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `sigma_z_new_m` | número (opcional) | — |
+| `sigma_z_old_m` | número (opcional) | — |
+| `accuracy_json_new` | texto (opcional) | — |
+| `accuracy_json_old` | texto (opcional) | — |
+| `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
+| `allow_large` | sí/no | `False` |
 
 ### `spot_heights`
 

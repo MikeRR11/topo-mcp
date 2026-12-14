@@ -90,6 +90,7 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
   > "Saca las pendientes del MDT de D:\obra con clases 0–3, 3–12, 12–25 y más del 25 %, en el polígono del lote, con σ = 3 cm."
 - **Comparar dos épocas de levantamientos distintos:** primero `register_surfaces`, con zonas estables que no cambiaron: vías, roca, losas o bases de edificios, con variedad de pendientes.
   - Alinea la nueva con la antigua (traslación 3D) y mide el error que queda, `lod95_estable_m`.
+  - Con la σ de las dos superficies (`sigma_z_new_m` y `sigma_z_old_m`, o los JSON de `check_accuracy`), avisa si las zonas estables no parecen estables.
   - Después, `compare_surfaces` sobre la `*_alineada.tif`, con `registration_json` y `threshold="lod95_estable"`.
   - Sin registro, un desajuste de georreferenciación se lee como cambio del terreno.
   - Si las zonas estables son casi planas, la herramienta lo dice y no inventa un desplazamiento horizontal.
