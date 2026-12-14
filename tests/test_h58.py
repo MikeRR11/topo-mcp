@@ -27,6 +27,17 @@ from topo_mcp.workspace import ToolError
 
 NS = "{http://www.landxml.org/schema/LandXML-1.2}"
 X0, Y0, CELL = 4880000.0, 2070000.0, 0.5
+
+# Versión 0.5.0: la DLL no se versiona. Sin ella, las pruebas que la necesitan se saltan con el motivo; las dos que no la
+# necesitan (la guardia de RAM, que actúa antes de cargarla, y el error claro sin ella) corren siempre.
+DLL_SKIP = "falta la DLL de Rust: ver docs/instalacion.md"
+NO_DLL_NEEDED = {"test_memory_guard", "test_missing_library_is_a_clear_error"}
+
+
+@pytest.fixture(autouse=True)
+def _dll_or_skip(request):
+    if request.node.originalname not in NO_DLL_NEEDED and not core.lib_path().exists():
+        pytest.skip(DLL_SKIP)
 GT = (X0, CELL, 0.0, Y0, 0.0, -CELL)
 
 

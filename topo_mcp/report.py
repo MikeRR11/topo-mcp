@@ -770,6 +770,9 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
     parts: list[str] = []
     title = title or "Informe técnico de entrega"
     versions = sorted({j.get("version") for j in cj if j.get("version")})
+    commits = sorted({j.get("commit") for j in cj if j.get("commit")})
+    from .workspace import code_commit
+    own_commit, own_why = code_commit()
     # 1. identificación
     parts.append('<section class="first" id="identificacion"><h1>' + D.t(title) + "</h1>"
                  + "<h2>1. Identificación</h2>"
@@ -777,9 +780,12 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
                      ["Proyecto", D.t(project or "no indicado")], ["Cliente", D.t(client or "no indicado")],
                      ["Autor", D.t(author or "no indicado")],
                      ["Fecha de generación", D.t(now.isoformat(timespec="seconds"))],
-                     ["Generado con", D.t(f"topo-mcp {__version__}")], ["job_id del informe", D.t(own_job_id)],
+                     ["Generado con", D.t(f"topo-mcp {__version__}")],
+                     ["Commit del código del informe", D.t(own_commit or f"no registrado: {own_why}")],
+                     ["job_id del informe", D.t(own_job_id)],
                      ["Versiones registradas en los trabajos", D.t(", ".join(versions) or "ninguna")
                       + (D.t(f"; {len(no_version)} trabajos sin versión: no registrada") if no_version else "")],
+                     ["Commits registrados en los trabajos", D.t(", ".join(commits) or "ninguno (registro anterior a la versión 0.5.0 o sin git)")],
                      ["Carpeta del proyecto", D.t(san.display(str(root)) or ".") if not include_paths else D.t(str(root))],
                      ["Registro", D.t(f"topo_out/jobs.jsonl: {len(reg.jobs)} entradas válidas, sin contar informes"
                                       + (f", {len(reg.bad_lines)} líneas dañadas omitidas" if reg.bad_lines else ""))],
@@ -861,9 +867,9 @@ def build(folder: Path, products: list[str] | None, title: str | None, project: 
         head = (f"<h3>{n}. {D.t(j.get('tool', '?'))}"
                 + (f' <span class="muted">({D.t(run_label[j["_line"]])})</span>' if j["_line"] in run_label else "")
                 + "</h3>")
-        meta = D.table(["Fecha", "job_id", "Padre", "Papel", "Versión", "Duración"], [[
+        meta = D.table(["Fecha", "job_id", "Padre", "Papel", "Versión (commit)", "Duración"], [[
             D.t(j.get("timestamp", "no registrada")), D.t(jid(j)), D.t(parent(j)), D.t(role),
-            D.t(j.get("version") or "no registrada"),
+            D.t((j.get("version") or "no registrada") + (f" ({j['commit']})" if j.get("commit") else "")),
             (D.n(j["seconds"]) + " s") if isinstance(j.get("seconds"), (int, float)) else D.t("no registrada")]])
         io = D.table(["Entradas", "Salidas"], [[
             "<br>".join(D.t(san.display(x)) for x in j.get("inputs") or []) or D.t("—"),

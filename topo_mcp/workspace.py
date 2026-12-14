@@ -199,6 +199,52 @@ def append_line(path: Path, line: str) -> None:
         os.close(fd)
 
 
+# --------------------------------------------------------------------------- sello del commit (versión 0.5.0, R2)
+
+_COMMIT: tuple[str | None, str] | None = None
+
+
+def _git(args: list[str], cwd: Path) -> str:
+    import subprocess
+    out = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=10, check=True,
+                         encoding="utf-8", errors="replace")
+    return out.stdout.strip()
+
+
+def _compute_commit() -> tuple[str | None, str]:
+    from . import __version__
+    root = Path(__file__).resolve().parent.parent
+    try:
+        top = Path(_git(["rev-parse", "--show-toplevel"], root)).resolve()
+        if top != root.resolve():
+            return None, f"el paquete no está en la raíz de un checkout de git ({root.name})"
+        short = _git(["rev-parse", "--short", "HEAD"], root)
+        tags = _git(["tag", "--points-at", "HEAD"], root).split()
+        dirty = bool(_git(["status", "--porcelain", "--untracked-files=no", "--", "topo_mcp"], root))
+    except FileNotFoundError:
+        return None, "git no está instalado"
+    except Exception as e:  # noqa: BLE001 - un fallo de git nunca rompe una herramienta: sello nulo y declarado
+        return None, f"git no respondió ({type(e).__name__})"
+    tag = f"v{__version__}"
+    if tag in tags and not dirty:
+        return short, f"etiqueta {tag}"
+    if tag in tags:
+        return f"{short}+dev", f"etiqueta {tag} con cambios sin confirmar en topo_mcp"
+    return f"{short}+dev", f"fuera de la etiqueta {tag}"
+
+
+def code_commit() -> tuple[str | None, str]:
+    """(sello, motivo) del código que corre, calculado una vez por proceso: el hash corto si es la etiqueta exacta
+    v<versión> sin cambios en topo_mcp, «<hash>+dev» fuera de ella, None sin git (con el motivo). Nunca falla."""
+    global _COMMIT
+    if _COMMIT is None:
+        try:
+            _COMMIT = _compute_commit()
+        except Exception as e:  # noqa: BLE001
+            _COMMIT = (None, f"no se pudo calcular ({type(e).__name__})")
+    return _COMMIT
+
+
 def log_job(tool: str, params: dict[str, Any], inputs: list[Path], outputs: list[Path],
             pipeline: Any = None, result: dict[str, Any] | None = None, started: float | None = None) -> None:
     from . import __version__
@@ -218,6 +264,7 @@ def log_job(tool: str, params: dict[str, Any], inputs: list[Path], outputs: list
         "job_id": job_id,
         "parent_id": parent_id,
         "version": __version__,
+        "commit": code_commit()[0],          # versión 0.5.0 (R2)
         "inputs_meta": [_in_meta(p) for p in inputs],
         "outputs_meta": [_out_meta(p) for p in outputs],
     }
