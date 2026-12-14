@@ -1,6 +1,12 @@
 # topo-mcp
 
+[![Pruebas](https://github.com/MikeRR11/topo-mcp/actions/workflows/pruebas.yml/badge.svg)](https://github.com/MikeRR11/topo-mcp/actions/workflows/pruebas.yml)
+[![Licencia: GPL v3+](https://img.shields.io/badge/licencia-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+
 **Procesamiento topográfico de nubes de puntos con lenguaje natural.**
+
+*[Read the summary in English](README.en.md).*
 
 `topo-mcp` es un servidor [MCP (Model Context Protocol)](https://modelcontextprotocol.io) que permite a Claude limpiar, clasificar y medir nubes LiDAR o fotogramétricas, y generar con ellas MDT y curvas de nivel. Trabaja sobre motores open source probados: **PDAL**, **GDAL**, rasterio y SciPy.
 
@@ -60,6 +66,8 @@ Después abre un chat nuevo y pide, por ejemplo:
 > "Inspecciona `sample_data/terreno.laz` y ejecuta el flujo completo con MDT a 1 m y curvas cada 2 m."
 
 Otros sistemas operativos y la solución de problemas están en [docs/instalacion.md](docs/instalacion.md).
+
+**Skill para Claude Code.** El repositorio trae la skill [`topografia-nubes`](.claude/skills/topografia-nubes/SKILL.md), con el flujo recomendado y sus reglas (no suponer el CRS ni el datum vertical, declarar lo interpolado). Claude Code la carga sola dentro de esta carpeta; para usarla en las carpetas de tus proyectos, copia la carpeta `topografia-nubes` a `~/.claude/skills/`.
 
 ## Ejemplos de uso
 
@@ -298,6 +306,18 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [ ] Bordes de vía
 - [ ] Visor web COPC/Potree
 
+## Contribuir
+
+Se aceptan reportes de errores, casos de validación con datos reales, mejoras de la documentación y código. Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir un pull request: los cambios que tocan la clasificación de suelo o el MDT se miden con el arnés de validación. Las vulnerabilidades se reportan en privado ([SECURITY.md](SECURITY.md)). El proyecto sigue un [código de conducta](CODE_OF_CONDUCT.md).
+
+Para citar topo-mcp en un trabajo, usa [CITATION.cff](CITATION.cff) (botón *Cite this repository* de GitHub).
+
 ## Licencia
 
-Aún no definida. Hasta que se agregue un archivo `LICENSE`, el código no tiene licencia de uso abierta.
+Copyright © 2026 Michael Rojas.
+
+topo-mcp es software libre: puedes redistribuirlo y modificarlo bajo los términos de la [Licencia Pública General de GNU](LICENSE), versión 3 o (a tu elección) cualquier versión posterior, publicada por la Free Software Foundation (`GPL-3.0-or-later`). Se distribuye sin ninguna garantía; ver el texto de la licencia.
+
+Usar topo-mcp para procesar tus datos no impone ninguna licencia a esos datos ni a los productos que generes (MDT, curvas, informes). La GPL aplica a quien redistribuya el programa o una versión modificada: debe hacerlo con su código fuente y bajo la misma licencia.
+
+Las bibliotecas incluidas en `topo_mcp/ui/static/vendor/` conservan su propia licencia (OpenLayers, BSD de 2 cláusulas; proj4js, MIT), que está junto a cada una.
