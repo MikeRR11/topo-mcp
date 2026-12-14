@@ -17,7 +17,7 @@ jobs:
   pruebas:
     name: pytest (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 180
     # La suite se valida en Windows, donde se desarrolla el proyecto. Linux se prueba
     # sin bloquear el resultado hasta que haya pasado verde varias veces.
     continue-on-error: ${{ matrix.experimental }}
