@@ -225,6 +225,11 @@ def _dumps(value: Any) -> str | None:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+def _is_busy(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
 class Store:
     """Acceso al almacén SQLite. Cada operación abre una conexión corta (seguro entre hilos y
     procesos); las escrituras usan ``BEGIN IMMEDIATE`` para no bloquearse al subir de nivel."""
@@ -240,13 +245,27 @@ class Store:
             if self._ready:
                 return
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            con = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_S, isolation_level=None)
-            try:
-                con.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_S * 1000)}")
-                con.execute("PRAGMA journal_mode=WAL")
-                con.executescript(_SCHEMA)
-            finally:
-                con.close()
+            # Con la base recién creada (aún en modo DELETE), si otro proceso tiene una escritura
+            # en curso, el paso a WAL y el esquema fallan AL INSTANTE con «database is locked»:
+            # SQLite no llama al busy_timeout en ese caso. Ocurre cuando dos procesos arrancan a la
+            # vez (servidor y panel, o dos clientes MCP). Se reintenta hasta BUSY_TIMEOUT_S.
+            deadline = time.monotonic() + BUSY_TIMEOUT_S
+            delay = 0.01
+            while True:
+                con = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+                try:
+                    con.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_S * 1000)}")
+                    if con.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                        con.execute("PRAGMA journal_mode=WAL")
+                    con.executescript(_SCHEMA)
+                    break
+                except sqlite3.OperationalError as exc:
+                    if not _is_busy(exc) or time.monotonic() >= deadline:
+                        raise
+                finally:
+                    con.close()
+                time.sleep(delay)
+                delay = min(delay * 2, 0.25)
             self._ready = True
 
     def connect(self) -> sqlite3.Connection:

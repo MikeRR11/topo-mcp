@@ -11,6 +11,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **H69 paso 2:** actualizar el docstring de `register_surfaces` (y `docs/herramientas.md`) y el campo `validacion` de su resultado, que siguen diciendo «sin validación con dos épocas reales», junto con el aviso por σ_MAD grande frente a la exactitud de las superficies.
 - **H69 paso 2:** observabilidad independiente del tamaño de celda y guardia de memoria.
 
+### Corregido
+
+- **Registro de progreso cuando dos procesos crean la base a la vez.** Si otro proceso tenía una escritura en curso sobre la base de estado recién creada (`estado.db`, aún sin WAL), la inicialización fallaba al instante con «database is locked»: SQLite no aplica `busy_timeout` a ese caso. La herramienta seguía, pero el trabajo no quedaba registrado en el panel. Ahora la inicialización reintenta hasta 5 s. No cambia ningún producto. Lo detectó la CI de GitHub en Windows (`test_two_processes_write_concurrently`); prueba nueva `test_init_waits_for_another_writer`.
+
 ## [0.5.0] - 2026-12-14
 
 ### Salvedades de esta versión
