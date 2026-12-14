@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Pendiente
+
+- **H69 paso 2:** actualizar el docstring de `register_surfaces` (y `docs/herramientas.md`) y el campo `validacion` de su resultado, que siguen diciendo «sin validación con dos épocas reales», junto con el aviso por σ_MAD grande frente a la exactitud de las superficies.
+
 ## [0.5.0] - 2026-12-10
 
 ### Salvedades de esta versión
