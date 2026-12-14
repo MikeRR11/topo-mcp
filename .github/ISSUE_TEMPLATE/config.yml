@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Vulnerabilidad de seguridad
+    url: https://github.com/MikeRR11/topo-mcp/security/advisories/new
+    about: Repórtala en privado, no en un issue público (ver SECURITY.md).
+  - name: Documentación
+    url: https://github.com/MikeRR11/topo-mcp/tree/main/docs
+    about: Instalación, flujo de trabajo, parámetros y referencia de las herramientas.

@@ -1,0 +1,34 @@
+name: Caso de validación
+description: Comparaste resultados de topo-mcp con puntos de control, otro software o un MDT oficial.
+title: "[Validación] "
+labels: ["validación"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Los casos reales son la mejor forma de saber dónde funciona topo-mcp y dónde no. También sirven los resultados malos.
+  - type: textarea
+    id: datos
+    attributes:
+      label: Datos
+      description: Origen de la nube (sensor, proveedor o proyecto abierto), CRS y datum vertical, densidad, área y tipo de terreno. Si los datos son abiertos, enlázalos.
+    validations:
+      required: true
+  - type: textarea
+    id: referencia
+    attributes:
+      label: Referencia
+      description: Contra qué comparaste (puntos GNSS, nivelación, MDT oficial, otro software) y su exactitud declarada.
+    validations:
+      required: true
+  - type: textarea
+    id: resultados
+    attributes:
+      label: Resultados
+      description: Cifras (RMSE, sesgo, p95, número de puntos) y cómo se calcularon. Si usaste `check_accuracy`, pega su resumen.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión o commit de topo-mcp

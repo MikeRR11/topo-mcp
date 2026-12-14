@@ -1,0 +1,54 @@
+name: Reportar un error
+description: Algo falla, se cuelga o da un resultado que no tiene sentido.
+title: "[Error] "
+labels: ["error"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por reportarlo. Puedes escribir en español o en inglés.
+        Si es una vulnerabilidad de seguridad, no la publiques aquí: sigue SECURITY.md.
+  - type: textarea
+    id: que_paso
+    attributes:
+      label: Qué pasó
+      description: Qué pediste (la frase a Claude o la herramienta y sus parámetros), qué esperabas y qué obtuviste.
+    validations:
+      required: true
+  - type: textarea
+    id: registro
+    attributes:
+      label: Registro de la operación
+      description: Las líneas de `topo_out/jobs.jsonl` de la operación que falló y el mensaje de error completo. Revisa que no incluyan rutas o datos que no quieras publicar.
+      render: text
+  - type: textarea
+    id: nube
+    attributes:
+      label: La nube de puntos
+      description: Formato (LAS, LAZ, COPC, E57…), CRS y datum vertical, densidad aproximada, extensión, sensor o software que la generó (por ejemplo, DJI Terra, PNOA, USGS 3DEP) y tipo de terreno.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión o commit de topo-mcp
+      placeholder: "0.4.1, o el hash de git log -1"
+    validations:
+      required: true
+  - type: dropdown
+    id: so
+    attributes:
+      label: Sistema operativo
+      options: [Windows, macOS, Linux, Otro]
+    validations:
+      required: true
+  - type: dropdown
+    id: cliente
+    attributes:
+      label: Cliente
+      options: [Claude Code, Claude Desktop, Otro cliente MCP, Sin cliente (Python directo)]
+  - type: textarea
+    id: check
+    attributes:
+      label: Salida de `topo-mcp-setup check`
+      render: text

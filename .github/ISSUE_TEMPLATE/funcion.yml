@@ -1,0 +1,27 @@
+name: Proponer una función
+description: Una herramienta, un parámetro o un producto nuevo.
+title: "[Propuesta] "
+labels: ["propuesta"]
+body:
+  - type: textarea
+    id: necesidad
+    attributes:
+      label: Qué necesitas resolver
+      description: El problema de trabajo, no la solución. Por ejemplo, «entregar curvas a la interventoría con el formato X».
+    validations:
+      required: true
+  - type: textarea
+    id: hoy
+    attributes:
+      label: Cómo lo resuelves hoy
+      description: Con otro software, a mano o con otra herramienta de topo-mcp.
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Propuesta
+      description: Cómo te imaginas la herramienta o el parámetro. Si hay una norma o un método publicado de referencia, cítalo.
+  - type: textarea
+    id: validar
+    attributes:
+      label: Cómo se validaría
+      description: Con qué datos o qué referencia se podría comprobar que el resultado es correcto.
