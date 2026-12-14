@@ -8,6 +8,8 @@
 
 *[Read the summary in English](README.en.md).*
 
+**Versión actual: 0.5.0** (2026-12-10). Lee sus [salvedades](#salvedades-de-la-versión-050) antes de usar los entregables para CAD.
+
 `topo-mcp` es un servidor [MCP (Model Context Protocol)](https://modelcontextprotocol.io) que permite a Claude limpiar, clasificar y medir nubes LiDAR o fotogramétricas, y generar con ellas MDT y curvas de nivel. Trabaja sobre motores open source probados: **PDAL**, **GDAL**, rasterio y SciPy.
 
 En lugar de recorrer menús, se describe la tarea:
@@ -68,6 +70,24 @@ Después abre un chat nuevo y pide, por ejemplo:
 Otros sistemas operativos y la solución de problemas están en [docs/instalacion.md](docs/instalacion.md).
 
 **Skill para Claude Code.** El repositorio trae la skill [`topografia-nubes`](.claude/skills/topografia-nubes/SKILL.md), con el flujo recomendado y sus reglas (no suponer el CRS ni el datum vertical, declarar lo interpolado). Claude Code la carga sola dentro de esta carpeta; para usarla en las carpetas de tus proyectos, copia la carpeta `topografia-nubes` a `~/.claude/skills/`.
+
+**Entorno exacto de la versión 0.5.0** (Windows): en lugar de `environment.yml`, que no fija versiones, puedes recrear el entorno con el que se validó:
+
+```bash
+conda env create -n nubes -f entorno/nubes-0.5.0.yml
+conda activate nubes
+pip install -e .
+```
+
+## Salvedades de la versión 0.5.0
+
+Están en detalle al principio de la sección 0.5.0 del [CHANGELOG](CHANGELOG.md). En resumen:
+- **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas, el LandXML, el DXF de secciones y el DXF y el PNEZD de cotas solo se han leído con ArcGIS Pro 3.2 y OGR.
+- **Sin licencia** todavía (ver [Licencia](#licencia)).
+- **La DLL de Rust hay que compilarla** para el LandXML ([docs/instalacion.md](docs/instalacion.md)).
+- **Sin validación de exactitud absoluta con datos colombianos ni con dos épocas reales.**
+- **Limitaciones conocidas sin corregir:** H45/H46, H54 y H30 (ver [Limitaciones conocidas](#limitaciones-conocidas)).
+- Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión.
 
 ## Ejemplos de uso
 

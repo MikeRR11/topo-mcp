@@ -91,7 +91,15 @@ python scripts/build_core.py
 
 `scripts/build_core.py` busca por omisión el entorno `rust-dev` junto al de `nubes`; otro se indica con `--rust-env` o con la variable `TOPO_RUST_ENV`. Compila con `cargo build --release --offline` y deja `topo_core.dll` en `topo_mcp/_lib/`. En Linux y macOS basta con tener `cargo` en el `PATH`: se genera `libtopo_core.so` o `libtopo_core.dylib`.
 
-Cómo se distribuirá la biblioteca ya compilada está pendiente de decidir.
+**Binario de referencia de la versión 0.5.0** (Windows, destino GNU; la fuente `rust/topo_core` no ha cambiado desde H58):
+
+| Archivo | Tamaño | SHA256 |
+|---|---|---|
+| `topo_mcp/_lib/topo_core.dll` | 388 846 bytes | `013014149a3d78b39c8fed802d066aa8c1168a62284a1b9d9282db8a3d407043` |
+
+Para comprobar la tuya, en PowerShell: `Get-FileHash topo_mcp\_lib\topo_core.dll -Algorithm SHA256`.
+
+La biblioteca compilada no se publica: cada instalación la genera con la orden de arriba. Sin ella, las pruebas que la necesitan (`tests/test_h58.py`) se saltan con el motivo «falta la DLL de Rust: ver docs/instalacion.md», y el resto de la suite corre igual.
 
 ## Rejillas de geoide (alturas en Colombia)
 

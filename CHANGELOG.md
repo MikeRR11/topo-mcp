@@ -6,8 +6,50 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.5.0] - 2026-12-10
+
+### Salvedades de esta versión
+
+- **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas (`dxf_style='civil3d'`, H49-2), la superficie LandXML (H58), el DXF de secciones (H52) y el DXF y el CSV PNEZD de cotas (H61 paso 2) solo se han leído con ArcGIS Pro 3.2 y con OGR.
+- **Sin licencia.** El código todavía no tiene licencia de uso (ver «Licencia» en el README).
+- **La DLL de Rust hay que compilarla.** `export_surface` y `surface_format='landxml'` la necesitan y no se publica. El sha256 del binario de referencia y la orden de compilación están en `docs/instalacion.md`. Sin ella, las pruebas que la necesitan se saltan con su motivo.
+- **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia. **Tampoco con dos épocas reales:** el registro entre épocas (H69) solo se probó con sintéticos.
+- **Limitaciones conocidas sin corregir:**
+  - dosel denso en gargantas (H45/H46);
+  - errores de 5–11 m sin aviso en celdas interpoladas (H54);
+  - ruido bajo somero (H30).
+
+  Ver «Limitaciones conocidas» en el README.
+- **Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión:** son trabajo aparcado sobre zonas de perfil, que no se publicó.
+
+### Resumen
+
+Ocho herramientas nuevas desde la 0.4.1 (35 en total): `export_surface`, `cross_sections`, `make_report`, `qc_delivery`, `cross_validate_dtm`, `register_surfaces`, `terrain_derivatives` y `spot_heights`. Los detalles de cada hito están en sus entradas, más abajo.
+- **Entregables para CAD:**
+  - simplificación de curvas (H49 paso 1);
+  - DXF de curvas para Civil 3D (H49-2);
+  - superficie TIN en LandXML (H58);
+  - líneas de quiebre del usuario en el MDT (H59 paso 1).
+- **Vías:** eje con abscisado y secciones, rasante con áreas y volúmenes, y K y pendientes de la rasante (H52, pasos 1 a 3).
+- **Volúmenes:**
+  - polígono no alineado con las celdas (H50; **cambia los resultados** con esos polígonos);
+  - incertidumbre y nivel de detección LoD95 (H51);
+  - acopios con la base tomada del perímetro (H68).
+- **Alturas y exactitud:** alturas según la Res. IGAC 0515 de 2026, y área de uso y marco vertical en `check_accuracy` (H62, pasos 1 y 2).
+- **Trazabilidad:** registro apto para informe e informe técnico de entrega (H53), y el sello del commit de esta versión.
+- **Control de calidad:** control de una entrega LiDAR y validación cruzada del MDT (H60, pasos 1 y 2).
+- **Épocas:** registro entre épocas sobre zonas estables (H69).
+- **Terreno:** pendiente, orientación, sombreado y clases de pendiente, y cotas puntuales y extremos (H61, pasos 1 y 2).
+- **Avisos y rendimiento:** aviso W7 de discrepancia con el suelo de la entrada (H55), y teselas canónicas en 2 hilos, idénticas al bit (H39 fase 1).
+
 ### Añadido
 
+- **Sello del commit en el registro y en el informe.** Cada entrada de `jobs.jsonl` lleva `commit` junto a `version`, y `make_report` lo muestra.
+  - El valor es el hash corto si el código corre en la etiqueta exacta `v<versión>` sin cambios en `topo_mcp`, «<hash>+dev» fuera de ella y nulo sin git.
+  - Se calcula una vez por proceso. Un fallo de git nunca rompe una herramienta: deja el sello nulo, y el informe da el motivo.
+  - No se escribe en los formatos de intercambio (DXF, LandXML, GPKG ni GeoTIFF).
+- **Entorno de la versión:** `entorno/nubes-0.5.0.yml`, exportado con `conda env export --no-builds` y sin rutas locales.
+- **DLL de Rust documentada:** el sha256 del binario de referencia está en `docs/instalacion.md`. Las pruebas que la necesitan se saltan con un motivo si falta, así que un clon limpio no da fallos por ella.
 - **Cotas puntuales y extremos (`spot_heights`, H61 paso 2).**
   - Rejilla anclada a múltiplos exactos del paso en el CRS, dentro de un polígono o del dato, con la cota bilineal de `check_accuracy`.
   - Cumbres y fondos: máximo (mínimo) estricto en un disco de radio R entero dentro del dato y con un relieve mínimo frente a la media del anillo de radio R. Sin valores por defecto, porque dependen de la escala. Las mesetas no dan cumbre.
