@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import time
 import uuid
 from datetime import datetime
@@ -205,7 +206,6 @@ _COMMIT: tuple[str | None, str] | None = None
 
 
 def _git(args: list[str], cwd: Path) -> str:
-    import subprocess
     out = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=10, check=True,
                          encoding="utf-8", errors="replace")
     return out.stdout.strip()
@@ -215,7 +215,10 @@ def _compute_commit() -> tuple[str | None, str]:
     from . import __version__
     root = Path(__file__).resolve().parent.parent
     try:
-        top = Path(_git(["rev-parse", "--show-toplevel"], root)).resolve()
+        try:
+            top = Path(_git(["rev-parse", "--show-toplevel"], root)).resolve()
+        except subprocess.CalledProcessError:
+            return None, "no es un checkout de git (p. ej., una copia con git archive o un paquete instalado)"
         if top != root.resolve():
             return None, f"el paquete no está en la raíz de un checkout de git ({root.name})"
         short = _git(["rev-parse", "--short", "HEAD"], root)

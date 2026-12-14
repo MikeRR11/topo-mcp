@@ -77,7 +77,11 @@ def test_without_git_is_null(fresh):
 def test_git_failing_is_null(fresh):
     install(fresh, fail=subprocess.CalledProcessError(128, ["git"], "", "fatal: not a git repository"))
     c, why = workspace.code_commit()
-    assert c is None and "CalledProcessError" in why
+    assert c is None and why.startswith("no es un checkout de git")
+    install(fresh, fail=OSError("acceso denegado"))
+    fresh.setattr(workspace, "_COMMIT", None)
+    c, why = workspace.code_commit()
+    assert c is None and "OSError" in why
     install(fresh, fail=subprocess.TimeoutExpired(["git"], 10))
     fresh.setattr(workspace, "_COMMIT", None)
     assert workspace.code_commit()[0] is None
