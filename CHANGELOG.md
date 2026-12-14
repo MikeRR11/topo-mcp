@@ -8,6 +8,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Hidrología del MDT: `hydrology` (H61 paso 3).** Relleno de depresiones, dirección de flujo D8, acumulación, cauces y cuencas, con implementación propia en NumPy y SciPy.
+  - Relleno por inundación con prioridad desde el borde y lo que linda con sin dato, con ε = 10⁻⁵ m/m: ninguna celda queda sin dirección. D8 con códigos de ESRI y acumulación en m², con conservación exacta comprobada en el resultado.
+  - `*_depresiones.gpkg` con área, profundidad máxima, volumen y cota de derrame de cada depresión, y aviso de las mayores de 100 m² (en vías, alcantarillas o puentes que el MDT no ve).
+  - Cauces con `stream_threshold_m2` (m², sin valor por defecto) y orden de Strahler; cuencas con `pour_points` y `snap_distance_m` (0 por defecto, sin ajuste).
+  - Productos: `*_relleno.tif`, `*_d8.tif`, `*_acumulacion.tif`, `*_depresiones.gpkg`, `*_cauces.gpkg` y `*_cuencas.gpkg`; registro en `jobs.jsonl` y resumen en `make_report`.
+  - Guardia de memoria: 150 B por celda del MDT más el margen común (`allow_large`). La tesela PNOA de 1 km² a 0,5 m tarda unos 14 s con 0,85 GB.
+  - No hace apertura de terraplenes, alcantarillas ni puentes, D∞ ni flujo múltiple, ni escorrentía.
 - **Aviso de estabilidad en `register_surfaces` (H69 paso 2).** Con la σ de las dos superficies, como en `compare_surfaces` (`sigma_z_new_m`/`sigma_z_old_m` o `accuracy_json_new`/`accuracy_json_old` con su σ aleatoria), avisa si σ_MAD del residuo > 2·√(σ²_nueva + σ²_antigua). Detecta el cambio extendido en todas las zonas estables, que el aviso de 6·σ_MAD no ve. Sin σ, el bloque `estabilidad` dice «sin comprobación de estabilidad».
 - **Guardia de memoria en `register_surfaces` (H69 paso 2).** Antes de leer: 350 B por celda de la antigua + 8 B por celda de la nueva, más el margen común, contra la memoria disponible. Si no cabe, error con la propuesta (agregar el MDT a 0,5 m o recortarlo). `allow_large=True` la salta.
 

@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **35 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **36 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`spot_heights`](#spot_heights), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`hydrology`](#hydrology), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`spot_heights`](#spot_heights), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
 
 ## Inspección
 
@@ -835,6 +835,46 @@ puntos (datum, desplazamiento del vuelo) no se ve.
 | `tin_max_edge_m` | número (opcional) | — |
 | `method` | texto | `tin` |
 | `breaklines` | texto (opcional) | — |
+| `allow_unknown_crs` | sí/no | `False` |
+
+### `hydrology`
+
+Hidrología del MDT (H61 paso 3): relleno de depresiones, dirección de flujo D8, acumulación, cauces con orden de
+Strahler y cuencas, para drenaje superficial (diseño vial, obras de arte, urbanismo, riesgo).
+- Relleno por inundación con prioridad: las salidas son el borde del ráster y las celdas que lindan con sin dato. En
+  orden de cota creciente, cada vecino sin visitar toma max(su cota, cota actual + ε·distancia), ε = 1e-5 m/m: las
+  zonas llanas y las rellenas drenan hacia la salida y ninguna celda queda sin dirección.
+- D8 sobre la superficie rellena: el vecino de máxima pendiente (distancia √2·res en diagonal). Códigos de ESRI:
+  1 = E, 2 = SE, 4 = S, 8 = SO, 16 = O, 32 = NO, 64 = N, 128 = NE; 0 = salida; 255 = sin dato.
+- Acumulación: área aportante en m², incluida la propia celda. Se comprueba la conservación: lo que sale por las
+  salidas es el área con dato.
+- Depresiones rellenadas (*_depresiones.gpkg): un polígono por depresión conexa en 8, con área, profundidad máxima,
+  volumen y cota de derrame (sin el ε). Casi todas son microdepresiones de ruido (su número crece al afinar la celda);
+  las grandes, sobre todo en vías, hay que revisarlas: un terraplén sin alcantarilla en el MDT represa el flujo. Aviso
+  con las mayores de 100 m².
+- stream_threshold_m2 (sin valor por defecto: depende del uso y de la escala): cauces = celdas con acumulación ≥ el
+  umbral, en m². Tramos entre confluencias siguiendo D8 (*_cauces.gpkg), con orden de Strahler (sube en 1 solo cuando
+  confluyen dos de igual orden), longitud y área aportante al final del tramo.
+- pour_points: puntos de desagüe (POINT o MULTIPOINT en WKT, o archivo GPKG, SHP o GeoJSON en el CRS del MDT). Cada
+  punto se ajusta a la celda de mayor acumulación con el centro a ≤ snap_distance_m (0 por defecto: sin ajuste, la
+  celda que contiene el punto). La cuenca es el conjunto de celdas que drenan a él (*_cuencas.gpkg, con su área y el
+  punto ajustado); las de puntos anidados se solapan.
+- polygon_wkt: se analizan solo las celdas con el centro dentro; el contorno del polígono actúa como salida.
+- No hace: apertura de terraplenes (breaching), alcantarillas ni puentes, D∞ ni flujo múltiple, ni escorrentía.
+- Memoria: ~150 B por celda del MDT (pico medido en PNOA 4512: 116 B a 0,5 m y 135 B a 1 m) más el margen común; si
+  no cabe en la memoria disponible, error antes de leer, con la cifra (allow_large=True salta la comprobación).
+Salidas en topo_out: *_relleno.tif (float32; el ε queda por debajo de la precisión de float32, la dirección se calcula
+en float64), *_d8.tif (uint8), *_acumulacion.tif (float32, m²), *_depresiones.gpkg y, si se piden, *_cauces.gpkg y
+*_cuencas.gpkg.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `stream_threshold_m2` | número (opcional) | — |
+| `pour_points` | texto (opcional) | — |
+| `snap_distance_m` | número (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+| `allow_large` | sí/no | `False` |
 | `allow_unknown_crs` | sí/no | `False` |
 
 ### `make_report`

@@ -88,6 +88,12 @@ Ante vacíos grandes, Claude pregunta si se enmascaran (sin dato) o se interpola
   - El sombreado es solo visual. Ver la sección 17 de `parametros.md`.
 
   > "Saca las pendientes del MDT de D:\obra con clases 0–3, 3–12, 12–25 y más del 25 %, en el polígono del lote, con σ = 3 cm."
+- **Hidrología:** `hydrology` rellena las depresiones del MDT y da la dirección de flujo D8, la acumulación, los cauces y las cuencas.
+  - Con un umbral de área aportante en m² (`stream_threshold_m2`, sin valor por defecto), da los cauces con su orden de Strahler. Con puntos de desagüe (`pour_points`, ajustados con `snap_distance_m`), sus cuencas.
+  - Revisa las depresiones grandes que avisa: en vías suelen ser alcantarillas o puentes que el MDT no ve.
+  - No abre terraplenes ni modela escorrentía. Ver la sección 19 de `parametros.md`.
+
+  > "Saca los cauces del MDT de D:\obra con 1 ha de área aportante y la cuenca de la alcantarilla del punto que te paso, ajustado a 5 m."
 - **Comparar dos épocas de levantamientos distintos:** primero `register_surfaces`, con zonas estables que no cambiaron: vías, roca, losas o bases de edificios, con variedad de pendientes.
   - Alinea la nueva con la antigua (traslación 3D) y mide el error que queda, `lod95_estable_m`.
   - Con la σ de las dos superficies (`sigma_z_new_m` y `sigma_z_old_m`, o los JSON de `check_accuracy`), avisa si las zonas estables no parecen estables.

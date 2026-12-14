@@ -1075,10 +1075,80 @@ En `topo_out`:
 Se registra en `jobs.jsonl`, y `make_report` resume la rejilla, los extremos y las exclusiones.
 
 **Lo que no hace:**
-- hidrología (paso 3);
+- hidrología (es `hydrology`, sección 19);
 - prominencia topográfica;
 - puntos de quiebre de vías;
 - rotulado con anticolisión.
+
+## 19. Hidrología (`hydrology`)
+
+Drenaje superficial sobre el MDT para diseño vial, obras de arte, urbanismo y riesgo: relleno de depresiones, dirección de flujo D8, acumulación, cauces con orden de Strahler y cuencas. La implementación es propia, con NumPy y SciPy: en el entorno no hay bibliotecas hidrológicas y no se instala nada.
+
+Siempre entrega el relleno, la dirección D8, la acumulación y las depresiones. Los cauces salen solo con `stream_threshold_m2`, y las cuencas solo con `pour_points`.
+
+### Definiciones y convenciones
+
+- **Relleno por inundación con prioridad.**
+  - Las **salidas** son las celdas del borde del ráster y las que lindan (en 8) con sin dato.
+  - Desde ellas, en orden de cota creciente (cola de prioridad), cada vecino sin visitar toma max(su cota, cota actual + ε·distancia), con **ε = 10⁻⁵ m por metro** y distancia res o √2·res.
+  - Así ninguna celda queda sin salida: las zonas llanas y las rellenas drenan hacia la salida.
+- **D8.** Cada celda drena al vecino con dato de máxima pendiente (z − z_vecino)/distancia, con √2·res en diagonal, sobre la superficie rellena. Se calcula en float64.
+  - **Códigos de ESRI:** 1 = E, 2 = SE, 4 = S, 8 = SO, 16 = O, 32 = NO, 64 = N y 128 = NE; 0 = salida (sin vecino más bajo); 255 = sin dato.
+  - Empate: gana el primero en ese orden.
+- **Acumulación:** área aportante en m², incluida la propia celda. Se cuenta en celdas enteras y se multiplica por el área de celda.
+  - **Conservación:** lo que sale por las salidas es exactamente el área con dato. El resultado lo comprueba en `conservacion`.
+- **Cauces:** celdas con acumulación ≥ `stream_threshold_m2`. El umbral va en **m²**, no en celdas, y **no tiene valor por defecto**: depende del uso y de la escala.
+  - Se vectorizan siguiendo D8 en tramos entre confluencias. La confluencia es el último vértice del tramo que llega, y ahí empieza el siguiente.
+  - **Orden de Strahler:** 1 en las cabeceras. Aguas abajo de una confluencia, el orden es el mayor de los que llegan, y sube en 1 **solo cuando llegan dos o más tramos con ese mayor orden**: un afluente de orden 1 no sube un cauce de orden 2.
+- **Cuencas:** cada punto de desagüe se ajusta a la celda de mayor acumulación con el centro a ≤ `snap_distance_m` (empate: la más cercana).
+  - `snap_distance_m` vale **0 por defecto: sin ajuste**, la celda que contiene el punto. Un punto marcado a mano rara vez cae sobre la celda del cauce: con 0 m, un punto a 1,5 m del eje de un valle da la cuenca de una franja de ladera.
+  - La cuenca es el conjunto de celdas que drenan a esa celda. Las de puntos anidados se solapan: cada una es su área aportante completa.
+- **`polygon_wkt`:** solo se analizan las celdas con el centro dentro. **El contorno del polígono actúa como salida**, así que el polígono debe contener la cuenca completa de lo que interesa.
+
+### Depresiones
+
+Las depresiones son las celdas que el relleno sube, sin contar el ε: se toma el nivel sin ε, max(su cota, nivel del padre), que se arrastra en la misma pasada. Cada depresión conexa en 8 va a `*_depresiones.gpkg` con su área, profundidad máxima, volumen y **cota de derrame**.
+
+**Casi todas son microdepresiones de ruido:** su número crece mucho al afinar la celda. Tesela PNOA (montaña con bosque, 1 km²): las filas de 2 m y 1 m son del prototipo de la DT sobre un MDT TIN de suelo; la de 0,5 m, de `hydrology` sobre el MDT de `create_surface`:
+
+| res | Celdas | Área rellenada | Depresiones | Prof. máx. | Volumen | Mayor | > 100 m² | Acumulación máx. |
+|---|---|---|---|---|---|---|---|---|
+| 2 m | 0,25 M | 0,29 % | 363 | 0,66 m | 273 m³ | 228 m² | 3 | 0,277 km² |
+| 1 m | 1 M | 0,54 % | 2398 | 0,85 m | 354 m³ | 254 m² | 4 | 0,275 km² |
+| 0,5 m | 4 M | 0,94 % | 12 102 | 1,11 m | 626 m³ | 255 m² | 3 | 0,277 km² |
+
+**Las grandes son las que hay que revisar, sobre todo en vías.** Un terraplén sin alcantarilla en el MDT represa el flujo: el relleno lo convierte en una laguna que desborda por otro sitio. El resultado avisa con el número de depresiones mayores de 100 m², para revisar si son alcantarillas o puentes que el MDT no ve.
+
+**Un hoyo solo se rellena hasta su nivel de derrame.** En un plano inclinado, un hoyo cónico de 10 m de radio y 2 m de profundidad se rellena con 179,5 m³, frente a los 209,4 m³ del hoyo: el agua sale por el lado bajo del borde. La cota de derrame del GPKG es ese nivel.
+
+### Cuidado con la rejilla
+
+Un valle en V con el eje justo entre dos columnas da **dos cauces paralelos** de la mitad de área cada uno, en vez de uno: las dos columnas del fondo tienen la misma cota y ninguna drena a la otra (DT: 1800 celdas cada uno, en vez de 3600). En un MDT real es raro, pero en un canal recto alineado con la rejilla puede pasar. Las pruebas ponen el eje en el centro de una celda.
+
+### Salidas
+
+En `topo_out`:
+- `*_relleno.tif` (float32): la superficie rellena con ε. **El ε (10⁻⁵ m/m) queda por debajo de la precisión de float32** a cotas de cientos de metros; la dirección se calcula en float64 y va en `*_d8.tif`.
+- `*_d8.tif` (uint8, códigos de ESRI).
+- `*_acumulacion.tif` (float32, m²).
+- `*_depresiones.gpkg`: un polígono por depresión, con `area_m2`, `prof_max_m`, `volumen_m3` y `cota_derrame_m`.
+- `*_cauces.gpkg`, con `stream_threshold_m2`: líneas con `orden` (Strahler), `longitud_m` y `area_aportante_m2` al final del tramo (en su última celda propia).
+- `*_cuencas.gpkg`, con `pour_points`: capa `cuencas` (un polígono por punto, con su área, el punto dado, el ajustado y la distancia de ajuste) y capa `puntos_ajustados`.
+
+Se registra en `jobs.jsonl`, y `make_report` resume el relleno, las depresiones, los cauces y las cuencas.
+
+### Coste y memoria
+
+La tesela PNOA de 1 km² a 0,5 m (4 M celdas), con cauces y la cuenca mayor, tarda unos 14 s con 0,85 GB de pico; a 1 m, unos 4 s.
+
+Antes de leer, la herramienta estima la memoria: **150 B por celda del MDT** más el margen común. El pico medido sobre la base del proceso es de 116 B por celda a 0,5 m y 135 B a 1 m, con el MDT generado en otro proceso. Si no cabe en la memoria disponible, error con la cifra; `allow_large=True` salta la comprobación.
+
+**Lo que no hace:**
+- apertura de terraplenes (breaching): el relleno es la única forma de dar salida a una depresión;
+- alcantarillas ni puentes: hay que meterlos en el MDT antes (más adelante, con H70 y H71);
+- D∞ ni flujo múltiple: cada celda drena entera a un solo vecino;
+- índice topográfico de humedad;
+- escorrentía: la acumulación es área, no caudal.
 
 ## Resumen rápido
 
@@ -1093,6 +1163,7 @@ Se registra en `jobs.jsonl`, y `make_report` resume la rejilla, los extremos y l
 | Curvas para ingeniería | `smooth_sigma_px=0`, `min_closed_length=0` |
 | Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
 | Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
+| Drenaje superficial | `hydrology` con `stream_threshold_m2` según la escala; revisar las depresiones > 100 m² (sección 19) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |
