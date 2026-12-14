@@ -184,9 +184,12 @@ def test_batch_workers_force_one_canonical_thread(monkeypatch):
         seen.append((path, eng.canonical_threads()))
         return None, json.dumps({"products": {}})
 
+    contexts = []
+
     class FakePool:
-        def __init__(self, max_workers):
+        def __init__(self, max_workers, mp_context=None):
             self.max_workers = max_workers
+            contexts.append(mp_context)
 
         def __enter__(self):
             return self
@@ -214,6 +217,8 @@ def test_batch_workers_force_one_canonical_thread(monkeypatch):
     assert r["plan"]["workers"] == 2 and r["plan"]["threads_per_worker"] >= 2 and r["ok"] == 2
     assert [k for _, k in seen] == [1, 1]
     assert "TOPO_MCP_CANONICAL_THREADS" not in os.environ
+    # Los hijos se crean con «spawn» en todas las plataformas (con «fork», el lote se colgaba en Linux).
+    assert len(contexts) == 1 and contexts[0].get_start_method() == "spawn"
     seen.clear()
     r = batch.run([Path("a.laz"), Path("b.laz")], [1_000_000] * 2, {}, 1)
     assert r["plan"]["workers"] == 1 and r["ok"] == 2

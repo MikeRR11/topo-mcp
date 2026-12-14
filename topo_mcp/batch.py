@@ -10,6 +10,7 @@ para que no compitan.
 from __future__ import annotations
 
 import ctypes
+import multiprocessing
 import os
 import platform
 import time
@@ -138,7 +139,12 @@ def run(paths: list[Path], points: list[int], kwargs: dict[str, Any], workers: i
             if on_done:
                 on_done(len(results), len(paths), results[-1])
     else:
-        with ProcessPoolExecutor(max_workers=plan["workers"]) as ex:
+        # Siempre «spawn», también en Linux y macOS: _worker fija GDAL_NUM_THREADS, TOPO_MCP_THREADS, etc.
+        # antes de importar el servidor, lo que solo vale en un proceso nuevo. Con «fork» (el defecto de
+        # Linux hasta Python 3.13), el hijo copia el padre con GDAL ya cargado y sus hilos y bloqueos a
+        # medias, y el lote puede quedarse colgado: pasaba en la CI de Linux con test_h53.
+        with ProcessPoolExecutor(max_workers=plan["workers"],
+                                 mp_context=multiprocessing.get_context("spawn")) as ex:
             futs = [ex.submit(_worker, str(p), kwargs, plan["threads_per_worker"], True, parent_job) for p in paths]
             for f in as_completed(futs):
                 results.append(f.result())

@@ -66,4 +66,5 @@ jobs:
         run: topo-mcp-setup check
 
       - name: Suite de pruebas
-        run: python -m pytest -q -p no:cacheprovider
+        # faulthandler_timeout: si una prueba pasa de 10 min, vuelca la pila de todos los hilos (diagnóstico de cuelgues).
+        run: python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=600

@@ -21,6 +21,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **`process_batch` con varios procesos podía colgarse en Linux y macOS.** Los procesos del lote se creaban con el método por defecto de la plataforma: *fork* en Linux con Python 3.12. El hijo copiaba al padre con GDAL ya cargado y con sus hilos y bloqueos, y las variables de hilos que fija cada trabajador (`GDAL_NUM_THREADS`, `TOPO_MCP_THREADS`) llegaban tarde. Ahora se usa siempre *spawn*, como en Windows. No cambia ningún producto. La CI de GitHub en Linux se quedaba colgada en `test_h53`; `test_h39` comprueba ahora el método.
 - **Registro de progreso cuando dos procesos crean la base a la vez.** Si otro proceso tenía una escritura en curso sobre la base de estado recién creada (`estado.db`, aún sin WAL), la inicialización fallaba al instante con «database is locked»: SQLite no aplica `busy_timeout` a ese caso. La herramienta seguía, pero el trabajo no quedaba registrado en el panel. Ahora la inicialización reintenta hasta 5 s. No cambia ningún producto. Lo detectó la CI de GitHub en Windows (`test_two_processes_write_concurrently`); prueba nueva `test_init_waits_for_another_writer`.
 
 ## [0.5.0] - 2026-12-14
