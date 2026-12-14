@@ -8,7 +8,7 @@
 
 *[Read the summary in English](README.en.md).*
 
-**Versión actual: 0.5.0** (2026-12-10). Lee sus [salvedades](#salvedades-de-la-versión-050) antes de usar los entregables para CAD.
+**Versión actual: 0.5.0** (2026-12-14). Lee sus [salvedades](#salvedades-de-la-versión-050) antes de usar los entregables para CAD.
 
 `topo-mcp` es un servidor [MCP (Model Context Protocol)](https://modelcontextprotocol.io) que permite a Claude limpiar, clasificar y medir nubes LiDAR o fotogramétricas, y generar con ellas MDT y curvas de nivel. Trabaja sobre motores open source probados: **PDAL**, **GDAL**, rasterio y SciPy.
 
@@ -83,7 +83,8 @@ pip install -e .
 
 Están en detalle al principio de la sección 0.5.0 del [CHANGELOG](CHANGELOG.md). En resumen:
 - **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas, el LandXML, el DXF de secciones y el DXF y el PNEZD de cotas solo se han leído con ArcGIS Pro 3.2 y OGR.
-- **Sin licencia** todavía (ver [Licencia](#licencia)).
+- **Licencia GPL-3.0-or-later** (ver [LICENSE](LICENSE) y [CITATION.cff](CITATION.cff)).
+- **Integración continua** en `.github/workflows/pruebas.yml`; esta nota no garantiza su estado.
 - **La DLL de Rust hay que compilarla** para el LandXML ([docs/instalacion.md](docs/instalacion.md)).
 - **Sin validación de exactitud absoluta con datos colombianos.**
 - **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.

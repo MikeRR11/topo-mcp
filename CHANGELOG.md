@@ -10,12 +10,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **H69 paso 2:** actualizar el docstring de `register_surfaces` (y `docs/herramientas.md`) y el campo `validacion` de su resultado, que siguen diciendo «sin validación con dos épocas reales», junto con el aviso por σ_MAD grande frente a la exactitud de las superficies.
 
-## [0.5.0] - 2026-12-10
+## [0.5.0] - 2026-12-14
 
 ### Salvedades de esta versión
 
 - **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas (`dxf_style='civil3d'`, H49-2), la superficie LandXML (H58), el DXF de secciones (H52) y el DXF y el CSV PNEZD de cotas (H61 paso 2) solo se han leído con ArcGIS Pro 3.2 y con OGR.
-- **Sin licencia.** El código todavía no tiene licencia de uso (ver «Licencia» en el README).
+- **Licencia GPL-3.0-or-later** (ver `LICENSE` y `CITATION.cff`).
+- **Integración continua:** `.github/workflows/pruebas.yml` corre la suite en GitHub Actions; esta nota no garantiza su estado.
 - **La DLL de Rust hay que compilarla.** `export_surface` y `surface_format='landxml'` la necesitan y no se publica. El sha256 del binario de referencia y la orden de compilación están en `docs/instalacion.md`. Sin ella, las pruebas que la necesitan se saltan con su motivo.
 - **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia.
 - **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.

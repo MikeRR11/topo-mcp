@@ -7,8 +7,8 @@ authors:
     given-names: Michael
 repository-code: "https://github.com/MikeRR11/topo-mcp"
 license: GPL-3.0-or-later
-version: 0.4.1
-date-released: 2026-10-26
+version: 0.5.0
+date-released: 2026-12-14
 abstract: >-
   Servidor MCP (Model Context Protocol) que permite a un asistente de IA limpiar,
   clasificar y medir nubes de puntos LiDAR o fotogramétricas con PDAL y GDAL:
