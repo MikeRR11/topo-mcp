@@ -33,7 +33,7 @@ jobs:
       run:
         shell: bash -el {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Entorno conda «nubes» (PDAL, GDAL y topo-mcp en modo editable)
         uses: conda-incubator/setup-miniconda@v3
