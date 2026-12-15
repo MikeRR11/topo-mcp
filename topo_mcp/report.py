@@ -20,10 +20,11 @@ import hashlib
 import html
 import json
 import math
+import ntpath
 import os
 import re
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any
 
 from . import __version__
@@ -212,6 +213,17 @@ _DRIVE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:(?:\\\\|\\|/)(?:[^\s\\/:*?\"<>|,;
 _UNC = re.compile(r"(?<![\w\\])(?:\\\\\\\\|\\\\)[^\s\\/]+(?:\\\\|\\)(?:[^\s\\/:*?\"<>|,;()\[\]]+(?:\\\\|\\|/))*"
                   r"[^\s\\/:*?\"<>|,;()\[\]]*")
 _ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)")
+_WIN_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def _as_path(s: str | os.PathLike[str]) -> PurePath:
+    """Ruta del registro con el formato del sistema que la escribió. En Linux o macOS, una ruta con letra de unidad
+    o UNC (un registro escrito en Windows) se lee como ruta de Windows: si no, se pegaría a la carpeta actual y su
+    nombre sería la ruta entera, que el saneador dejaría a la vista en el informe."""
+    s = os.fspath(s)
+    if os.name != "nt" and _WIN_ABS.match(s):
+        return PureWindowsPath(ntpath.normpath(s))
+    return Path(norm_path(s))
 
 
 def _short(p: str) -> str | None:
@@ -234,9 +246,9 @@ class Sanitizer:
 
     def __init__(self, root: Path, known: list[str], enabled: bool = True, alt_roots: tuple | list = ()):
         self.enabled = enabled
-        self.root = Path(norm_path(root))
+        self.root = _as_path(root)
         # O1: la raíz donde se escribió el registro (si la carpeta se copió o movió) también es «el proyecto»
-        self.roots = [self.root] + [Path(norm_path(r)) for r in alt_roots if r is not None]
+        self.roots = [self.root] + [_as_path(r) for r in alt_roots if r is not None]
         files: dict[str, str] = {}
         dirs: dict[str, str] = {}
         for s in known:
@@ -245,7 +257,7 @@ class Sanitizer:
             disp = self.display(s)
             for v in self._variants(s):
                 files.setdefault(v.lower(), disp)
-            p = Path(norm_path(s)).parent
+            p = _as_path(s).parent
             while len(p.parts) > 1:
                 d = self._dir_display(p)
                 for v in self._variants(str(p)) | self._variants(_short(str(p)) or str(p)):
@@ -265,11 +277,11 @@ class Sanitizer:
 
     def _variants(self, s: str) -> set[str]:
         out = set()
-        for base in {s, norm_path(s), _short(s) or s}:
+        for base in {s, str(_as_path(s)), _short(s) or s}:
             out |= {base, base.replace("\\", "/"), base.replace("/", "\\"), base.replace("/", "\\").replace("\\", "\\\\")}
         return out
 
-    def _rel(self, p: Path) -> Path | None:
+    def _rel(self, p: PurePath) -> PurePath | None:
         for r in self.roots:
             try:
                 return p.relative_to(r)
@@ -277,7 +289,7 @@ class Sanitizer:
                 continue
         return None
 
-    def _dir_display(self, p: Path) -> str:
+    def _dir_display(self, p: PurePath) -> str:
         rel = self._rel(p)
         return (rel.as_posix() + "/") if rel is not None and str(rel) != "." else ""
 
@@ -285,7 +297,7 @@ class Sanitizer:
         """Nombre que se muestra de una ruta del registro."""
         if not self.enabled:
             return s
-        p = Path(norm_path(s))
+        p = _as_path(s)
         rel = self._rel(p)
         return rel.as_posix() if rel is not None else p.name
 
