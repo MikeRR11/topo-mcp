@@ -186,6 +186,31 @@ _WRITER = textwrap.dedent("""
 """)
 
 
+def test_init_waits_for_another_writer(tmp_path):
+    """Base recién creada y otra conexión con una escritura en curso: antes, Store._init fallaba
+    al instante con «database is locked» (SQLite no aplica busy_timeout al paso a WAL ni al
+    esquema en ese caso). Era la causa de test_two_processes_write_concurrently en la CI."""
+    import sqlite3
+    import threading
+
+    path = tmp_path / "estado.db"
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    other.execute("CREATE TABLE x(a)")
+    other.execute("BEGIN IMMEDIATE")
+    timer = threading.Timer(0.3, lambda: other.execute("COMMIT"))
+    timer.start()
+    try:
+        store = pr.Store(path)
+        store._init()  # sin el reintento: sqlite3.OperationalError: database is locked
+    finally:
+        timer.join()
+        other.close()
+    with store.read() as con:
+        assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        tablas = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"jobs", "events", "products", "projects"} <= tablas
+
+
 def test_two_processes_write_concurrently(tmp_path):
     script = tmp_path / "writer.py"
     script.write_text(_WRITER, encoding="utf-8")

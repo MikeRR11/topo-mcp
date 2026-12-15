@@ -8,6 +8,77 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- **Hidrología del MDT: `hydrology` (H61 paso 3).** Relleno de depresiones, dirección de flujo D8, acumulación, cauces y cuencas, con implementación propia en NumPy y SciPy.
+  - Relleno por inundación con prioridad desde el borde y lo que linda con sin dato, con ε = 10⁻⁵ m/m: ninguna celda queda sin dirección. D8 con códigos de ESRI y acumulación en m², con conservación exacta comprobada en el resultado.
+  - `*_depresiones.gpkg` con área, profundidad máxima, volumen y cota de derrame de cada depresión, y aviso de las mayores de 100 m² (en vías, alcantarillas o puentes que el MDT no ve).
+  - Cauces con `stream_threshold_m2` (m², sin valor por defecto) y orden de Strahler; cuencas con `pour_points` y `snap_distance_m` (0 por defecto, sin ajuste).
+  - Productos: `*_relleno.tif`, `*_d8.tif`, `*_acumulacion.tif`, `*_depresiones.gpkg`, `*_cauces.gpkg` y `*_cuencas.gpkg`; registro en `jobs.jsonl` y resumen en `make_report`.
+  - Guardia de memoria: 150 B por celda del MDT más el margen común (`allow_large`). La tesela PNOA de 1 km² a 0,5 m tarda unos 14 s con 0,85 GB.
+  - No hace apertura de terraplenes, alcantarillas ni puentes, D∞ ni flujo múltiple, ni escorrentía.
+- **Aviso de estabilidad en `register_surfaces` (H69 paso 2).** Con la σ de las dos superficies, como en `compare_surfaces` (`sigma_z_new_m`/`sigma_z_old_m` o `accuracy_json_new`/`accuracy_json_old` con su σ aleatoria), avisa si σ_MAD del residuo > 2·√(σ²_nueva + σ²_antigua). Detecta el cambio extendido en todas las zonas estables, que el aviso de 6·σ_MAD no ve. Sin σ, el bloque `estabilidad` dice «sin comprobación de estabilidad».
+- **Guardia de memoria en `register_surfaces` (H69 paso 2).** Antes de leer: 350 B por celda de la antigua + 8 B por celda de la nueva, más el margen común, contra la memoria disponible. Si no cabe, error con la propuesta (agregar el MDT a 0,5 m o recortarlo). `allow_large=True` la salta.
+
+### Cambiado
+
+- **Observabilidad de `register_surfaces` independiente del tamaño de celda (H69 paso 2).** λ_min se calcula con el gradiente suavizado con σ_s = máx(0,5 m, 1 celda), declarado en `observabilidad.suavizado_m`.
+  - Con 1 celda fija, en celdas finas el ruido contaba como relieve: a 0,1 m un plano con 1,5 cm de ruido pasaba el control, y a 0,25 m el horizontal salía con 76 cm de error sin aviso. Corrige la salvedad «Celdas finas» de la 0.5.0.
+  - Con celdas ≥ 0,5 m nada cambia, al bit.
+- **`max_iter` de `register_surfaces` pasa de 30 a 300 por defecto:** con ruido y celdas finas, Gauss-Newton converge lento (90–269 iteraciones en casos válidos). El mensaje de no convergencia ya no sugiere subir `max_iter`: suele indicar zonas que no fijan el horizontal o cambios dentro de ellas.
+- **El campo `validacion` y el docstring de `register_surfaces`** dicen ahora «probado en dos pares reales de dron sin zonas duras; falta validación con zonas duras y control en las dos fechas».
+
+### Corregido
+
+- **`make_report` en Linux y macOS dejaba a la vista rutas de Windows con espacios.** Cuando el registro venía de Windows, una ruta como `C:\otra carpeta\datos\b.laz` se leía como una ruta relativa y su «nombre» era la ruta entera. El informe la mostraba así en vez de solo `b.laz`, y el barrido final no la cubre porque tiene espacios. Ahora el saneador lee las rutas con letra de unidad o UNC como rutas de Windows en cualquier sistema. En Windows no cambia nada. La CI de GitHub en Linux lo detectó en `test_sanitizer_units`. `test_old_registry` escribe ahora el registro de muestra con el separador del sistema que corre la prueba.
+- **`process_batch` con varios procesos podía colgarse en Linux y macOS.** Los procesos del lote se creaban con el método por defecto de la plataforma: *fork* en Linux con Python 3.12. El hijo copiaba al padre con GDAL ya cargado y con sus hilos y bloqueos, y las variables de hilos que fija cada trabajador (`GDAL_NUM_THREADS`, `TOPO_MCP_THREADS`) llegaban tarde. Ahora se usa siempre *spawn*, como en Windows. No cambia ningún producto. La CI de GitHub en Linux se quedaba colgada en `test_h53`; `test_h39` comprueba ahora el método.
+- **Registro de progreso cuando dos procesos crean la base a la vez.** Si otro proceso tenía una escritura en curso sobre la base de estado recién creada (`estado.db`, aún sin WAL), la inicialización fallaba al instante con «database is locked»: SQLite no aplica `busy_timeout` a ese caso. La herramienta seguía, pero el trabajo no quedaba registrado en el panel. Ahora la inicialización reintenta hasta 5 s. No cambia ningún producto. Lo detectó la CI de GitHub en Windows (`test_two_processes_write_concurrently`); prueba nueva `test_init_waits_for_another_writer`.
+
+## [0.5.0] - 2026-12-14
+
+### Salvedades de esta versión
+
+- **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas (`dxf_style='civil3d'`, H49-2), la superficie LandXML (H58), el DXF de secciones (H52) y el DXF y el CSV PNEZD de cotas (H61 paso 2) solo se han leído con ArcGIS Pro 3.2 y con OGR.
+- **Licencia GPL-3.0-or-later** (ver `LICENSE` y `CITATION.cff`).
+- **Integración continua:** `.github/workflows/pruebas.yml` corre la suite en GitHub Actions; esta nota no garantiza su estado.
+- **La DLL de Rust hay que compilarla.** `export_surface` y `surface_format='landxml'` la necesitan y no se publica. El sha256 del binario de referencia y la orden de compilación están en `docs/instalacion.md`. Sin ella, las pruebas que la necesitan se saltan con su motivo.
+- **Sin validación con datos colombianos de exactitud absoluta**, porque no hay puntos de chequeo: la validación del proyecto andino S es de concordancia.
+- **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
+  - **Celdas finas.** No uses `register_surfaces` con MDT de celda menor de 0,5 m: con celdas finas y ruido, el control de observabilidad puede dejar pasar una zona estable casi plana y el desplazamiento horizontal puede salir con decímetros de error sin aviso; si no converge, no subas `max_iter`. Tampoco tiene guardia de memoria (~200–280 bytes por celda): agrega antes el MDT a 0,5 m o recórtalo. Se corrige en H69 paso 2.
+- **Limitaciones conocidas sin corregir:**
+  - dosel denso en gargantas (H45/H46);
+  - errores de 5–11 m sin aviso en celdas interpoladas (H54);
+  - ruido bajo somero (H30).
+
+  Ver «Limitaciones conocidas» en el README.
+- **Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión:** son trabajo aparcado sobre zonas de perfil, que no se publicó.
+
+### Resumen
+
+Ocho herramientas nuevas desde la 0.4.1 (35 en total): `export_surface`, `cross_sections`, `make_report`, `qc_delivery`, `cross_validate_dtm`, `register_surfaces`, `terrain_derivatives` y `spot_heights`. Los detalles de cada hito están en sus entradas, más abajo.
+- **Entregables para CAD:**
+  - simplificación de curvas (H49 paso 1);
+  - DXF de curvas para Civil 3D (H49-2);
+  - superficie TIN en LandXML (H58);
+  - líneas de quiebre del usuario en el MDT (H59 paso 1).
+- **Vías:** eje con abscisado y secciones, rasante con áreas y volúmenes, y K y pendientes de la rasante (H52, pasos 1 a 3).
+- **Volúmenes:**
+  - polígono no alineado con las celdas (H50; **cambia los resultados** con esos polígonos);
+  - incertidumbre y nivel de detección LoD95 (H51);
+  - acopios con la base tomada del perímetro (H68).
+- **Alturas y exactitud:** alturas según la Res. IGAC 0515 de 2026, y área de uso y marco vertical en `check_accuracy` (H62, pasos 1 y 2).
+- **Trazabilidad:** registro apto para informe e informe técnico de entrega (H53), y el sello del commit de esta versión.
+- **Control de calidad:** control de una entrega LiDAR y validación cruzada del MDT (H60, pasos 1 y 2).
+- **Épocas:** registro entre épocas sobre zonas estables (H69).
+- **Terreno:** pendiente, orientación, sombreado y clases de pendiente, y cotas puntuales y extremos (H61, pasos 1 y 2).
+- **Avisos y rendimiento:** aviso W7 de discrepancia con el suelo de la entrada (H55), y teselas canónicas en 2 hilos, idénticas al bit (H39 fase 1).
+
+### Añadido
+
+- **Sello del commit en el registro y en el informe.** Cada entrada de `jobs.jsonl` lleva `commit` junto a `version`, y `make_report` lo muestra.
+  - El valor es el hash corto si el código corre en la etiqueta exacta `v<versión>` sin cambios en `topo_mcp`, «<hash>+dev» fuera de ella y nulo sin git.
+  - Se calcula una vez por proceso. Un fallo de git nunca rompe una herramienta: deja el sello nulo, y el informe da el motivo.
+  - No se escribe en los formatos de intercambio (DXF, LandXML, GPKG ni GeoTIFF).
+- **Entorno de la versión:** `entorno/nubes-0.5.0.yml`, exportado con `conda env export --no-builds` y sin rutas locales.
+- **DLL de Rust documentada:** el sha256 del binario de referencia está en `docs/instalacion.md`. Las pruebas que la necesitan se saltan con un motivo si falta, así que un clon limpio no da fallos por ella.
 - **Cotas puntuales y extremos (`spot_heights`, H61 paso 2).**
   - Rejilla anclada a múltiplos exactos del paso en el CRS, dentro de un polígono o del dato, con la cota bilineal de `check_accuracy`.
   - Cumbres y fondos: máximo (mínimo) estricto en un disco de radio R entero dentro del dato y con un relieve mínimo frente a la media del anillo de radio R. Sin valores por defecto, porque dependen de la escala. Las mesetas no dan cumbre.
@@ -26,7 +97,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Residuo en lo estable (mediana, σ_MAD, RMS, P95 y fracciones > 3σ y > 6σ) y `lod95_estable_m` = P95 de |r|, el cuantil empírico: en terreno real las colas son pesadas y 1,96·σ_MAD (`lod95_normal_m`, informado al lado) no es un nivel del 95 %. Aviso de zonas que cambiaron con más del 3 % de las celdas estables por encima de 6·σ_MAD.
   - Salidas `*_alineada.tif`, `*_residuo_estable.tif` y `*_registro.json`.
   - `compare_surfaces(..., registration_json)`: comprueba por sha256 que compara la alineada y la antigua de ese registro, y admite `threshold="lod95_estable"`. Sin el parámetro, no cambia.
-  - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Sin validación todavía con dos épocas reales.
+  - Tesela PNOA de 1 km² a 0,5 m: unos 11 s y 1,5 GB. Probado después en dos pares reales de dron sin zonas estables duras (ver las salvedades de esta versión).
 - **Volumen de acopios con la base tomada del perímetro (`compute_volume`, `base_perimeter`, H68).** Calcula el volumen de un acopio sin levantamiento previo del suelo.
   - Base `"tin"` (triangulación restringida del pie, también cóncavo) o `"plano"` (mínimos cuadrados), desde el perímetro de `polygon_wkt` densificado cada `perimeter_step_m` (por defecto, la celda). Las cotas son bilineales; una muestra sin dato es un error, nunca se descarta. Las celdas del borde se tratan con las fracciones de H50.
   - Indicadores: RMS del perímetro respecto a su plano, pendiente y azimut del plano, y caída media hacia fuera (0 en un plano). Avisos con umbrales de la DT: perímetro por el flanco (> 0,25 m/m) y relleno > 1 % del corte. La base siempre se rotula como hipótesis.

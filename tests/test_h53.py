@@ -21,7 +21,7 @@ from topo_mcp import __version__, server as s, workspace  # noqa: E402
 from make_sample import make  # noqa: E402
 
 OLD_KEYS = ["timestamp", "tool", "params", "inputs", "outputs", "pipeline", "result", "seconds"]
-NEW_KEYS = ["job_id", "parent_id", "version", "inputs_meta", "outputs_meta"]
+NEW_KEYS = ["job_id", "parent_id", "version", "commit", "inputs_meta", "outputs_meta"]   # «commit»: versión 0.5.0
 
 
 def jobs(folder: Path) -> list[dict]:

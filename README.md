@@ -8,6 +8,8 @@
 
 *[Read the summary in English](README.en.md).*
 
+**Versión actual: 0.5.0** (2026-12-14). Lee sus [salvedades](#salvedades-de-la-versión-050) antes de usar los entregables para CAD.
+
 `topo-mcp` es un servidor [MCP (Model Context Protocol)](https://modelcontextprotocol.io) que permite a Claude limpiar, clasificar y medir nubes LiDAR o fotogramétricas, y generar con ellas MDT y curvas de nivel. Trabaja sobre motores open source probados: **PDAL**, **GDAL**, rasterio y SciPy.
 
 En lugar de recorrer menús, se describe la tarea:
@@ -37,7 +39,7 @@ Claude elige las herramientas, ajusta los parámetros al terreno, revisa los res
 | **Productos** | Curvas 3D maestras e intermedias generalizadas (GPKG, DXF, SHP); con `dxf_style='civil3d'`, el DXF va listo para Civil 3D (capas con color y grosor, bucles cerrados, rótulos de cota sobre las maestras, cabecera métrica), verificado con el lector CAD de ArcGIS Pro 3.2 (capas, cotas, rótulos y TIN desde curvas) y sin probar todavía en Civil 3D; superficie TIN en LandXML 1.2 (`export_surface`, o `surface_format='landxml'` en `process_terrain`), simplificada con tolerancia vertical garantizada en todo punto (0,05 m por defecto) y con el contorno y los huecos del MDT, verificado con ArcGIS Pro 3.2 (LandXMLToTin; cotas a ≤ la tolerancia; ArcGIS no toma el CRS del archivo); sin probar todavía en Civil 3D; perfiles longitudinales; eje con abscisado (K0+000), perfil y secciones transversales (`cross_sections`: CSV, GPKG y DXF con la planta y las secciones, sin probar todavía en Civil 3D); con rasante y sección típica, chaflanes, áreas de corte y relleno y volumen por áreas extremas, con su incertidumbre; volúmenes de corte y relleno (`compute_volume`: con polígono, cada celda del borde cuenta por la fracción de su área dentro, y se informan el área exacta del polígono y la ponderada; con la σ de cada superficie, ± su incertidumbre, u y U95), diferencias entre superficies (con nivel de detección LoD95) |
 | **Trazabilidad** | Registro de cada operación (parámetros, pipeline PDAL, insumos, productos, tiempo) |
 
-Hay 35 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
+Hay 36 herramientas en total; la referencia completa está en [docs/herramientas.md](docs/herramientas.md).
 
 ## Principios
 
@@ -69,6 +71,26 @@ Otros sistemas operativos y la solución de problemas están en [docs/instalacio
 
 **Skill para Claude Code.** El repositorio trae la skill [`topografia-nubes`](.claude/skills/topografia-nubes/SKILL.md), con el flujo recomendado y sus reglas (no suponer el CRS ni el datum vertical, declarar lo interpolado). Claude Code la carga sola dentro de esta carpeta; para usarla en las carpetas de tus proyectos, copia la carpeta `topografia-nubes` a `~/.claude/skills/`.
 
+**Entorno exacto de la versión 0.5.0** (Windows): en lugar de `environment.yml`, que no fija versiones, puedes recrear el entorno con el que se validó:
+
+```bash
+conda env create -n nubes -f entorno/nubes-0.5.0.yml
+conda activate nubes
+pip install -e .
+```
+
+## Salvedades de la versión 0.5.0
+
+Están en detalle al principio de la sección 0.5.0 del [CHANGELOG](CHANGELOG.md). En resumen:
+- **Formatos para Civil 3D sin probar en Civil 3D real.** El DXF de curvas, el LandXML, el DXF de secciones y el DXF y el PNEZD de cotas solo se han leído con ArcGIS Pro 3.2 y OGR.
+- **Licencia GPL-3.0-or-later** (ver [LICENSE](LICENSE) y [CITATION.cff](CITATION.cff)).
+- **Integración continua** en `.github/workflows/pruebas.yml`; esta nota no garantiza su estado.
+- **La DLL de Rust hay que compilarla** para el LandXML ([docs/instalacion.md](docs/instalacion.md)).
+- **Sin validación de exactitud absoluta con datos colombianos.**
+- **Registro entre épocas (H69):** probado en dos pares reales de dron LiDAR sin zonas estables duras. En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El aviso de contaminación no detecta un cambio extendido en todas las zonas estables: lo revela un σ_MAD grande frente a la exactitud del MDT. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
+- **Limitaciones conocidas sin corregir:** H45/H46, H54 y H30 (ver [Limitaciones conocidas](#limitaciones-conocidas)).
+- Las ramas locales `v0.5` y `v0.5-zonas` no tienen relación con esta versión.
+
 ## Ejemplos de uso
 
 ```text
@@ -90,7 +112,7 @@ El flujo guiado recomendado, con los puntos en que el usuario decide, está en [
 | [Instalación](docs/instalacion.md) | Entorno conda, conexión con Claude Code y Desktop, variables, problemas frecuentes |
 | [Flujo de trabajo](docs/flujo-de-trabajo.md) | Proceso guiado de principio a fin, modos de trabajo y combinación con CloudCompare/QGIS |
 | [Guía de parámetros](docs/parametros.md) | Cómo elegir parámetros según terreno, densidad y producto |
-| [Referencia de herramientas](docs/herramientas.md) | Las 35 herramientas con sus parámetros y valores por defecto (generada desde el código) |
+| [Referencia de herramientas](docs/herramientas.md) | Las 36 herramientas con sus parámetros y valores por defecto (generada desde el código) |
 | [Arquitectura](docs/arquitectura.md) | Módulos, diseño de seguridad, cómo agregar herramientas y pruebas |
 | [Cambios](CHANGELOG.md) | Historial de versiones |
 
@@ -299,8 +321,8 @@ Clasificación de suelo y MDT a 1 m frente a la referencia, con el flujo por def
 - [x] Incertidumbre de los volúmenes (u y U95, parte sistemática y aleatoria con correlación esférica) y nivel de detección LoD95 de la diferencia de superficies (`compute_volume`, `compare_surfaces`, H51)
 - [x] Pendiente, orientación y sombreado del MDT con clases de pendiente del usuario (`terrain_derivatives`, H61 paso 1): Horn de `gdal.DEMProcessing` al bit, convención de `gdaldem`, suelo de ruido de la pendiente con aviso, resolución de análisis por agregación, área por clase con las fracciones de H50 y polígonos de clase; sin clases normativas por defecto
 - [x] Cotas puntuales en rejilla anclada y cumbres y fondos (`spot_heights`, H61 paso 2): sin cotas donde el MDT se interpola lejos del suelo (`*_confianza.tif`), extremos estrictos en un disco con relieve frente al anillo (escala del usuario, sin valores por defecto); GPKG, CSV PNEZD para Civil 3D y DXF con POINT y TEXT; sin probar todavía en Civil 3D
-- [ ] Hidrología (H61 paso 3)
-- [x] Registro entre épocas sobre zonas estables (`register_surfaces`, H69): traslación 3D por Gauss-Newton robusto (Huber) o solo vertical, comprobación de observabilidad (λ_min) sin pasar a vertical en silencio, residuo en lo estable y nivel de detección medido `lod95_estable_m`; `compare_surfaces` con `registration_json` comprueba por sha256 que compara la alineada. Sin validación todavía con dos épocas reales
+- [x] Hidrología (`hydrology`, H61 paso 3): relleno por inundación con prioridad y ε, D8 con códigos de ESRI, acumulación en m² con conservación exacta, depresiones con su volumen y cota de derrame (aviso de las mayores de 100 m²), cauces con orden de Strahler y cuencas con ajuste del punto de desagüe; propia con NumPy y SciPy; sin apertura de terraplenes, alcantarillas, D∞ ni escorrentía
+- [x] Registro entre épocas sobre zonas estables (`register_surfaces`, H69): traslación 3D por Gauss-Newton robusto (Huber) o solo vertical, comprobación de observabilidad (λ_min) sin pasar a vertical en silencio, residuo en lo estable y nivel de detección medido `lod95_estable_m`; `compare_surfaces` con `registration_json` comprueba por sha256 que compara la alineada. Paso 2: el control de observabilidad suaviza en metros (σ_s = máx(0,5 m, 1 celda)) y ya no deja pasar un plano con celdas finas; aviso de estabilidad con las σ de las dos superficies (σ_MAD > 2·σ_esperado) y guardia de memoria. Probado en dos pares reales de dron sin zonas estables duras; falta validarlo con zonas duras y control en las dos fechas
 - [x] Volumen de acopios sin levantamiento previo, con la base tomada del perímetro (`compute_volume`, `base_perimeter` "tin" o "plano", H68): perímetro densificado con cotas bilineales (una muestra sin dato es un error), TIN restringido o plano por mínimos cuadrados, RMS del perímetro y caída media hacia fuera como indicadores, avisos y sesgo común cancelado en la incertidumbre; la base es una hipótesis, no una medida
 - [x] Rasante con curvas verticales, sección típica, chaflanes, áreas de corte y relleno y volumen por áreas extremas con su incertidumbre (`grade_line` y `template` en `cross_sections`, H52 paso 2); sin peralte, sobreancho, cunetas ni factores de esponjamiento
 - [ ] Bordes de vía

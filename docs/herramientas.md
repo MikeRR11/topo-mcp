@@ -2,7 +2,7 @@
 
 > Archivo generado con `python scripts/gen_tool_docs.py`. No editar a mano.
 
-El servidor expone **35 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
+El servidor expone **36 herramientas**. No hace falta llamarlas directamente: se describe la tarea en lenguaje natural y Claude elige la herramienta y sus parámetros. Esta referencia sirve para saber qué se puede pedir y qué controla cada parámetro.
 
 Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalmente metros).
 
@@ -32,7 +32,7 @@ Unidades: distancias, resoluciones e intervalos en las unidades del CRS (normalm
 - **Visualización**: [`view`](#view), [`open_in_viewer`](#open_in_viewer)
 - **Flujo completo**: [`process_terrain`](#process_terrain)
 - **Avanzado y trazabilidad**: [`run_pipeline`](#run_pipeline), [`list_pdal_stages`](#list_pdal_stages), [`job_history`](#job_history)
-- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`spot_heights`](#spot_heights), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
+- **Otras**: [`check_accuracy`](#check_accuracy), [`cross_validate_dtm`](#cross_validate_dtm), [`hydrology`](#hydrology), [`make_report`](#make_report), [`open_dashboard`](#open_dashboard), [`process_batch`](#process_batch), [`qc_delivery`](#qc_delivery), [`register_surfaces`](#register_surfaces), [`spot_heights`](#spot_heights), [`suggest_profile`](#suggest_profile), [`terrain_derivatives`](#terrain_derivatives)
 
 ## Inspección
 
@@ -837,6 +837,46 @@ puntos (datum, desplazamiento del vuelo) no se ve.
 | `breaklines` | texto (opcional) | — |
 | `allow_unknown_crs` | sí/no | `False` |
 
+### `hydrology`
+
+Hidrología del MDT (H61 paso 3): relleno de depresiones, dirección de flujo D8, acumulación, cauces con orden de
+Strahler y cuencas, para drenaje superficial (diseño vial, obras de arte, urbanismo, riesgo).
+- Relleno por inundación con prioridad: las salidas son el borde del ráster y las celdas que lindan con sin dato. En
+  orden de cota creciente, cada vecino sin visitar toma max(su cota, cota actual + ε·distancia), ε = 1e-5 m/m: las
+  zonas llanas y las rellenas drenan hacia la salida y ninguna celda queda sin dirección.
+- D8 sobre la superficie rellena: el vecino de máxima pendiente (distancia √2·res en diagonal). Códigos de ESRI:
+  1 = E, 2 = SE, 4 = S, 8 = SO, 16 = O, 32 = NO, 64 = N, 128 = NE; 0 = salida; 255 = sin dato.
+- Acumulación: área aportante en m², incluida la propia celda. Se comprueba la conservación: lo que sale por las
+  salidas es el área con dato.
+- Depresiones rellenadas (*_depresiones.gpkg): un polígono por depresión conexa en 8, con área, profundidad máxima,
+  volumen y cota de derrame (sin el ε). Casi todas son microdepresiones de ruido (su número crece al afinar la celda);
+  las grandes, sobre todo en vías, hay que revisarlas: un terraplén sin alcantarilla en el MDT represa el flujo. Aviso
+  con las mayores de 100 m².
+- stream_threshold_m2 (sin valor por defecto: depende del uso y de la escala): cauces = celdas con acumulación ≥ el
+  umbral, en m². Tramos entre confluencias siguiendo D8 (*_cauces.gpkg), con orden de Strahler (sube en 1 solo cuando
+  confluyen dos de igual orden), longitud y área aportante al final del tramo.
+- pour_points: puntos de desagüe (POINT o MULTIPOINT en WKT, o archivo GPKG, SHP o GeoJSON en el CRS del MDT). Cada
+  punto se ajusta a la celda de mayor acumulación con el centro a ≤ snap_distance_m (0 por defecto: sin ajuste, la
+  celda que contiene el punto). La cuenca es el conjunto de celdas que drenan a él (*_cuencas.gpkg, con su área y el
+  punto ajustado); las de puntos anidados se solapan.
+- polygon_wkt: se analizan solo las celdas con el centro dentro; el contorno del polígono actúa como salida.
+- No hace: apertura de terraplenes (breaching), alcantarillas ni puentes, D∞ ni flujo múltiple, ni escorrentía.
+- Memoria: ~150 B por celda del MDT (pico medido en PNOA 4512: 116 B a 0,5 m y 135 B a 1 m) más el margen común; si
+  no cabe en la memoria disponible, error antes de leer, con la cifra (allow_large=True salta la comprobación).
+Salidas en topo_out: *_relleno.tif (float32; el ε queda por debajo de la precisión de float32, la dirección se calcula
+en float64), *_d8.tif (uint8), *_acumulacion.tif (float32, m²), *_depresiones.gpkg y, si se piden, *_cauces.gpkg y
+*_cuencas.gpkg.
+
+| Parámetro | Tipo | Por defecto |
+|---|---|---|
+| `dtm` | texto | **obligatorio** |
+| `stream_threshold_m2` | número (opcional) | — |
+| `pour_points` | texto (opcional) | — |
+| `snap_distance_m` | número (opcional) | — |
+| `polygon_wkt` | texto (opcional) | — |
+| `allow_large` | sí/no | `False` |
+| `allow_unknown_crs` | sí/no | `False` |
+
 ### `make_report`
 
 Informe técnico de entrega (H53) desde <folder>/topo_out/jobs.jsonl: un HTML autocontenido, imprimible en A4
@@ -966,16 +1006,27 @@ marco); sin registro, compare_surfaces atribuye ese desajuste al cambio del terr
 - Modelo: la nueva se desplaza t = (Δx, Δy) y se baja Δz; en las celdas estables se minimiza
   r(x) = nueva(x + t) − Δz − antigua(x), con la bilineal y pesos de Huber (k = 1,5, escala MAD).
   model='traslacion' (Δx, Δy, Δz; Gauss-Newton con el gradiente de la antigua por diferencias centrales; converge con
-  |δ| < 1e-4 m o error al llegar a max_iter) o 'vertical' (solo Δz = mediana de r; si hubo desplazamiento horizontal en
-  terreno inclinado, Δz queda sesgado y se avisa).
-- Observabilidad: λ_min de la covarianza del gradiente de la antigua (suavizada 1 celda) en las zonas estables. En una
-  zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
+  |δ| < 1e-4 m o error al llegar a max_iter, 300 por defecto: con ruido y celdas finas converge lento) o 'vertical'
+  (solo Δz = mediana de r; si hubo desplazamiento horizontal en terreno inclinado, Δz queda sesgado y se avisa). Si no
+  converge, no subas max_iter: suele indicar que las zonas no fijan el horizontal o que dentro hay cambios.
+- Observabilidad: λ_min de la covarianza del gradiente de la antigua, suavizada con una gaussiana de
+  σ_s = máx(0,5 m, 1 celda) (en metros: con celdas finas, el ruido no cuenta como relieve), en las zonas estables. En
+  una zona casi plana el desplazamiento horizontal se confunde con Δz y el residuo no lo delata: con 'traslacion' y
   λ_min < 3e-4 (umbral de la DT), error; nunca se pasa a 'vertical' en silencio.
+- Estabilidad (opcional): con la σ de las dos superficies, como en compare_surfaces (sigma_z_new_m/sigma_z_old_m o el
+  JSON de check_accuracy, accuracy_json_new/accuracy_json_old, bloque accuracy_cover, con su σ aleatoria), aviso si
+  σ_MAD del residuo > 2·√(σ²_nueva + σ²_antigua) (umbral de la DT): las zonas estables no parecen estables, o las σ
+  son optimistas, y el registro puede estar sesgado. Un cambio extendido en todas las zonas estables solo se ve así.
+  Sin σ, «sin comprobación de estabilidad». Con las dos σ declaradas a 0 (superficies exactas), σ_esperado = 0 y
+  cualquier σ_MAD > 0 da el aviso.
+- Memoria: antes de leer, ~350 B por celda de la antigua + 8 B por celda de la nueva, contra la memoria disponible; si
+  no cabe, error (agrega el MDT a 0,5 m o recórtalo). allow_large=True salta la comprobación.
 - Resultado: Δ, iteraciones, λ_min, área estable y el residuo en lo estable (mediana, σ_MAD, RMS, P95 de |r|, fracción
   con |r| > 3·σ_MAD y > 6·σ_MAD; aviso de zonas que cambiaron si la de 6·σ_MAD supera el 3 %, umbral de la DT) y
   lod95_estable_m = P95 de |r| (cuantil empírico), el nivel de detección medido para compare_surfaces
   (threshold="lod95_estable" con registration_json); también lod95_normal_m = 1,96·σ_MAD, que solo coincide con el
-  P95 si el residuo es gaussiano (en terreno real las colas son pesadas). Sin validación con dos épocas reales todavía.
+  P95 si el residuo es gaussiano (en terreno real las colas son pesadas). Probado en dos pares reales de dron sin
+  zonas duras; falta validación con zonas duras y control en las dos fechas.
 Salidas en topo_out: *_alineada.tif (nueva(x + t) − Δz en la rejilla de la antigua; sin dato donde falte un vecino de la
 bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (para compare_surfaces).
 
@@ -985,8 +1036,14 @@ bilineal), *_residuo_estable.tif (r en las celdas estables) y *_registro.json (p
 | `surface_old` | texto | **obligatorio** |
 | `stable_zones` | texto (opcional) | — |
 | `model` | `traslacion` \| `vertical` | `traslacion` |
-| `max_iter` | entero | `30` |
+| `max_iter` | entero | `300` |
 | `allow_unknown_crs` | sí/no | `False` |
+| `sigma_z_new_m` | número (opcional) | — |
+| `sigma_z_old_m` | número (opcional) | — |
+| `accuracy_json_new` | texto (opcional) | — |
+| `accuracy_json_old` | texto (opcional) | — |
+| `accuracy_cover` | `NVA` \| `VVA` | `NVA` |
+| `allow_large` | sí/no | `False` |
 
 ### `spot_heights`
 

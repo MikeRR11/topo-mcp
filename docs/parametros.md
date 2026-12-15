@@ -830,7 +830,7 @@ Se registran en `jobs.jsonl`, y `make_report` resume la base y sus indicadores.
 
 Dos levantamientos de una misma zona hechos en fechas distintas nunca coinciden del todo: puede haber otro vuelo, otra georreferenciación u otra época del marco. Sin registro, `compare_surfaces` atribuye ese desajuste al cambio del terreno. `register_surfaces` alinea la época nueva con la antigua usando solo las **zonas estables que declara el usuario**. Mide el error que queda, y ese error se usa como umbral de detección.
 
-**Sin validación con dos épocas reales.** Todo lo medido aquí es sintético. En la tesela PNOA de calibración, la segunda franja va en la clase 12, y solo 3557 celdas tienen suelo de las dos. La validación con datos reales queda pendiente de datos del usuario o de F4.
+**Probado en dos pares reales de dron LiDAR, sin zonas estables duras.** En el par con control GNSS en las dos fechas, el Δz del registro difirió 3–4 cm del control porque las zonas tenían vegetación. El resto de lo medido aquí es sintético. En la tesela PNOA de calibración, la segunda franja va en la clase 12, y solo 3557 celdas tienen suelo de las dos. Falta validarlo con zonas duras (losas, vías asfaltadas, roca) y con control en las dos fechas.
 
 ### Modelo
 
@@ -842,7 +842,8 @@ r(x) = nueva(x + t) − Δz − antigua(x)
   - En cada iteración, la nueva se remuestrea con la bilineal en x + t y se resuelve −∇antigua·δt + δΔz = r por mínimos cuadrados.
   - ∇antigua se calcula por diferencias centrales.
   - Los pesos son de Huber (k = 1,5, escala MAD): un cambio dentro de las zonas estables apenas mueve el registro.
-  - Converge cuando |δ| < 10⁻⁴ m; si no lo hace en `max_iter` (30), es un error.
+  - Converge cuando |δ| < 10⁻⁴ m; si no lo hace en `max_iter` (300 por defecto), es un error. Con ruido y celdas finas converge lento: entre 90 y 269 iteraciones en casos válidos a 0,1 m (hecho 1 de H69 paso 2).
+  - **Si no converge, no subas `max_iter`:** suele indicar que las zonas estables no fijan el desplazamiento horizontal o que dentro de ellas hay cambios. Revisa las zonas o usa `"vertical"`.
 - **`model="vertical"`** ajusta solo Δz, como la mediana de r. **No basta si hubo desplazamiento horizontal en terreno inclinado:** Δz queda sesgado. En el ensayo de la DT salió 0,19–0,26 m frente a 0,15 m, y el resultado siempre lo avisa.
 - Las rejillas pueden ser distintas: la nueva se muestrea por coordenadas. Mismo CRS.
 
@@ -862,15 +863,34 @@ r(x) = nueva(x + t) − Δz − antigua(x)
 | 20 cm | 3,2–6,4·10⁻⁴ | 0,3 a 1,4 cm | 1,1–1,2 cm |
 | 50 cm | 2–4·10⁻³ | 0,2 a 0,5 cm | 1,1–1,2 cm |
 
-El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de 1 celda) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
+El indicador es λ_min, el menor valor propio de la covarianza centrada del gradiente de la antigua (suavizada con una gaussiana de σ_s = máx(0,5 m, 1 celda), que se declara en `suavizado_m`) en las celdas estables. Con `"traslacion"` y λ_min < 3·10⁻⁴, la herramienta da un error: hay que añadir zonas con relieve o pasar a `"vertical"`. Nunca cambia de modelo en silencio. **El umbral es una elección de la dirección técnica**: con λ_min ≥ 3·10⁻⁴, el error horizontal fue ≤ 1,4 cm.
+
+**Suavizado en metros (H69 paso 2).** Con σ_s = 1 celda fija, en celdas finas el ruido contaba como relieve y un plano pasaba el control. Zona de 40 × 40 m, plano del 3 % con ruido iid σ:
+
+| Celda | Caso | σ | λ_min con 1 celda | λ_min con máx(0,5 m, 1 celda) | Error horizontal (300 it.) |
+|---|---|---|---|---|---|
+| 0,1 m | plano | 1,5 cm | 5,6·10⁻⁴, pasaba | 1,3·10⁻⁶, error | no converge |
+| 0,25 m | plano | 3 cm | 3,6·10⁻⁴, pasaba | 3,2·10⁻⁵, error | 76 cm |
+| 0,1 m | relieve de 20 cm | 3 cm | 3,1·10⁻³ | 8,6·10⁻⁴, pasa | 0,34 cm |
+
+- Con el suavizado en metros, λ mide el relieve y no el ruido: a 0,1 m vuelve al valor sin ruido.
+- Donde el control deja pasar, el error horizontal fue ≤ 3,9 cm.
+- Con celdas ≥ 0,5 m, σ_s = 1 celda: el resultado es el mismo, al bit.
 
 ### Resultado y nivel de detección
 
 - Δ, iteraciones, λ_min con su umbral, y las celdas y el área estables.
 - Residuo en lo estable: mediana, σ_MAD (1,4826·MAD), RMS, P95 de |r|, y fracciones con |r| > 3·σ_MAD y > 6·σ_MAD.
+- **Estabilidad** (bloque `estabilidad`, H69 paso 2), con la σ de las dos superficies o de ninguna:
+  - las fuentes son las de `compare_surfaces`: `sigma_z_new_m` y `sigma_z_old_m`, o `accuracy_json_new` y `accuracy_json_old` (bloque `accuracy_cover`, NVA por defecto), de los que se usa la σ aleatoria;
+  - σ_esperado = √(σ²_nueva + σ²_antigua), y **aviso si σ_MAD > 2·σ_esperado** (umbral de la DT): «las zonas estables no parecen estables (o las σ declaradas son optimistas): el registro puede estar sesgado»;
+  - par real de dron con 2 cm de exactitud en cada fecha (esperado 2,8 cm): razón 2,8 con discos en el GNSS y 9 con toda la zona; con ruido gaussiano, 0,82;
+  - ensayo sintético con +15 cm en el 40 % de las celdas estables, en manchas: razón 3,8, con el horizontal sesgado 52 cm; el aviso de 6·σ_MAD no salta;
+  - sin σ, «sin comprobación de estabilidad» y se informa σ_MAD. Con las dos σ declaradas a 0, cualquier σ_MAD > 0 da el aviso.
 - **`lod95_estable_m` = P95 de |r| en las celdas estables:** el nivel de detección medido para la diferencia tras el registro. Es el cuantil empírico, no supone ninguna distribución: el 5 % de lo estable queda por encima por definición.
 - **`lod95_normal_m` = 1,96·σ_MAD** y **`razon_p95_normal`** se informan al lado. Si el residuo fuera gaussiano coincidirían; con ruido gaussiano de 1 cm salen 2,282 y 2,276 cm.
   - **En terreno real las colas son pesadas:** las triangulaciones de las dos épocas difieren en los quiebres. Por eso el P95 es mayor que 1,96·σ_MAD; en PNOA la razón es de 1,65 a 1,90 (hecho 5). 1,96·σ_MAD marcaría como cambio entre el 15 y el 17 % de lo estable: no es un nivel del 95 %.
+  - **Un cambio extendido en todas las zonas estables no lo ve el aviso de contaminación** (lo vigila el de estabilidad, con las σ declaradas). El aviso de contaminación detecta un cambio local dentro de lo estable; si todo cambia (por ejemplo, vegetación que crece en todas las zonas), σ_MAD crece y nada destaca. El síntoma es un σ_MAD grande frente a la exactitud del MDT: en un par real de dron, con toda la zona tomada como estable, σ_MAD fue de 25 cm frente a una exactitud de 2 cm, y el Δz quedó 30 cm alto.
   - **El P95 se infla si las zonas estables cambiaron.** Lo vigila un aviso: si más del 3 % de las celdas estables tiene |r| > 6·σ_MAD (umbral de la DT; sin cambio, entre 0,75 y 1,31 % en PNOA), parte de las zonas estables cambió o no es estable, y el LoD queda inflado.
   - **La escala del residuo es robusta (MAD), no el RMS:** en el ensayo de la DT, un acopio dentro de las zonas estables apenas movió el registro (0,7010, −0,3982, 0,1505), pero subió el RMS a 14,6 cm con un MAD de 0,86 cm.
   - **Es menor que 1,96·√2·σ** porque la bilineal de la nueva promedia cuatro celdas y suaviza su ruido. Con ruido iid de σ en cada época, el residuo tiene σ·√(1 + w), con w = ((1 − fx)² + fx²)·((1 − fy)² + fy²) y fx, fy la parte fraccionaria del desplazamiento en celdas.
@@ -894,6 +914,11 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 
 **Coste:** en la tesela completa de 1 km² a 0,5 m (4·10⁶ celdas, casi todas estables), unos 11 s y 1,5 GB.
 
+**Memoria (H69 paso 2).** Antes de leer, la herramienta estima 350 B por celda de la antigua + 8 B por celda de la nueva, más el margen común de 1 GiB, y lo compara con la memoria disponible (la misma función que las demás herramientas). Si no cabe, error: agrega el MDT a 0,5 m o recórtalo a las zonas estables y al área de interés. `allow_large=True` salta la comprobación.
+- Pico medido sobre la base del proceso, en B/celda: 185–207 con zonas pequeñas; con todo el ráster estable, 258–279 en vertical y 291–317 en traslación.
+- 350 cubre el máximo con un 10 % de holgura, sin contar con el margen (Enmienda 1 de H69 paso 2).
+- Un MDT de dron de 0,1 m (50–100·10⁶ celdas) pediría de 18 a 36 GB: agrégalo a 0,5 m, que el registro no gana con celdas más finas.
+
 ### Comparar después del registro
 
 `compare_surfaces(surface_new=<*_alineada.tif>, surface_old=<antigua>, threshold="lod95_estable", registration_json=<*_registro.json>)`.
@@ -912,7 +937,8 @@ El indicador es λ_min, el menor valor propio de la covarianza centrada del grad
 - registro de nubes de puntos (ICP) ni M3C2;
 - detección automática de zonas estables;
 - un LoD por celda que dependa de la pendiente;
-- validación con dos épocas reales.
+- una estimación de memoria según el modelo y la fracción de celdas estables (se usa la del peor caso medido);
+- validación con zonas estables duras y control en las dos fechas.
 
 ## 17. Derivadas del MDT y clases de pendiente (`terrain_derivatives`)
 
@@ -1049,10 +1075,81 @@ En `topo_out`:
 Se registra en `jobs.jsonl`, y `make_report` resume la rejilla, los extremos y las exclusiones.
 
 **Lo que no hace:**
-- hidrología (paso 3);
+- hidrología (es `hydrology`, sección 19);
 - prominencia topográfica;
 - puntos de quiebre de vías;
 - rotulado con anticolisión.
+
+## 19. Hidrología (`hydrology`)
+
+Drenaje superficial sobre el MDT para diseño vial, obras de arte, urbanismo y riesgo: relleno de depresiones, dirección de flujo D8, acumulación, cauces con orden de Strahler y cuencas. La implementación es propia, con NumPy y SciPy: en el entorno no hay bibliotecas hidrológicas y no se instala nada.
+
+Siempre entrega el relleno, la dirección D8, la acumulación y las depresiones. Los cauces salen solo con `stream_threshold_m2`, y las cuencas solo con `pour_points`.
+
+### Definiciones y convenciones
+
+- **Relleno por inundación con prioridad.**
+  - Las **salidas** son las celdas del borde del ráster y las que lindan (en 8) con sin dato.
+  - Desde ellas, en orden de cota creciente (cola de prioridad), cada vecino sin visitar toma max(su cota, cota actual + ε·distancia), con **ε = 10⁻⁵ m por metro** y distancia res o √2·res.
+  - Así ninguna celda queda sin salida: las zonas llanas y las rellenas drenan hacia la salida.
+- **D8.** Cada celda drena al vecino con dato de máxima pendiente (z − z_vecino)/distancia, con √2·res en diagonal, sobre la superficie rellena. Se calcula en float64.
+  - **Códigos de ESRI:** 1 = E, 2 = SE, 4 = S, 8 = SO, 16 = O, 32 = NO, 64 = N y 128 = NE; 0 = salida (sin vecino más bajo); 255 = sin dato.
+  - Empate: gana el primero en ese orden.
+- **Acumulación:** área aportante en m², incluida la propia celda. Se cuenta en celdas enteras y se multiplica por el área de celda.
+  - **Conservación:** lo que sale por las salidas es exactamente el área con dato. El resultado lo comprueba en `conservacion`.
+- **Cauces:** celdas con acumulación ≥ `stream_threshold_m2`. El umbral va en **m²**, no en celdas, y **no tiene valor por defecto**: depende del uso y de la escala.
+  - Se vectorizan siguiendo D8 en tramos entre confluencias. La confluencia es el último vértice del tramo que llega, y ahí empieza el siguiente.
+  - **Los tramos de longitud 0 no se escriben ni se cuentan.** Son los de una sola celda: una cabecera o una confluencia situada en una celda de salida (el borde, o lo que linda con sin dato). No son una línea, y el recuento, `por_orden` y la longitud del resultado salen de los tramos que se escriben.
+  - **Orden de Strahler:** 1 en las cabeceras. Aguas abajo de una confluencia, el orden es el mayor de los que llegan, y sube en 1 **solo cuando llegan dos o más tramos con ese mayor orden**: un afluente de orden 1 no sube un cauce de orden 2.
+- **Cuencas:** cada punto de desagüe se ajusta a la celda de mayor acumulación con el centro a ≤ `snap_distance_m` (empate: la más cercana).
+  - `snap_distance_m` vale **0 por defecto: sin ajuste**, la celda que contiene el punto. Un punto marcado a mano rara vez cae sobre la celda del cauce: con 0 m, un punto a 1,5 m del eje de un valle da la cuenca de una franja de ladera.
+  - La cuenca es el conjunto de celdas que drenan a esa celda. Las de puntos anidados se solapan: cada una es su área aportante completa.
+- **`polygon_wkt`:** solo se analizan las celdas con el centro dentro. **El contorno del polígono actúa como salida**, así que el polígono debe contener la cuenca completa de lo que interesa.
+
+### Depresiones
+
+Las depresiones son las celdas que el relleno sube, sin contar el ε: se toma el nivel sin ε, max(su cota, nivel del padre), que se arrastra en la misma pasada. Cada depresión conexa en 8 va a `*_depresiones.gpkg` con su área, profundidad máxima, volumen y **cota de derrame**.
+
+**Casi todas son microdepresiones de ruido:** su número crece mucho al afinar la celda. Tesela PNOA (montaña con bosque, 1 km²): las filas de 2 m y 1 m son del prototipo de la DT sobre un MDT TIN de suelo; la de 0,5 m, de `hydrology` sobre el MDT de `create_surface`:
+
+| res | Celdas | Área rellenada | Depresiones | Prof. máx. | Volumen | Mayor | > 100 m² | Acumulación máx. |
+|---|---|---|---|---|---|---|---|---|
+| 2 m | 0,25 M | 0,29 % | 363 | 0,66 m | 273 m³ | 228 m² | 3 | 0,277 km² |
+| 1 m | 1 M | 0,54 % | 2398 | 0,85 m | 354 m³ | 254 m² | 4 | 0,275 km² |
+| 0,5 m | 4 M | 0,94 % | 12 102 | 1,11 m | 626 m³ | 255 m² | 3 | 0,277 km² |
+
+**Las grandes son las que hay que revisar, sobre todo en vías.** Un terraplén sin alcantarilla en el MDT represa el flujo: el relleno lo convierte en una laguna que desborda por otro sitio. El resultado avisa con el número de depresiones mayores de 100 m², para revisar si son alcantarillas o puentes que el MDT no ve.
+
+**Un hoyo solo se rellena hasta su nivel de derrame.** En un plano inclinado, un hoyo cónico de 10 m de radio y 2 m de profundidad se rellena con 179,5 m³, frente a los 209,4 m³ del hoyo: el agua sale por el lado bajo del borde. La cota de derrame del GPKG es ese nivel.
+
+### Cuidado con la rejilla
+
+Un valle en V con el eje justo entre dos columnas da **dos cauces paralelos** de la mitad de área cada uno, en vez de uno: las dos columnas del fondo tienen la misma cota y ninguna drena a la otra (DT: 1800 celdas cada uno, en vez de 3600). En un MDT real es raro, pero en un canal recto alineado con la rejilla puede pasar. Las pruebas ponen el eje en el centro de una celda.
+
+### Salidas
+
+En `topo_out`:
+- `*_relleno.tif` (float32): la superficie rellena con ε. **El ε (10⁻⁵ m/m) queda por debajo de la precisión de float32** a cotas de cientos de metros; la dirección se calcula en float64 y va en `*_d8.tif`.
+- `*_d8.tif` (uint8, códigos de ESRI).
+- `*_acumulacion.tif` (float32, m²).
+- `*_depresiones.gpkg`: un polígono por depresión, con `area_m2`, `prof_max_m`, `volumen_m3` y `cota_derrame_m`.
+- `*_cauces.gpkg`, con `stream_threshold_m2`: líneas con `orden` (Strahler), `longitud_m` y `area_aportante_m2` al final del tramo (en su última celda propia).
+- `*_cuencas.gpkg`, con `pour_points`: capa `cuencas` (un polígono por punto, con su área, el punto dado, el ajustado y la distancia de ajuste) y capa `puntos_ajustados`.
+
+Se registra en `jobs.jsonl`, y `make_report` resume el relleno, las depresiones, los cauces y las cuencas.
+
+### Coste y memoria
+
+La tesela PNOA de 1 km² a 0,5 m (4 M celdas), con cauces y la cuenca mayor, tarda unos 14 s con 0,85 GB de pico; a 1 m, unos 4 s.
+
+Antes de leer, la herramienta estima la memoria: **150 B por celda del MDT** más el margen común. El pico medido sobre la base del proceso es de 116 B por celda a 0,5 m y 135 B a 1 m, con el MDT generado en otro proceso. Si no cabe en la memoria disponible, error con la cifra; `allow_large=True` salta la comprobación.
+
+**Lo que no hace:**
+- apertura de terraplenes (breaching): el relleno es la única forma de dar salida a una depresión;
+- alcantarillas ni puentes: hay que meterlos en el MDT antes (más adelante, con H70 y H71);
+- D∞ ni flujo múltiple: cada celda drena entera a un solo vecino;
+- índice topográfico de humedad;
+- escorrentía: la acumulación es área, no caudal.
 
 ## Resumen rápido
 
@@ -1067,6 +1164,7 @@ Se registra en `jobs.jsonl`, y `make_report` resume la rejilla, los extremos y l
 | Curvas para ingeniería | `smooth_sigma_px=0`, `min_closed_length=0` |
 | Picos aislados en el MDT | `refine_dtm` con `despike_threshold` por encima del micro-relieve |
 | Bordes de vía, cunetas o taludes medidos en campo | `breaklines` en `create_surface` o `process_terrain` (sección 9) |
+| Drenaje superficial | `hydrology` con `stream_threshold_m2` según la escala; revisar las depresiones > 100 m² (sección 19) |
 | Superficie para Civil 3D u otro CAD | `export_surface` con `tin_tolerance_m` 0,05 (o 0 para la malla completa) |
 | Perfil y secciones sobre un eje de vía | `cross_sections` con `interval_m`, `left_m` y `right_m` del proyecto (sección 10) |
 | Áreas y volúmenes de corte y relleno de una vía | `grade_line` y `template` (ancho, bombeo y taludes del proyecto) en `cross_sections` (sección 10) |

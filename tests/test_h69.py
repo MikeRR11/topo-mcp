@@ -251,7 +251,7 @@ def test_5_products_and_report(tmp_path):
     for k in ("mediana_m", "sigma_mad_m", "rms_m", "p95_abs_m", "fraccion_mayor_3sigma", "lod95_estable_m"):
         assert k in st
     assert r["zonas_estables"]["area_m2"] == pytest.approx(r["zonas_estables"]["celdas"] * RES * RES)
-    assert "sin validación con dos épocas reales" in r["validacion"]
+    assert "probado en dos pares reales de dron sin zonas duras" in r["validacion"]   # H69 paso 2, criterio 5
     jobs = [json.loads(q) for q in (tmp_path / "topo_out" / "jobs.jsonl").read_text(encoding="utf-8").splitlines()]
     j = [q for q in jobs if q["tool"] == "register_surfaces"][-1]
     assert {m["name"] for m in j["outputs_meta"]} == {Path(out[k]).name for k in ("alineada", "residuo", "json")}

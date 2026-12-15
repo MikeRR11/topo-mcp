@@ -353,8 +353,12 @@ def test_deterministic(deliv, tmp_path):
 def test_old_registry(tmp_path):
     src = (Path(__file__).parent / "data" / "h53_jobs_main.jsonl").read_text(encoding="utf-8")
     (tmp_path / "topo_out").mkdir()
-    (tmp_path / "topo_out" / "jobs.jsonl").write_text(src.replace("<RAIZ>", json.dumps(str(tmp_path))[1:-1]),
-                                                      encoding="utf-8")
+    # El registro de muestra se escribió en Windows: sus rutas usan «\». Se reescriben con el separador del sistema que
+    # corre la prueba para que el registro sea el que ese sistema habría escrito (en Linux, «\» es parte del nombre).
+    src = re.sub(r'"<RAIZ>([^"]*)"',
+                 lambda m: json.dumps(str(tmp_path) + m.group(1).replace("\\\\", os.sep), ensure_ascii=False), src)
+    assert "<RAIZ>" not in src
+    (tmp_path / "topo_out" / "jobs.jsonl").write_text(src, encoding="utf-8")
     r, h = report(tmp_path)
     t = text(h)
     assert r["states"] == {"no encontrado": r["products"]}
